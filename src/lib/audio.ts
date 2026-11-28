@@ -271,6 +271,25 @@ export async function albumQueue(albumId: string, { spotify = false }: QueueSour
     .map(({ standard: _s, disc: _d, position: _p, ...t }) => t);
 }
 
+/**
+ * One edition's songs in its own order (Side B's sixteen new songs, then the
+ * original twenty, as it runs), for Play on an edition other than the standard.
+ */
+export async function editionQueue(releaseId: string, { spotify = false }: QueueSources = {}): Promise<PlayableTrack[]> {
+  const { results } = await env.DB.prepare(
+    `${PLAYABLE}
+     FROM release x JOIN release_group g ON g.id = x.release_group_id
+     JOIN track t ON t.release_id = x.id JOIN recording r ON r.id = t.recording_id
+     ${fileJoin(spotify)}
+     WHERE x.id = ?1 ${playableRow(spotify)}
+     ORDER BY t.disc, t.position`,
+  )
+    .bind(releaseId)
+    .all<PlayableTrack>();
+  const seen = new Set<string>();
+  return results.filter((t) => !seen.has(t.recordingId) && Boolean(seen.add(t.recordingId)));
+}
+
 /** One song, if you have its audio: for a track page, a long-press, or a song alone. */
 export async function songQueue(recordingId: string, sources: QueueSources = {}): Promise<PlayableTrack[]> {
   return songsQueue([recordingId], sources);

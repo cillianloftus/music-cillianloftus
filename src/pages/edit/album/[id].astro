@@ -15,6 +15,7 @@ import CoverArt from '../../../components/CoverArt.astro';
 import { editions, releaseGroup } from '../../../lib/catalogue';
 import { formatPartialDate } from '../../../lib/dates';
 import { geniusToken } from '../../../lib/genius';
+import { KIND_LABELS, releaseImages } from '../../../lib/release-images';
 
 const id = Astro.params.id!;
 const album = await releaseGroup(id, Astro.locals.user!.id);
@@ -108,6 +109,8 @@ const primaryArtist = album.credits[0]?.name ?? '';
 const missingWriters = writers ? writers.total - (writers.credited ?? 0) : 0;
 // Covers, the standard edition's first: its cover is the album's.
 const coverEditions = [...allEditions].sort((a, b) => Number(b.id === album.canonical_release_id) - Number(a.id === album.canonical_release_id));
+// Each edition's pictures besides the front: back, booklet, disc (release-images.ts).
+const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id, await releaseImages(e.id)] as const)));
 ---
 
 <Base title={`Edit ${album.title}`}>
@@ -143,7 +146,7 @@ const coverEditions = [...allEditions].sort((a, b) => Number(b.id === album.cano
                 <input type="hidden" name="intent" value="cover" />
                 <input type="hidden" name="edition" value={e.id} />
                 <button class="button" type="submit">{e.art_key ? 'Find a cover again' : 'Find a cover'}</button>
-                <span class="hint">Looks on the Cover Art Archive, Apple Music, Spotify and Genius.</span>
+                <span class="hint">Looks on the Cover Art Archive, Apple Music, Spotify and Genius; the archive's back cover, booklet and disc come too.</span>
               </form>
               <form method="post" action="/api/write/album/cover" class="cover-way cover-link">
                 <input type="hidden" name="id" value={id} />
@@ -157,12 +160,37 @@ const coverEditions = [...allEditions].sort((a, b) => Number(b.id === album.cano
               <form method="post" action="/api/write/album/cover" enctype="multipart/form-data" class="cover-way cover-form" data-cover-form>
                 <input type="hidden" name="id" value={id} />
                 <input type="hidden" name="edition" value={e.id} />
-                <label for={`cover-${e.id}`}>Or upload one</label>
+                <label for={`cover-${e.id}`}>Or upload a picture</label>
                 <span class="cover-inline">
                   <input id={`cover-${e.id}`} name="cover" type="file" accept="image/*" required />
+                  <label class="visually-hidden" for={`kind-${e.id}`}>Use it as</label>
+                  <select class="input kind" id={`kind-${e.id}`} name="kind">
+                    <option value="front">Front cover</option>
+                    <option value="back">Back cover</option>
+                    <option value="booklet">Booklet page</option>
+                    <option value="medium">Disc</option>
+                    <option value="tray">Tray</option>
+                    <option value="spine">Spine</option>
+                  </select>
                   <button class="button" type="submit">Upload</button>
                 </span>
               </form>
+              {(pictures.get(e.id) ?? []).length > 0 && (
+                <ul role="list" class="pictures">
+                  {pictures.get(e.id)!.map((picture) => (
+                    <li>
+                      <span class="picture"><CoverArt artKey={picture.art_key} title={KIND_LABELS[picture.kind]} sizes="4rem" /></span>
+                      <span class="small">{picture.comment || KIND_LABELS[picture.kind]}</span>
+                      <form method="post" action="/api/write/album/image-remove" data-native>
+                        <input type="hidden" name="id" value={id} />
+                        <input type="hidden" name="edition" value={e.id} />
+                        <input type="hidden" name="image" value={picture.id} />
+                        <button class="link-button" type="submit">Remove</button>
+                      </form>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </li>
         ))}
@@ -661,6 +689,33 @@ const coverEditions = [...allEditions].sort((a, b) => Number(b.id === album.cano
     overflow: hidden;
     border-radius: var(--radius-m);
     box-shadow: 0 2px 10px rgb(0 0 0 / 0.3);
+  }
+
+  .pictures {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .pictures li {
+    display: grid;
+    gap: var(--space-1);
+    justify-items: start;
+    width: 5rem;
+  }
+
+  .picture {
+    width: 4rem;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: var(--radius-s);
+  }
+
+  .kind {
+    width: auto;
   }
 
   .cover-ways {

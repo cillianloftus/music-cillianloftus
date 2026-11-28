@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { env } from 'cloudflare:workers';
 import { ART_SIZES, artKeyFor } from '../../../../lib/import/coverart';
 import { CoverError, storeCoverFromImage } from '../../../../lib/covers';
+import { addManualImage, IMAGE_KINDS, type ImageKind } from '../../../../lib/release-images';
 
 const MAX_BYTES = 3 * 1024 * 1024;
 const isJpeg = (bytes: Uint8Array) => bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
@@ -11,7 +12,8 @@ const isJpeg = (bytes: Uint8Array) => bytes[0] === 0xff && bytes[1] === 0xd8 && 
  * Bandcamp cover, say), or a file. A file is resized in the browser to the
  * stored widths (250, 500, 1200) as JPEG; without JavaScript one JPEG
  * arrives and stands in at every size. Marked as an override so no lookup
- * replaces it.
+ * replaces it. A file may be the back cover, a booklet page or the disc
+ * instead (kind): kept beside the front (release_image, 0084).
  */
 export const POST: APIRoute = async ({ request, redirect, locals }) => {
   const form = await request.formData();
@@ -57,6 +59,12 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
   await Promise.all(
     ART_SIZES.map((size) => env.ASSET_STORE.put(`${key}/${size}.jpg`, files.get(size) ?? fallback, { httpMetadata: { contentType: 'image/jpeg' } })),
   );
+  const kind = form.get('kind')?.toString() ?? 'front';
+  if (kind !== 'front') {
+    if (!IMAGE_KINDS.includes(kind as ImageKind)) return back({ error: 'Choose what the picture is.' });
+    await addManualImage(edition, kind as ImageKind, key);
+    return back({ done: 'Picture saved.' });
+  }
   await env.DB.batch([
     env.DB.prepare(`UPDATE release SET art_key = ? WHERE id = ?`).bind(key, edition),
     override(),

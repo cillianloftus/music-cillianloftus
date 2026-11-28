@@ -24,6 +24,7 @@ import { MusicBrainzError, mbStats } from '../musicbrainz/client';
 import { mergeTwins } from '../twins';
 import { inheritForNewSongs } from '../inherited';
 import { findPlayedAlbums } from '../import/played';
+import { storeArchiveImages } from '../release-images';
 import { catalogueIndex } from '../listens/match';
 import { rematchListens } from '../listens/store';
 
@@ -224,6 +225,9 @@ async function importRelease(job: JobRow): Promise<void> {
       })().catch((error) => console.warn('Cover art failed', error)),
     );
   }
+
+  // Its back cover, booklet and disc, where the archive keeps them: beside the next import too.
+  if (releaseMbid) background.push(storeArchiveImages(result.releaseId, releaseMbid).catch((error) => console.warn('Release pictures failed', error)));
 
   lap('art');
   const filesAttached = payload.files?.length ? await attachFiles(result.releaseId, payload.files) : undefined;

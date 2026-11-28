@@ -24,6 +24,7 @@ import { nudgeRatings, pushToUser, vapid } from './lib/nudge';
 import { latestBackup, recordNightly, runTasks } from './lib/health';
 import { rebuildAllGutConversions, rebuildStaleGutConversions } from './lib/gut-calibration';
 import { mergeTwins } from './lib/twins';
+import { lookForImages } from './lib/release-images';
 import { rebuildAllInheritedScores } from './lib/inherited';
 
 /**
@@ -119,6 +120,8 @@ export default {
             // Each does nothing until its key is pasted on /manage/connections.
             ['Scrobbles from Last.fm and ListenBrainz', () => syncAllScrobbles({ budgetMs: 25_000 })],
             ['Release details from Discogs', () => fillAlbumsFromDiscogs({ budgetMs: 25_000 })],
+            // Back covers, booklets and discs, a few dozen releases a night (release-images.ts).
+            ['Back covers and booklets from the Cover Art Archive', () => lookForImages({ budgetMs: 60_000 })],
             // Listens of tracks imported since they were heard join their recordings.
             ['Listens matched to the catalogue', async () => rematchListens(await catalogueIndex())],
             // Planner statistics kept current as the library grows. Without

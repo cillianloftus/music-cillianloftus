@@ -11,7 +11,7 @@
  * taking over whenever Spotify cannot play (the player decides, song by song).
  */
 import { env } from 'cloudflare:workers';
-import { albumQueue, songQueue, songsQueue, type PlayableTrack, type QueueSources } from './audio';
+import { albumQueue, editionQueue, songQueue, songsQueue, type PlayableTrack, type QueueSources } from './audio';
 import { getDefinition } from './definitions';
 import { selectIds } from './query/run';
 import { connection } from './spotify/client';
@@ -36,8 +36,23 @@ export async function setPlayPrefer(value: PlayPrefer): Promise<void> {
     .run();
 }
 
+/**
+ * An album as you listen to it: your edition (release_group.listen_release_id,
+ * 0084) in its own order when you have chosen one, else the standard edition
+ * and then any other editions' songs.
+ */
+async function yourAlbumQueue(albumId: string, sources: QueueSources): Promise<PlayableTrack[]> {
+  const yours = await env.DB.prepare(`SELECT listen_release_id AS id FROM release_group WHERE id = ?`).bind(albumId).first<{ id: string | null }>();
+  if (yours?.id) {
+    const queue = await editionQueue(yours.id, sources);
+    if (queue.length) return queue;
+  }
+  return albumQueue(albumId, sources);
+}
+
 export async function playQueue(params: URLSearchParams, sources: QueueSources = {}): Promise<{ queue: PlayableTrack[]; start: number }> {
   const albumId = params.get('album');
+  const editionId = params.get('edition');
   const trackId = params.get('track');
   const playlistId = params.get('playlist');
   let queue: PlayableTrack[] = [];
@@ -47,14 +62,19 @@ export async function playQueue(params: URLSearchParams, sources: QueueSources =
     if (saved && saved.definition.entity === 'recording') {
       queue = await songsQueue(await selectIds(saved.definition, { userId: saved.user_id, pins: saved.pins, excludes: saved.excludes }), sources);
     }
-  } else if (albumId) queue = await albumQueue(albumId, sources);
+  } else if (editionId) {
+    // One edition as it runs (28 Nov: Play on Side B played the standard album and then its new songs).
+    queue = await editionQueue(editionId, sources);
+  } else if (albumId) queue = await yourAlbumQueue(albumId, sources);
   else if (trackId) {
     // One song played from its album: the album, from that song on, so the music goes on
     // when it ends (17 Nov). The song alone if its album has nothing else to play.
     const home = await env.DB.prepare(`SELECT release_group_id AS id FROM v_recording_album WHERE recording_id = ? LIMIT 1`)
       .bind(trackId)
       .first<{ id: string }>();
-    queue = home ? await albumQueue(home.id, sources) : [];
+    queue = home ? await yourAlbumQueue(home.id, sources) : [];
+    // On your edition only, it may be on another of the album's: the whole album then.
+    if (home && !queue.some((t) => t.recordingId === trackId)) queue = await albumQueue(home.id, sources);
     if (!queue.some((t) => t.recordingId === trackId)) queue = await songQueue(trackId, sources);
   }
   const start = Math.max(0, trackId ? queue.findIndex((t) => t.recordingId === trackId) : 0);

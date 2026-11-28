@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 import { deriveAlbumGenres } from '../../../../lib/genres';
 import { batchCredit } from '../../../../lib/credits';
@@ -5,6 +6,7 @@ import { createEdition, newEdition } from '../../../../lib/editions';
 import { COVER_SOURCE_NAMES, coverSources, findCover, listOf } from '../../../../lib/covers';
 import { mergeAlbums } from '../../../../lib/merge';
 import { ReviewError } from '../../../../lib/review';
+import { storeArchiveImages } from '../../../../lib/release-images';
 import { editEdition, editionEdit, albumEdit, creditWriter, editAlbum, EditError } from '../../../../lib/edits';
 
 /** Saves an album's details, or credits a writer across it. Back to the edit page. */
@@ -34,6 +36,9 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
     }
     if (form.intent === 'cover') {
       const found = await findCover(form.edition ?? '', { replace: true });
+      // And its back, booklet and disc, when the archive keeps them.
+      const release = await env.DB.prepare('SELECT mbid FROM release WHERE id = ?').bind(form.edition ?? '').first<{ mbid: string | null }>();
+      if (release?.mbid) await storeArchiveImages(form.edition!, release.mbid).catch((error) => console.warn('Release pictures failed', error));
       // Not found: where it looked, and where it could not.
       const sources = found ? null : await coverSources(form.edition ?? '');
       return back(

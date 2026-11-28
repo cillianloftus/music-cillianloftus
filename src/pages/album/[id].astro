@@ -18,6 +18,8 @@ import AlbumCard from '../../components/AlbumCard.astro';
 import Shelf from '../../components/Shelf.astro';
 import PageActions from '../../components/PageActions.astro';
 import LosslessLinks from '../../components/LosslessLinks.astro';
+import CoverGallery from '../../components/CoverGallery.astro';
+import { KIND_LABELS, releaseImages } from '../../lib/release-images';
 import CreditsPanel from '../../components/CreditsPanel.astro';
 import EntityHero from '../../components/EntityHero.astro';
 import ImpactNote from '../../components/ImpactNote.astro';
@@ -58,17 +60,29 @@ if (!album) {
 const allEditions = await editions(album.id);
 const standardId = album.canonical_release_id;
 
+// Straight to the album on Spotify when its id is known; a search otherwise.
+// And your edition (0084), the one this page opens on.
+const albumLinks = await env.DB.prepare('SELECT spotify_id, genius_url, listen_release_id FROM release_group WHERE id = ?')
+  .bind(album.id)
+  .first<{ spotify_id: string | null; genius_url: string | null; listen_release_id: string | null }>();
+const yoursId = allEditions.some((e) => e.id === albumLinks?.listen_release_id) ? albumLinks!.listen_release_id : null;
+// The edition opened on: your edition when you have one, else the standard.
+const defaultId = yoursId ?? standardId;
+
 // ?edition= picks which edition's tracklist to show; anything unknown falls
-// back to the standard edition, the one album scores are computed from.
+// back to yours, then the standard edition, the one album scores are computed from.
 const requested = Astro.url.searchParams.get('edition');
-const shown = allEditions.find((e) => e.id === requested) ?? allEditions.find((e) => e.id === standardId) ?? null;
+const shown = allEditions.find((e) => e.id === requested) ?? allEditions.find((e) => e.id === defaultId) ?? null;
 const releaseId = shown?.id ?? null;
 const isStandard = releaseId === standardId;
-
-// Straight to the album on Spotify when its id is known; a search otherwise.
-const albumLinks = await env.DB.prepare('SELECT spotify_id, genius_url FROM release_group WHERE id = ?')
-  .bind(album.id)
-  .first<{ spotify_id: string | null; genius_url: string | null }>();
+// The cover of the edition shown: Side B's own, not the original's (28 Nov).
+const shownArt = shown?.art_key ?? album.art_key;
+// Its back, booklet and disc, named for the gallery: "Booklet 3" where there are several.
+const pictureRows = releaseId ? await releaseImages(releaseId) : [];
+const pictures = pictureRows.map((p, _, all) => {
+  const same = all.filter((q) => q.kind === p.kind);
+  return { art_key: p.art_key, label: p.comment || (same.length > 1 ? `${KIND_LABELS[p.kind]} ${same.indexOf(p) + 1}` : KIND_LABELS[p.kind]) };
+});
 const albumSpotifyId = albumLinks?.spotify_id ?? null;
 // Listen plays the edition shown: its own Spotify album when it has one,
 // the album's for the standard edition. Another edition with none yet is
@@ -105,18 +119,21 @@ const [tracks, standardTracks, genres, people, albumFacts, extras] = await Promi
 const albumLines = viewerId && album.quality_score !== null ? albumStanding(await albumStandings(viewerId), album.id) : [];
 const albumFindings = discover(albumFacts, { albumId: album.id, limit: 4, minGroup: 2 }).filter((f) => f.kind !== 'habit');
 
-// Tracks on this edition but not the standard one: bonus tracks, which do
-// not count towards the album score.
+// Tracks on this edition but not the standard one, which do not count
+// towards the album score. Called what they are by where they sit (discLayout):
+// a whole disc of them is that disc, a run at the end is added songs, and only
+// those scattered among the rest are marked one by one. "Bonus" on each of
+// Side B's sixteen songs, which are what Side B is, was silly (28 Nov).
 const standardRecordings = new Set(standardTracks.map((t) => t.recording_id));
-const isBonus = (recordingId: string) => !isStandard && !standardRecordings.has(recordingId);
-const bonusCount = isStandard ? 0 : tracks.filter((t) => isBonus(t.recording_id)).length;
+const isExtra = (recordingId: string) => !isStandard && !standardRecordings.has(recordingId);
+const extraCount = isStandard ? 0 : tracks.filter((t) => isExtra(t.recording_id)).length;
 const missingCount = isStandard
   ? 0
   : standardTracks.filter((t) => !tracks.some((s) => s.recording_id === t.recording_id)).length;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const differences = [
-  bonusCount > 0 ? `${plural(bonusCount, 'bonus track')} not on the standard edition` : null,
+  extraCount > 0 ? `${plural(extraCount, 'song')} not on the standard edition` : null,
   missingCount > 0 ? `${plural(missingCount, 'standard track')} missing` : null,
 ].filter(Boolean);
 const editionNote = `${
@@ -128,7 +145,10 @@ const editionNote = `${
 // still tells two apart.
 const ownTitles = new Set(allEditions.map((e) => e.title)).size > 1;
 const shortTitle = (e: Edition) => {
-  const rest = e.title.startsWith(album.title) ? e.title.slice(album.title.length).replace(/^[\s:–—-]+|[()[\]]/g, '').trim() : e.title;
+  // Case aside: "Music to Be Murdered By: Side B" is an edition of "Music To Be Murdered By".
+  const rest = e.title.toLowerCase().startsWith(album.title.toLowerCase())
+    ? e.title.slice(album.title.length).replace(/^[\s:–—-]+|[()[\]]/g, '').trim()
+    : e.title;
   return rest || 'Original';
 };
 // Editions alike in name go by what tells them apart, MusicBrainz's word for it
@@ -136,13 +156,15 @@ const shortTitle = (e: Edition) => {
 const plainLabel = (e: Edition) => e.note || [e.format, yearOf(e.date), e.country].filter(Boolean).join(' · ') || e.title;
 const editionLabel = (e: Edition) => (ownTitles ? shortTitle(e) : plainLabel(e));
 const editionHref = (e: Edition) =>
-  e.id === standardId ? `${Astro.url.pathname}#tracklist-heading` : `${Astro.url.pathname}?edition=${e.id}#tracklist-heading`;
+  e.id === defaultId ? `${Astro.url.pathname}#tracklist-heading` : `${Astro.url.pathname}?edition=${e.id}#tracklist-heading`;
 
 // Listening history is private too: play counts only for the signed-in listener.
 // Your own uploaded audio for any of its songs: Play (the owner only, local-player.ts).
 const isOwner = Boolean(user && user.id === (await ownerId()));
 const uploaded = isOwner ? await playableSongs([...tracks, ...standardTracks].map((t) => t.recording_id)) : new Set<string>();
-const playHref = uploaded.size > 0 ? `/play?album=${album.id}` : null;
+// Play plays the edition shown, as it runs; the plain album (the standard, then other
+// editions' songs) only when neither another edition nor yours is in question.
+const playHref = uploaded.size > 0 ? (shown && (!isStandard || yoursId) ? `/play?edition=${shown.id}` : `/play?album=${album.id}`) : null;
 // Songs of the edition shown with no file of yours: where to buy it lossless (LosslessLinks).
 const uploadedState: 'all' | 'some' | 'none' | null = !isOwner
   ? null
@@ -160,6 +182,29 @@ const [plays, kinds, depths] = await Promise.all([
 const totalPlays = [...plays.values()].reduce((a, b) => a + b, 0);
 
 const discs = [...new Set(tracks.map((t) => t.disc))];
+// How each disc of the edition shown sits against the standard edition.
+const discLayout = new Map(
+  discs.map((disc) => {
+    const on = tracks.filter((t) => t.disc === disc);
+    const extras = on.filter((t) => isExtra(t.recording_id));
+    const firstExtra = on.findIndex((t) => isExtra(t.recording_id));
+    const tail = extras.length > 0 && extras.length < on.length && on.slice(firstExtra).every((t) => isExtra(t.recording_id));
+    const original =
+      !isStandard && extras.length === 0 && on.length === standardTracks.length && standardTracks.every((t) => on.some((o) => o.recording_id === t.recording_id));
+    return [
+      disc,
+      {
+        // Every song new: the disc is what this edition adds.
+        allNew: !isStandard && on.length > 0 && extras.length === on.length,
+        original,
+        // New songs after the standard's, as a deluxe adds them: one heading over the run.
+        tailFrom: tail ? on[firstExtra]!.recording_id : null,
+        // Scattered among the standard's: marked one by one.
+        scattered: extras.length > 0 && extras.length < on.length && !tail,
+      },
+    ];
+  }),
+);
 
 // What can be said about it at a glance, from what is held: full release
 // date, length of the standard edition, label.
@@ -250,10 +295,10 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
   ]
     .filter(Boolean)
     .join(' ')}
-  image={album.art_key ? `/${album.art_key}/1200.jpg` : null}
+  image={shownArt ? `/${shownArt}/1200.jpg` : null}
 >
   <article class="wrap album">
-    <Backdrop artKey={album.art_key} />
+    <Backdrop artKey={shownArt} />
     {added && (
       <p class="added" role="status">
         Added to your library.{!album.art_key && ' Its cover is being looked for: reload in a moment, or add one.'}{' '}
@@ -263,14 +308,15 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     <EntityHero artWidth="20rem">
       <Fragment slot="art">
         <CoverArt
-          artKey={album.art_key}
+          artKey={shownArt}
           title={album.title}
-          alt={`Cover of ${album.title}`}
+          alt={`Cover of ${shown && !isStandard ? shown.title : album.title}`}
           sizes="(min-width: 48rem) 20rem, calc(100vw - 32px)"
           priority
         />
+        <CoverGallery front={shownArt} title={shown?.title ?? album.title} pictures={pictures} />
         {/* No cover yet: where to set one (found online, from a link, or a file). */}
-        {user && !album.art_key && (
+        {user && !shownArt && (
           <a class="add-cover" href={`/edit/album/${album.id}#cover`}>
             Add a cover
           </a>
@@ -343,7 +389,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
                     <span class="switch-label">{editionLabel(edition)}</span>
                     <span class="switch-detail">
                       {ownTitles && `${[edition.format, yearOf(edition.date)].filter(Boolean).join(' · ')} · `}
-                      {edition.track_count} tracks{edition.id === standardId && ' · standard'}
+                      {edition.track_count} tracks{edition.id === standardId && ' · standard'}{edition.id === yoursId && ' · yours'}
                     </span>
                   </a>
                 </li>
@@ -360,23 +406,49 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
       }
 
       {
+        user && allEditions.length > 1 && shown && (shown.id !== defaultId || yoursId) && (
+          <form class="your-edition" method="post" action="/api/write/album/your-edition">
+            <input type="hidden" name="album" value={album.id} />
+            {shown.id === yoursId ? (
+              <>
+                <span class="muted">Your edition: the album opens on it and Play plays it.</span>
+                <button class="link-button" type="submit" name="release" value="">Open on the standard instead</button>
+              </>
+            ) : (
+              <button class="button button--quiet" type="submit" name="release" value={isStandard ? '' : shown.id}>
+                {isStandard ? 'Open on the standard again' : 'Make this your edition'}
+              </button>
+            )}
+          </form>
+        )
+      }
+
+      {
         tracks.length === 0 ? (
           <p class="muted">No tracklist yet.</p>
         ) : (
           discs.map((disc) => (
             <Fragment>
-              {discs.length > 1 && <h3 class="disc">Disc {disc}</h3>}
+              {discs.length > 1 && (
+                <h3 class="disc">
+                  Disc {disc}
+                  {discLayout.get(disc)?.allNew && <span class="disc-note"> · New on this edition</span>}
+                  {discLayout.get(disc)?.original && <span class="disc-note"> · The original album</span>}
+                </h3>
+              )}
               <ol class="tracklist" role="list">
                 {tracks
                   .filter((track) => track.disc === disc)
                   .map((track) => (
+                    <Fragment>
+                    {discLayout.get(disc)?.tailFrom === track.recording_id && <li class="added-run">Added on this edition</li>}
                     <li class="track">
                       <span class="position tabular" aria-hidden="true">{track.position}</span>
                       <div class="title">
                         <span class="name">
                           <span class="visually-hidden">Track {track.position}: </span>
                           <a class="track-link" href={`/track/${track.recording_id}`}>{track.title}</a>
-                          {isBonus(track.recording_id) && <span class="tag">Bonus</span>}
+                          {discLayout.get(disc)?.scattered && isExtra(track.recording_id) && <span class="tag">Added</span>}
                           {kinds.has(track.recording_id) && <span class="tag">{kinds.get(track.recording_id) === 'skit' ? 'Skit' : 'Interlude'}</span>}
                         </span>
                         {track.credits.map((c) => c.artist_id).join() !== albumArtistKey && (
@@ -419,6 +491,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
                         </a>
                       )}
                     </li>
+                    </Fragment>
                   ))}
               </ol>
             </Fragment>
@@ -720,6 +793,35 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     text-transform: uppercase;
     letter-spacing: 0.06em;
     margin: var(--space-5) 0 var(--space-2);
+  }
+
+  /* What the disc is, beside its number: in the heading's colour, as words, not shouted. */
+  .disc-note {
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 600;
+  }
+
+  /* Over the songs a deluxe edition adds after the standard's. */
+  .added-run {
+    margin-top: var(--space-3);
+    padding: var(--space-2) 0 var(--space-1);
+    border-top: 1px solid var(--border);
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    list-style: none;
+  }
+
+  .your-edition {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    margin: var(--space-2) 0 var(--space-3);
+    font-size: var(--step--1);
   }
 
   .tracklist {

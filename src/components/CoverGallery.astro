@@ -1,0 +1,170 @@
+---
+/**
+ * An edition's pictures beside its front cover (release-images.ts): the
+ * back, the booklet, the disc. A row of small ones under the cover; each
+ * opens large over the page, arrows and swipes going through them, Escape
+ * or a tap outside closing it. Without JavaScript each is a link to the
+ * picture itself.
+ */
+import CoverArt from './CoverArt.astro';
+
+interface Props {
+  /** The front, which leads the row. */
+  front: string | null;
+  title: string;
+  pictures: { art_key: string; label: string }[];
+}
+
+const { front, title, pictures } = Astro.props;
+const all = [...(front ? [{ art_key: front, label: 'Front' }] : []), ...pictures];
+---
+
+{
+  pictures.length > 0 && (
+    <div class="gallery" data-gallery>
+      <ul role="list" aria-label={`Pictures of ${title}`}>
+        {all.map((p, i) => (
+          <li>
+            <a href={`/${p.art_key}/1200.jpg`} data-index={i} aria-label={`${p.label}, larger`}>
+              <span class="thumb"><CoverArt artKey={p.art_key} title={title} sizes="3.5rem" /></span>
+              <span class="label">{p.label}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      <dialog class="viewer" aria-label={`Pictures of ${title}`}>
+        <figure>
+          <img alt="" data-large />
+          <figcaption data-caption></figcaption>
+        </figure>
+        <div class="controls">
+          <button type="button" class="button" data-step="-1" aria-label="Previous picture">‹</button>
+          <button type="button" class="button" data-close>Close</button>
+          <button type="button" class="button" data-step="1" aria-label="Next picture">›</button>
+        </div>
+      </dialog>
+    </div>
+  )
+}
+
+<script>
+  for (const gallery of document.querySelectorAll<HTMLElement>('[data-gallery]')) {
+    const links = [...gallery.querySelectorAll<HTMLAnchorElement>('a[data-index]')];
+    const dialog = gallery.querySelector('dialog')!;
+    const large = dialog.querySelector<HTMLImageElement>('[data-large]')!;
+    const caption = dialog.querySelector<HTMLElement>('[data-caption]')!;
+    let at = 0;
+    const show = (i: number) => {
+      at = (i + links.length) % links.length;
+      large.src = links[at]!.href;
+      large.alt = links[at]!.querySelector('.label')?.textContent ?? '';
+      caption.textContent = `${large.alt} · ${at + 1} of ${links.length}`;
+    };
+    for (const link of links) {
+      link.addEventListener('click', (event) => {
+        event.preventDefault();
+        show(Number(link.dataset.index));
+        dialog.showModal();
+      });
+    }
+    for (const button of dialog.querySelectorAll<HTMLButtonElement>('[data-step]')) button.addEventListener('click', () => show(at + Number(button.dataset.step)));
+    dialog.querySelector('[data-close]')!.addEventListener('click', () => dialog.close());
+    // A tap on the backdrop, outside the picture, closes it.
+    dialog.addEventListener('click', (event) => event.target === dialog && dialog.close());
+    dialog.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowRight') show(at + 1);
+      if (event.key === 'ArrowLeft') show(at - 1);
+    });
+    let startX: number | null = null;
+    dialog.addEventListener('pointerdown', (event) => (startX = event.clientX));
+    dialog.addEventListener('pointerup', (event) => {
+      if (startX !== null && Math.abs(event.clientX - startX) > 50) show(at + (event.clientX < startX ? 1 : -1));
+      startX = null;
+    });
+  }
+</script>
+
+<style>
+  /* As wide as the cover, never wider: without this the row's whole length widened the
+     cover's column and the page with it. */
+  .gallery {
+    width: 100%;
+    contain: inline-size;
+  }
+
+  /* One row under the cover, scrolling sideways: a booklet of eight took three rows. */
+  ul {
+    display: flex;
+    gap: var(--space-2);
+    margin: var(--space-3) 0 0;
+    padding: 0 0 var(--space-1);
+    list-style: none;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  li {
+    flex: none;
+  }
+
+  a {
+    display: grid;
+    gap: 2px;
+    justify-items: center;
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    text-decoration: none;
+  }
+
+  a:hover .label {
+    color: var(--text);
+  }
+
+  .thumb {
+    display: block;
+    width: 3.5rem;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: var(--radius-s);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+  }
+
+  .viewer {
+    width: min(92vw, 72rem);
+    max-height: 92vh;
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    background: var(--surface-1);
+    color: var(--text);
+  }
+
+  .viewer::backdrop {
+    background: rgb(0 0 0 / 0.75);
+  }
+
+  figure {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+  }
+
+  figure img {
+    width: 100%;
+    max-height: 76vh;
+    object-fit: contain;
+  }
+
+  figcaption {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    text-align: center;
+  }
+
+  .controls {
+    display: flex;
+    justify-content: center;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+  }
+</style>

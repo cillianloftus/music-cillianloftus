@@ -180,3 +180,19 @@ export async function albumDateFromEditions(albumId: string): Promise<void> {
     .bind(albumId)
     .run();
 }
+
+/**
+ * Your edition of an album (0084): the one the album page opens on and Play
+ * plays. Null, or the standard edition itself, goes back to the standard.
+ * Scores never follow it. Returns false when the release is not the album's.
+ */
+export async function setListenEdition(albumId: string, releaseId: string | null): Promise<boolean> {
+  if (releaseId) {
+    const owned = await env.DB.prepare(`SELECT 1 AS yes FROM release WHERE id = ? AND release_group_id = ?`).bind(releaseId, albumId).first();
+    if (!owned) return false;
+    const standard = await env.DB.prepare(`SELECT release_id FROM v_release_group_canonical WHERE release_group_id = ?`).bind(albumId).first<string>('release_id');
+    if (standard === releaseId) releaseId = null;
+  }
+  await env.DB.prepare(`UPDATE release_group SET listen_release_id = ? WHERE id = ?`).bind(releaseId, albumId).run();
+  return true;
+}

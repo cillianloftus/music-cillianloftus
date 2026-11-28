@@ -5,6 +5,7 @@ import { fillAlbumSoundFromDeezer } from '../../../../lib/sources/deezer';
 import { fillAlbumsMoreFromMusicBrainz } from '../../../../lib/sources/musicbrainz-more';
 import { enrichArtists } from '../../../../lib/artists';
 import { fillArtistsFromWiki } from '../../../../lib/sources/wikipedia';
+import { lookForImages } from '../../../../lib/release-images';
 
 /**
  * One round of a fill the nightly run does a little at a time, for
@@ -24,6 +25,8 @@ const FILLS: Record<string, () => Promise<{ left: number }>> = {
   artists: () => enrichArtists({ budgetMs: 25_000, limit: 30, count: true }),
   // Awards, labels, influences and more from Wikidata, for artists whose id is known.
   wikidata: () => fillArtistsFromWiki({ budgetMs: 25_000, limit: 60 }),
+  // Back covers, booklets and discs of physical editions, from the Cover Art Archive.
+  pictures: () => lookForImages({ budgetMs: 25_000 }),
 };
 
 export const POST: APIRoute = async ({ params }) => {
