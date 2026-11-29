@@ -20,6 +20,11 @@ import { FEW_LISTENERS, hiddenGems, medianListeners, tempoBands } from '../lib/i
 import { trackPlaces } from '../lib/catalogue';
 import MediaRow from '../components/MediaRow.astro';
 import RowList from '../components/RowList.astro';
+import SpotlightCard from '../components/SpotlightCard.astro';
+import { heardLately, ratedLately } from '../lib/lately';
+import { spotlights } from '../lib/spotlight';
+import { recapFor } from '../lib/recap/load';
+import { todayIn } from '../lib/today';
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
 // Kept per library state: every chart here reads the whole library.
 const [data, deep, facts, minds] = viewerId
@@ -33,7 +38,13 @@ const [data, deep, facts, minds] = viewerId
 const since = new Intl.DateTimeFormat('en-GB', { month: 'short', year: 'numeric', timeZone: 'Europe/Dublin' });
 // Whatever stands out in the ratings right now, found rather than chosen.
 // A deep pool, turned over on each visit (Findings, rotate).
-const findings = discover(facts, { limit: 30 });
+const findings = discover(facts, { limit: 60 });
+// What has happened lately: the month's ratings (public, like the ratings)
+// and, signed in, the week's listening. These turn over by themselves.
+const week = Astro.locals.user ? await recapFor(Astro.locals.user.id, 'last-7-days').catch(() => null) : null;
+const lately = [...ratedLately(facts), ...heardLately(week)];
+// A closer look at one artist or genre: the day draws the candidates, the browser picks one.
+const spots = spotlights(facts, { seed: todayIn(), count: 10 });
 const h = data?.headline;
 
 const monthLabel = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' });
@@ -127,18 +138,36 @@ const impactShare = h && h.ratedTracks ? Math.round((h.impactTracks / h.ratedTra
 
           {/* Where to go on a long page. */}
           <nav class="jumps" aria-label="Sections">
+            {lately.length > 0 && <a href="#lately">Lately</a>}
             <a href="#stands-out">Stands out</a>
+            {spots.length > 0 && <a href="#spotlight">Spotlight</a>}
             <a href="#scores">Scores</a>
             <a href="#over-time">Over time</a>
             <a href="#taste">Your taste</a>
             <a href="#artists">Artists</a>
           </nav>
 
+          {lately.length > 0 && (
+            <section aria-labelledby="lately-heading" id="lately" class="group">
+              <h2 id="lately-heading" class="group-heading">Lately</h2>
+              <Findings findings={lately} show={4} rotate="lately" />
+            </section>
+          )}
+
           {/* A group like the others, so its heading has the same room above its cards. */}
           <section aria-labelledby="patterns-heading" id="stands-out" class="group">
             <h2 id="patterns-heading" class="group-heading">What stands out</h2>
             {findings.length > 0 ? <Findings findings={findings} show={4} rotate="insights" /> : <p>Nothing stands out yet.</p>}
           </section>
+
+          {spots.length > 0 && (
+            <section aria-labelledby="spotlight-heading" id="spotlight" class="group">
+              <h2 id="spotlight-heading" class="group-heading">Spotlight</h2>
+              <div class="card">
+                <SpotlightCard spotlights={spots} overall={h!.averageTrack ?? 0} />
+              </div>
+            </section>
+          )}
 
           <div class="group" id="scores">
             <h2 class="group-heading">Scores</h2>

@@ -31,7 +31,7 @@ const more = findings.slice(show);
 <ul class="findings" role="list" data-first>
   {
     first.map((f, i) => (
-      <li class:list={['finding', `finding--${f.tone}`, { 'finding--link': f.href, 'finding--hunch': f.confidence === 'hunch' }]} data-rank={i}>
+      <li class:list={['finding', `finding--${f.tone}`, { 'finding--link': f.href, 'finding--hunch': f.confidence === 'hunch' }]} data-rank={i} data-key={f.key}>
         <span class="mark" aria-hidden="true">
           {f.tone === 'up' ? '↑' : f.tone === 'down' ? '↓' : '∿'}
         </span>
@@ -55,7 +55,7 @@ const more = findings.slice(show);
       <summary data-more-count>{more.length} more</summary>
       <ul class="findings" role="list" data-more>
         {more.map((f, i) => (
-          <li class:list={['finding', `finding--${f.tone}`, { 'finding--link': f.href, 'finding--hunch': f.confidence === 'hunch' }]} data-rank={show + i}>
+          <li class:list={['finding', `finding--${f.tone}`, { 'finding--link': f.href, 'finding--hunch': f.confidence === 'hunch' }]} data-rank={show + i} data-key={f.key}>
             <span class="mark" aria-hidden="true">
               {f.tone === 'up' ? '↑' : f.tone === 'down' ? '↓' : '∿'}
             </span>
@@ -78,37 +78,29 @@ const more = findings.slice(show);
 </div>
 
 <script>
+  import { draw } from '../lib/client/rotate';
   // Each visit, a fresh few: weighted to the stronger findings, and away
-  // from the ones shown here last time, remembered on this device.
+  // from any shown here in the last fortnight, remembered on this device.
   for (const box of document.querySelectorAll<HTMLElement>('.findings-box[data-rotate]')) {
-    const key = `findings-seen:${box.dataset.rotate}`;
     const show = Number(box.dataset.show);
     const first = box.querySelector<HTMLElement>('[data-first]');
     const more = box.querySelector<HTMLElement>('[data-more]');
     if (!first || !more) continue;
-    let seen: string[] = [];
-    try {
-      seen = JSON.parse(localStorage.getItem(key) ?? '[]') as string[];
-    } catch {}
-    const name = (li: HTMLElement) => li.querySelector('.headline')?.textContent?.trim() ?? '';
-    const pool = [...box.querySelectorAll<HTMLLIElement>('li.finding')].map((li) => ({
-      li,
-      weight: (1 / (1 + Number(li.dataset.rank) * 0.2)) * (seen.includes(name(li)) ? 0.12 : 1),
-    }));
-    const picked: HTMLLIElement[] = [];
-    while (picked.length < show && pool.length) {
-      let roll = Math.random() * pool.reduce((sum, p) => sum + p.weight, 0);
-      const i = Math.max(0, pool.findIndex((p) => (roll -= p.weight) <= 0));
-      picked.push(pool.splice(i, 1)[0]!.li);
-    }
+    const items = [...box.querySelectorAll<HTMLLIElement>('li.finding')];
+    // Rank 0 is the strongest; the weakest still turn up, a quarter as often.
+    const picked = new Set(
+      draw(
+        `findings:${box.dataset.rotate}`,
+        items.map((li) => ({ id: li.dataset.key!, weight: 1 / (1 + Number(li.dataset.rank) * 0.1) })),
+        show,
+      ),
+    );
     const byRank = (a: HTMLElement, b: HTMLElement) => Number(a.dataset.rank) - Number(b.dataset.rank);
-    first.replaceChildren(...picked.sort(byRank));
-    more.replaceChildren(...pool.map((p) => p.li).sort(byRank));
+    first.replaceChildren(...items.filter((li) => picked.has(li.dataset.key!)).sort(byRank));
+    const rest = items.filter((li) => !picked.has(li.dataset.key!)).sort(byRank);
+    more.replaceChildren(...rest);
     const count = box.querySelector('[data-more-count]');
-    if (count) count.textContent = `${pool.length} more`;
-    try {
-      localStorage.setItem(key, JSON.stringify(picked.map(name)));
-    } catch {}
+    if (count) count.textContent = `${rest.length} more`;
   }
 </script>
 

@@ -1,0 +1,238 @@
+---
+/**
+ * A closer look at one artist or genre (src/lib/spotlight.ts), a different
+ * one each visit: every candidate is in the page, the browser shows the one
+ * seen longest ago on this device (rotate.ts), and "Another" moves on.
+ * Without JavaScript the first is shown.
+ */
+import type { Spotlight } from '../lib/spotlight';
+import { scoreTone } from '../lib/format';
+import Findings from './Findings.astro';
+
+interface Props {
+  spotlights: Spotlight[];
+  /** The library's average song, to say where each stands. */
+  overall: number;
+}
+
+const { spotlights, overall } = Astro.props;
+const ordinal = (n: number) => {
+  const tens = n % 100;
+  const suffix = tens >= 11 && tens <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th';
+  return `${n}${suffix}`;
+};
+---
+
+{
+  spotlights.length > 0 && (
+    <div class="spotlight" data-spotlight>
+      {spotlights.map((s, i) => {
+        const gap = Math.round(s.average - overall);
+        const tone = (n: number) => scoreTone(Math.round(n));
+        return (
+          <article class="spot" data-spot={s.key} hidden={i > 0} aria-labelledby={`spot-${i}`}>
+            <header>
+              <p class="kicker">{s.kind === 'artist' ? 'Artist' : 'Genre'}</p>
+              <h3 id={`spot-${i}`}>
+                <a href={s.href}>{s.name}</a>
+              </h3>
+              <p class="summary">
+                {s.rated} songs rated, averaging{' '}
+                <strong class:list={['tabular', tone(s.average).className]} style={tone(s.average).style}>
+                  {Math.round(s.average)}
+                </strong>
+                {Math.abs(gap) >= 1 && <>, {Math.abs(gap)} {Math.abs(gap) === 1 ? 'point' : 'points'} {gap > 0 ? 'above' : 'below'} your usual</>}. {ordinal(s.rank)} of the {s.of}{' '}
+                {s.kind === 'artist' ? 'artists' : 'genres'} you’ve rated enough of.
+              </p>
+            </header>
+            <dl class="ends">
+              <div>
+                <dt>Best</dt>
+                <dd>
+                  <a href={`/track/${s.best.id}`}>{s.best.title}</a>
+                  <span class:list={['tabular', tone(s.best.score).className]} style={tone(s.best.score).style}>
+                    {Math.round(s.best.score)}
+                  </span>
+                </dd>
+              </div>
+              <div>
+                <dt>Weakest</dt>
+                <dd>
+                  <a href={`/track/${s.weakest.id}`}>{s.weakest.title}</a>
+                  <span class:list={['tabular', tone(s.weakest.score).className]} style={tone(s.weakest.score).style}>
+                    {Math.round(s.weakest.score)}
+                  </span>
+                </dd>
+              </div>
+            </dl>
+            {s.also && (
+              <p class="also">
+                <span class="also-label">{s.also.label}</span>{' '}
+                {s.also.items.map((item, j) => (
+                  <>
+                    {j > 0 && (j === s.also!.items.length - 1 ? ' and ' : ', ')}
+                    <a href={item.href}>{item.name}</a>
+                    {s.kind === 'genre' ? <span class="muted"> ({item.note} {item.note === "1" ? "song" : "songs"})</span> : <span class="muted">, averaging {item.note}</span>}
+                  </>
+                ))}
+              </p>
+            )}
+            {s.findings.length > 0 && <Findings findings={s.findings} show={2} moreList={false} />}
+          </article>
+        );
+      })}
+      {spotlights.length > 1 && (
+        <button type="button" class="button another" data-another hidden>
+          Another
+        </button>
+      )}
+    </div>
+  )
+}
+
+<script>
+  import { draw } from '../lib/client/rotate';
+  for (const box of document.querySelectorAll<HTMLElement>('[data-spotlight]')) {
+    const spots = [...box.querySelectorAll<HTMLElement>('[data-spot]')];
+    const show = (id: string | undefined) => {
+      if (!id) return;
+      for (const s of spots) s.hidden = s.dataset.spot !== id;
+    };
+    const next = () => {
+      const current = spots.find((s) => !s.hidden)?.dataset.spot;
+      show(draw('spotlight', spots.filter((s) => s.dataset.spot !== current).map((s) => ({ id: s.dataset.spot!, weight: 1 })), 1)[0]);
+    };
+    show(draw('spotlight', spots.map((s) => ({ id: s.dataset.spot!, weight: 1 })), 1)[0]);
+    const another = box.querySelector<HTMLButtonElement>('[data-another]');
+    if (another) {
+      another.hidden = false;
+      another.addEventListener('click', next);
+    }
+  }
+</script>
+
+<style>
+  .spotlight {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .spot {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .spot[hidden] {
+    display: none;
+  }
+
+  header {
+    display: grid;
+    gap: var(--space-1);
+  }
+
+  .kicker {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  h3 {
+    margin: 0;
+    font-size: var(--step-2);
+    letter-spacing: -0.02em;
+  }
+
+  h3 a {
+    text-decoration: none;
+  }
+
+  h3 a:hover {
+    text-decoration: underline;
+  }
+
+  .summary {
+    margin: 0;
+    color: var(--text-muted);
+    text-wrap: pretty;
+  }
+
+  .summary strong {
+    font-weight: 800;
+  }
+
+  /* The best and the weakest, side by side where there is room. */
+  .ends {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: var(--space-3);
+    margin: 0;
+  }
+
+  .ends div {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  dt {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 650;
+  }
+
+  dd {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
+    margin: 0;
+  }
+
+  dd a {
+    overflow: hidden;
+    font-weight: 700;
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  dd a:hover {
+    text-decoration: underline;
+  }
+
+  dd span {
+    font-weight: 800;
+  }
+
+  .also {
+    margin: 0;
+    text-wrap: pretty;
+  }
+
+  .also-label {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 650;
+  }
+
+  .also a {
+    font-weight: 700;
+    text-decoration: none;
+  }
+
+  .also a:hover {
+    text-decoration: underline;
+  }
+
+  .another {
+    justify-self: start;
+  }
+
+  .another[hidden] {
+    display: none;
+  }
+</style>

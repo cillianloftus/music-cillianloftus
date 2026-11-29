@@ -298,8 +298,9 @@ export async function loadRecap(userId: string, range: Range): Promise<RecapView
 
 /** A recap, kept until the library or the listening changes. Rolling ranges key on their days, so they turn over at midnight. */
 export async function recapFor(userId: string, slug: string | undefined, now = Date.now()): Promise<RecapView | null> {
-  const span = await listeningSpan(userId);
-  const range = parseRange(slug, now, span.first);
+  // Only "all" starts at the first listen; reading the span (67,000 rows) for any other range was wasted.
+  const earliest = slug === 'all' ? (await listeningSpan(userId)).first : null;
+  const range = parseRange(slug, now, earliest);
   if (!range) return null;
   return byLibrary(`recap:v2:${range.slug}:${range.from}:${range.to}`, userId, () => loadRecap(userId, range));
 }
