@@ -6,6 +6,7 @@
  */
 
 import { env } from 'cloudflare:workers';
+import { byDayMap } from '../library-cache';
 import { normaliseName, normaliseTitle } from '../text';
 import { titleKey, type TrackNaming } from './keys';
 
@@ -56,17 +57,45 @@ export function indexOf(rows: IndexRow[]): CatalogueIndex {
   return { bySpotify, byMbid, byName };
 }
 
-/** Every recording, keyed every way a listen might name it. One pass over the catalogue. */
+/** A recording's names as credited and its albums' titles: what matching by name needs beyond the recording row. */
+type Names = Pick<IndexRow, 'artists' | 'albums'>;
+
+/** Ids a statement is given at a time: bound JSON stays well under D1's limits. */
+const CHUNK = 2000;
+
+async function namesOf(ids: string[]): Promise<Record<string, Names>> {
+  const statements = [];
+  for (let i = 0; i < ids.length; i += CHUNK)
+    statements.push(
+      env.DB.prepare(
+        `SELECT r.value AS id,
+                (SELECT json_group_array(a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+                 WHERE c.entity_type = 'recording' AND c.entity_id = r.value AND c.role IN ('primary', 'featured')) AS artists,
+                (SELECT json_group_array(g.title) FROM track t JOIN release x ON x.id = t.release_id
+                 JOIN release_group g ON g.id = x.release_group_id WHERE t.recording_id = r.value) AS albums
+         FROM json_each(?1) r`,
+      ).bind(JSON.stringify(ids.slice(i, i + CHUNK))),
+    );
+  const out: Record<string, Names> = {};
+  for (const { results } of await env.DB.batch<Names & { id: string }>(statements)) for (const { id, ...names } of results) out[id] = names;
+  return out;
+}
+
+/**
+ * Every recording, keyed every way a listen might name it. The recordings
+ * themselves are read fresh (their Spotify and MusicBrainz ids fill in
+ * place); their credited names and album titles are kept for the day and
+ * grown as recordings are imported (byDayMap). Read whole each time, this
+ * was a million rows a run, six runs a day: 40% of the day's reads (29 Nov).
+ */
 export async function catalogueIndex(): Promise<CatalogueIndex> {
-  const { results } = await env.DB.prepare(
-    `SELECT r.id, r.title, r.mbid, r.spotify_id, r.length_ms,
-            (SELECT json_group_array(a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
-             WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role IN ('primary', 'featured')) AS artists,
-            (SELECT json_group_array(g.title) FROM track t JOIN release x ON x.id = t.release_id
-             JOIN release_group g ON g.id = x.release_group_id WHERE t.recording_id = r.id) AS albums
-     FROM recording r`,
-  ).all<IndexRow>();
-  return indexOf(results);
+  const { results } = await env.DB.prepare(`SELECT id, title, mbid, spotify_id, length_ms FROM recording`).all<Omit<IndexRow, 'artists' | 'albums'>>();
+  const names: Record<string, Names | null> = { ...(await byDayMap('match-names:v1', results.map((r) => r.id), namesOf)) };
+  // Every recording has a credited artist (none without on 29 Nov), so one kept without was
+  // caught mid-import: read again, not left unmatchable by name until tomorrow.
+  const caught = results.filter((r) => !names[r.id] || names[r.id]!.artists === '[]').map((r) => r.id);
+  if (caught.length) Object.assign(names, await namesOf(caught));
+  return indexOf(results.map((r) => ({ ...r, artists: names[r.id]?.artists ?? null, albums: names[r.id]?.albums ?? null })));
 }
 
 /**

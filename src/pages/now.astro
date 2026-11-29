@@ -179,7 +179,7 @@ const ICON = {
       ) : (
         <>
           <div class="player" data-player hidden={!song}>
-            <img class="cover" src={song?.art ?? ''} alt="" width="640" height="640" data-art />
+            <img class="cover" src={song?.art ?? undefined} alt="" width="640" height="640" data-art />
             <div class="titles">
               <h1 data-title>{links?.track ? <a href={links.track}>{song?.title}</a> : song?.title}</h1>
               <p class="by" data-by>

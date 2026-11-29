@@ -6,7 +6,7 @@
  */
 
 import { env } from 'cloudflare:workers';
-import { byHourAndGenres, byLibrary } from './library-cache';
+import { byDay, byHourAndGenres, byLibrary } from './library-cache';
 
 export interface GenreRow {
   id: string;
@@ -451,15 +451,28 @@ export const genreKey = (name: string) => name.toLowerCase().replace(/[-‐–]/
 /**
  * What Wikidata says each genre is a subclass of (P279), for genres it
  * knows as music genres (instance of Q188451). Names are the keys, as
- * given; parents come back as plain lower-case names.
+ * given; parents come back as plain lower-case names. Kept for the day
+ * (Wikidata's answer changes slowly, and it can take a minute to give it),
+ * and given up on after 25 seconds rather than leaving the page hanging.
  */
 export async function wikidataParents(names: string[]): Promise<Map<string, string[]>> {
+  if (names.length === 0) return new Map();
+  const asked = names.slice(0, 200);
+  const kept = await byDay(`wikidata-parents:v1:${await digest(asked.join(' '))}`, async () => [...(await askWikidata(asked)).entries()]);
+  return new Map(kept);
+}
+
+async function digest(text: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text)));
+  return [...bytes.slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function askWikidata(names: string[]): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
-  if (names.length === 0) return out;
   // Quotes, backslashes and line breaks would end the SPARQL string early.
   const literal = (s: string) => `"${s.replace(/["\\\r\n]/g, ' ')}"@en`;
   const query = `SELECT ?name ?parentLabel WHERE {
-    VALUES ?name { ${names.slice(0, 200).map(literal).join(' ')} }
+    VALUES ?name { ${names.map(literal).join(' ')} }
     ?genre rdfs:label ?name ; wdt:P31 wd:Q188451 ; wdt:P279 ?parent .
     ?parent rdfs:label ?parentLabel . FILTER(lang(?parentLabel) = "en")
   }`;
@@ -471,6 +484,9 @@ export async function wikidataParents(names: string[]): Promise<Map<string, stri
       'User-Agent': 'music-cillianloftus/0.1 ( https://music.cillianloftus.com )',
     },
     body: new URLSearchParams({ query }),
+    signal: AbortSignal.timeout(25_000),
+  }).catch((error: unknown) => {
+    throw new GenreError(error instanceof Error && error.name === 'TimeoutError' ? 'Wikidata took too long to answer. Try again in a minute.' : 'Wikidata could not be reached.');
   });
   if (!response.ok) throw new GenreError(`Wikidata returned ${response.status}.`);
   const json = (await response.json()) as { results: { bindings: { name: { value: string }; parentLabel: { value: string } }[] } };

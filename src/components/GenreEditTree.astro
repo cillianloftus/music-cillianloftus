@@ -2,6 +2,11 @@
 /**
  * One level of the genre tree editor, as nested lists: each genre with its
  * track count, a way to move it, and its children beneath. Recursive.
+ *
+ * Only the genre being edited (?edit=<id>) carries its forms: with three
+ * forms under every one of 650 genres the page was 2.7 MB and took a phone
+ * 17 seconds to lay out (29 Nov). Edit is a link to the same page with that
+ * genre open, so it works without JavaScript too.
  */
 
 export interface EditNode {
@@ -17,10 +22,19 @@ export interface EditNode {
 interface Props {
   nodes: EditNode[];
   suggestOpen: boolean;
+  /** The genre whose edit forms are open, if any. */
+  editId?: string | null;
   level?: number;
 }
 
-const { nodes, suggestOpen, level = 1 } = Astro.props;
+const { nodes, suggestOpen, editId = null, level = 1 } = Astro.props;
+const editHref = (id: string | null) => {
+  const q = new URLSearchParams();
+  if (suggestOpen) q.set('suggest', '1');
+  if (id) q.set('edit', id);
+  const query = q.toString();
+  return `/manage/genres${query ? `?${query}` : ''}${id ? `#genre-${id}` : ''}`;
+};
 ---
 
 <ul role="list" class:list={['tree', { nested: level > 1 }]}>
@@ -40,10 +54,15 @@ const { nodes, suggestOpen, level = 1 } = Astro.props;
               <button type="submit" aria-label={`Stop filing ${node.name} under ${p.name}`}>×</button>
             </form>
           ))}
-          <details class="move">
-            <summary>
+          {node.id !== editId ? (
+            <a class="edit" href={editHref(node.id)}>
               Edit<span class="visually-hidden"> {node.name}</span>
-            </summary>
+            </a>
+          ) : (
+          <div class="move">
+            <a class="edit" href={`${editHref(null)}#genre-${node.id}`} aria-current="true">
+              Done<span class="visually-hidden"> editing {node.name}</span>
+            </a>
             <form method="post" action="/api/write/genre">
               <input type="hidden" name="intent" value="rename" />
               <input type="hidden" name="id" value={node.id} />
@@ -75,9 +94,10 @@ const { nodes, suggestOpen, level = 1 } = Astro.props;
               <input class="input" id={`also-${node.id}`} name="parent" list="genre-names" autocomplete="off" placeholder="Another parent" required />
               <button class="button" type="submit">Add</button>
             </form>
-          </details>
+          </div>
+          )}
         </div>
-        {node.children.length > 0 && <Astro.self nodes={node.children} suggestOpen={suggestOpen} level={level + 1} />}
+        {node.children.length > 0 && <Astro.self nodes={node.children} suggestOpen={suggestOpen} editId={editId} level={level + 1} />}
       </li>
     ))
   }
@@ -122,12 +142,22 @@ const { nodes, suggestOpen, level = 1 } = Astro.props;
     font-size: var(--step--1);
   }
 
-  .move {
+  .edit {
     margin-left: auto;
   }
 
-  .move summary {
+  .move {
+    display: grid;
+    flex-basis: 100%;
+  }
+
+  .move .edit {
+    justify-self: end;
+  }
+
+  .edit {
     display: inline-flex;
+    text-decoration: none;
     align-items: center;
     min-height: var(--target);
     padding: 0 var(--space-2);
@@ -136,9 +166,8 @@ const { nodes, suggestOpen, level = 1 } = Astro.props;
     cursor: pointer;
   }
 
-  .move[open] {
-    flex-basis: 100%;
-    margin-left: 0;
+  .edit:hover {
+    color: var(--text);
   }
 
   .move form {

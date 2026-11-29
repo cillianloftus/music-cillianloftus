@@ -90,7 +90,11 @@ const keep = suggestOpen ? [{ name: 'suggest', value: '1' }] : [];
 
     <section aria-labelledby="suggest-heading">
       <h2 id="suggest-heading">Where they might belong</h2>
-      <GenreSuggestions suggestions={mbSuggestions} />
+      <GenreSuggestions
+        suggestions={mbSuggestions}
+        limit={params.get('all') === '1' ? null : 30}
+        allHref={`/manage/genres?all=1${suggestOpen ? '&suggest=1' : ''}#suggest-heading`}
+      />
     </section>
 
     <section class="suggest" aria-labelledby="wikidata-heading">
@@ -147,7 +151,7 @@ const keep = suggestOpen ? [{ name: 'suggest', value: '1' }] : [];
 
     <section aria-labelledby="tree-heading">
       <h2 id="tree-heading">Tree</h2>
-      {rows.length === 0 ? <p class="muted">No genres yet. They arrive with imports.</p> : <GenreEditTree nodes={roots} suggestOpen={suggestOpen} />}
+      {rows.length === 0 ? <p class="muted">No genres yet. They arrive with imports.</p> : <GenreEditTree nodes={roots} suggestOpen={suggestOpen} editId={params.get('edit')} />}
     </section>
 
     <section aria-labelledby="add-heading">

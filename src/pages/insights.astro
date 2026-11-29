@@ -13,7 +13,7 @@ import { deeperInsights, favourite, type Band } from '../lib/insights-deeper';
 import { discover, libraryFacts } from '../lib/discover';
 import Findings from '../components/Findings.astro';
 
-import { byLibrary } from '../lib/library-cache';
+import { byLibrary, byScores } from '../lib/library-cache';
 import { changedMinds } from '../lib/minds';
 import { scoreTone } from '../lib/format';
 import { FEW_LISTENERS, hiddenGems, medianListeners, tempoBands } from '../lib/insights-crowd';
@@ -30,9 +30,10 @@ const viewerId = Astro.locals.user?.id ?? (await ownerId());
 const [data, deep, facts, minds] = viewerId
   ? await Promise.all([
       byLibrary('insights:v3', viewerId, () => insights(viewerId)),
-      byLibrary('insights-deeper:v1', viewerId, () => deeperInsights(viewerId)),
+      // From ratings alone: kept while scores stand, so an import elsewhere does not void them (62,000 rows, 24 times a day).
+      byScores('insights-deeper:v1', viewerId, () => deeperInsights(viewerId)),
       libraryFacts(viewerId),
-      byLibrary('minds:v1', viewerId, () => changedMinds(viewerId)),
+      byScores('minds:v1', viewerId, () => changedMinds(viewerId)),
     ])
   : [null, null, [], []];
 const since = new Intl.DateTimeFormat('en-GB', { month: 'short', year: 'numeric', timeZone: 'Europe/Dublin' });

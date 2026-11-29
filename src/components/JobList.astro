@@ -160,7 +160,10 @@ const { jobs, shown, paused, back } = Astro.props;
     text-decoration: underline;
   }
 
+  /* Relative, so the screen-reader-only status (absolutely placed) is clipped with the line
+     rather than sticking out past it and widening the page on a phone. */
   .detail {
+    position: relative;
     overflow: hidden;
     color: var(--text-muted);
     font-size: var(--step--1);

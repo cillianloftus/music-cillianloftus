@@ -11,11 +11,22 @@ import { clearPlacements, type GenreSuggestion, type ParentPick, type Relation }
 
 interface Props {
   suggestions: GenreSuggestion[];
+  /**
+   * Rows shown of each list; a choice takes its row away, so the next come
+   * up on the next visit. All of them (464 on 29 Nov, 1,400 forms) made
+   * the page 1.7 MB. Null shows every one.
+   */
+  limit?: number | null;
+  /** Where "show all" goes. */
+  allHref?: string;
 }
 
-const { suggestions } = Astro.props;
-const unplaced = suggestions.filter((s) => !s.placed);
-const placed = suggestions.filter((s) => s.placed);
+const { suggestions, limit = 30, allHref } = Astro.props;
+const unplacedAll = suggestions.filter((s) => !s.placed);
+const placedAll = suggestions.filter((s) => s.placed);
+const unplaced = limit === null ? unplacedAll : unplacedAll.slice(0, limit);
+const placed = limit === null ? placedAll : placedAll.slice(0, limit);
+const hidden = unplacedAll.length - unplaced.length + placedAll.length - placed.length;
 const clear = clearPlacements(suggestions);
 const next = new Map(suggestions.map((s, i) => [s.id, suggestions[i + 1]?.id ?? '']));
 
@@ -51,7 +62,7 @@ const pickLabel = (s: GenreSuggestion, p: ParentPick) =>
 
       {[
         { list: unplaced, heading: null },
-        { list: placed, heading: `Further parents for placed genres (${placed.length})` },
+        { list: placed, heading: `Further parents for placed genres (${placedAll.length})` },
       ].map(({ list, heading }) => {
         const rows = (
           <ul role="list" class="rows">
@@ -122,6 +133,11 @@ const pickLabel = (s: GenreSuggestion, p: ParentPick) =>
           rows
         );
       })}
+      {hidden > 0 && allHref && (
+        <p class="muted">
+          {hidden.toLocaleString('en-GB')} more after these. <a href={allHref}>Show all</a>
+        </p>
+      )}
       <p class="muted hint">
         From MusicBrainz’s genre relationships. A plus adds the genre to the library too; “for” names the genre MusicBrainz
         gives when only one above it is here.

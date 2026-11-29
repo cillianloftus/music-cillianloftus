@@ -145,8 +145,8 @@ export async function removeImage(imageId: string, releaseId: string): Promise<v
  * only (CD, vinyl, cassette: 2,942 of 13,290 on 28 Nov), as a digital
  * release's archive entry is its front alone. On from where the last round
  * stopped (app_setting), for as long as the budget allows; new imports are
- * looked at as they land (runner.ts). Answers how many are left, so the fill
- * endpoint can be called until none are.
+ * looked at as they land (runner.ts). Answers left 1 while any are, 0 once
+ * none are, so the fill endpoint can be called until done.
  */
 export async function lookForImages({ budgetMs = 25_000 }: { budgetMs?: number } = {}): Promise<{ looked: number; added: number; left: number }> {
   const deadline = Date.now() + budgetMs;
@@ -169,6 +169,7 @@ export async function lookForImages({ budgetMs = 25_000 }: { budgetMs?: number }
   await env.DB.prepare(`INSERT INTO app_setting (key, value) VALUES ('release_images_cursor', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`)
     .bind(cursor)
     .run();
-  const left = (await env.DB.prepare(`SELECT count(*) AS n FROM release WHERE ${physical} AND id > ?`).bind(cursor).first<number>('n')) ?? 0;
-  return { looked, added, left };
+  // Whether any are left, not how many: the count scanned 5,200 rows a call (2.3 million on 28 Nov's fill).
+  const more = await env.DB.prepare(`SELECT 1 AS n FROM release WHERE ${physical} AND id > ? LIMIT 1`).bind(cursor).first<number>('n');
+  return { looked, added, left: more ? 1 : 0 };
 }
