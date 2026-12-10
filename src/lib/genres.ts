@@ -445,8 +445,8 @@ const WIKIDATA = 'https://query.wikidata.org/sparql';
 /** Wikidata classes that are categories of music rather than genres to file under. */
 const NOT_GENRES = /^(music|music genre|popular|popular music|art music|traditional music|music of .+|.+ music of .+)$/;
 
-/** Spelling-insensitive key for genre names: "hip-hop" and "Hip Hop" are one genre. */
-export const genreKey = (name: string) => name.toLowerCase().replace(/[-‐–]/g, ' ').replace(/\s+/g, ' ').trim();
+// One key for genre names, shared with the browser's list parsing.
+export { genreKey } from './genre-list';
 
 /**
  * What Wikidata says each genre is a subclass of (P279), for genres it

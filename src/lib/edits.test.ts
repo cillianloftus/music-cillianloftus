@@ -141,3 +141,17 @@ describe('undoing edits', () => {
     expect((await recordingCredits('a2')).map((c) => c.role)).toEqual(['primary']);
   });
 });
+
+describe('editTrackGenres', () => {
+  it('reads a pasted list and files names under the genres already here', async () => {
+    const { editTrackGenres } = await import('./edits');
+    db.exec(`INSERT INTO genre (id, name) VALUES ('g-hh', 'hip hop'), ('g-sp', 'synth-pop')`);
+    await editTrackGenres('a1', 'Hip-Hop; Synth Pop\n1. “Jazz Rap”.');
+    const tagged = db
+      .prepare(`SELECT g.name FROM genre_tag t JOIN genre g ON g.id = t.genre_id WHERE t.entity_type = 'recording' AND t.entity_id = 'a1' AND t.source = 'manual' ORDER BY g.name`)
+      .all()
+      .map((r) => (r as { name: string }).name);
+    expect(tagged).toEqual(['hip hop', 'jazz rap', 'synth-pop']);
+    expect(db.prepare(`SELECT count(*) AS n FROM genre WHERE name IN ('hip-hop', 'synth pop')`).get()).toEqual({ n: 0 });
+  });
+});

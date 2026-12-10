@@ -9,6 +9,7 @@
 import { env } from 'cloudflare:workers';
 import { z } from 'zod';
 import { parsePartialDate } from './dates';
+import { parseGenreList } from './genre-list';
 
 export class EditError extends Error {}
 
@@ -123,7 +124,7 @@ export async function editAlbum(userId: string, id: string, input: z.infer<typeo
 
   // Genres typed here are manual tags: they win over imported ones and are
   // never recomputed. Replacing them is the whole set, not a merge.
-  const names = [...new Set(input.genres.split(',').map((g) => g.trim().toLowerCase()).filter(Boolean))].slice(0, 12);
+  const names = parseGenreList(input.genres, await knownGenreNames());
   const existing = (
     await db.prepare(
       `SELECT g.name FROM genre_tag t JOIN genre g ON g.id = t.genre_id
@@ -206,9 +207,18 @@ export async function spotifyLinkStatements(
   ];
 }
 
+/**
+ * Every genre name and alias here, for matching a typed or pasted list
+ * (parseGenreList): about 700 short rows, read only when genres are saved.
+ */
+async function knownGenreNames(): Promise<string[]> {
+  const { results } = await env.DB.prepare(`SELECT name FROM genre UNION SELECT name FROM genre_alias`).all<{ name: string }>();
+  return results.map((r) => r.name);
+}
+
 /** Manual genre tags on a track, replacing its others as an album's do. */
 export async function editTrackGenres(recordingId: string, raw: string): Promise<void> {
-  const names = [...new Set(raw.split(',').map((g) => g.trim().toLowerCase()).filter(Boolean))].slice(0, 12);
+  const names = parseGenreList(raw, await knownGenreNames());
   const rows = names.map((name) => ({ name, id: crypto.randomUUID() }));
   const db = env.DB;
   await db.batch([

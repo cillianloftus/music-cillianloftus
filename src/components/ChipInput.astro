@@ -2,8 +2,10 @@
 /**
  * A list of short values (genres) edited as chips: each one a removable
  * tag, with a box that suggests from what already exists and adds on
- * Enter, comma or picking a suggestion. Backspace in an empty box takes
- * the last chip off.
+ * Enter, comma or picking a suggestion. A pasted list (commas, semicolons,
+ * one per line, bullets) becomes chips at once, each matched to an
+ * existing name whatever its hyphens or capitals (genre-list.ts, as the
+ * save reads it). Backspace in an empty box takes the last chip off.
  *
  * The suggestions are its own list (an ARIA combobox), not a <datalist>:
  * Chrome on Android draws a datalist as a see-through sheet over the page.
@@ -35,6 +37,8 @@ const hintId = hint ? `${id}-hint` : undefined;
 </chip-input>
 
 <script>
+  import { MAX_GENRES, genreKey, isList, parseGenreList } from '../lib/genre-list';
+
   class ChipInput extends HTMLElement {
     connectedCallback() {
       const raw = this.querySelector<HTMLInputElement>('input.raw');
@@ -42,10 +46,6 @@ const hintId = hint ? `${id}-hint` : undefined;
       if (!raw || !label || this.dataset.ready) return;
       this.dataset.ready = '1';
 
-      const values = raw.value
-        .split(',')
-        .map((v) => v.trim())
-        .filter(Boolean);
 
       // The raw field keeps the name and is what submits; the person types in a new box.
       raw.type = 'hidden';
@@ -60,6 +60,8 @@ const hintId = hint ? `${id}-hint` : undefined;
       entry.id = label.htmlFor;
       const options = [...this.querySelectorAll('datalist option')].map((o) => (o as HTMLOptionElement).value);
       this.querySelector('datalist')?.remove();
+      // Saved values as they are spelled here (an old capitalised one keeps its capitals).
+      const values = parseGenreList(raw.value, options);
       const listId = `${label.htmlFor}-suggestions`;
       entry.setAttribute('role', 'combobox');
       entry.setAttribute('aria-autocomplete', 'list');
@@ -119,12 +121,23 @@ const hintId = hint ? `${id}-hint` : undefined;
       };
 
       const add = (input: string) => {
-        for (const part of input.split(',')) {
-          const v = part.trim().toLowerCase();
-          if (!v || values.some((x) => x.toLowerCase() === v)) continue;
+        const added: string[] = [];
+        let full = false;
+        for (const v of parseGenreList(input, options)) {
+          if (values.some((x) => genreKey(x) === genreKey(v))) continue;
+          if (values.length >= MAX_GENRES) {
+            full = true;
+            break;
+          }
           values.push(v);
-          status.textContent = `${v} added.`;
+          added.push(v);
         }
+        status.textContent = [
+          added.length > 1 ? `${added.length} added: ${added.join(', ')}.` : added.length ? `${added[0]} added.` : '',
+          full ? `Only ${MAX_GENRES} are kept.` : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
         entry.value = '';
         sync();
       };
@@ -178,6 +191,14 @@ const hintId = hint ? `${id}-hint` : undefined;
         active = -1;
       };
       entry.addEventListener('input', refresh);
+      // A pasted list goes straight in as chips; a single name stays in the box to finish.
+      entry.addEventListener('paste', (event) => {
+        const text = event.clipboardData?.getData('text') ?? '';
+        if (!isList(text)) return;
+        event.preventDefault();
+        add(`${entry.value},${text}`);
+        close();
+      });
       entry.addEventListener('blur', close);
 
       entry.addEventListener('keydown', (event) => {
