@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { d1 } from '../test/d1';
 import { migratedDb, seedLibrary } from '../test/db';
-import { addParent, createGenre, deriveAlbumGenres, genreKey, GenreError, moveGenre, plainGenreName, removeParent, wikidataParents } from './genres';
+import { addParent, createGenre, deriveAlbumGenres, tracksDecide, genreKey, GenreError, moveGenre, plainGenreName, removeParent, wikidataParents } from './genres';
 import { compile } from './query/compile';
 import { definitionSchema } from './query/schema';
 import { insert } from '../test/db';
@@ -101,6 +101,30 @@ describe('deriving album genres', () => {
       { entity_id: 'rg-a', genre_id: 'g-rock', weight: 0.667 },
       { entity_id: 'rg-b', genre_id: 'g-rock', weight: 0.5 },
     ]);
+  });
+
+  it('lets songs all tagged by hand decide: the album’s imported tags step aside', async () => {
+    // Album A comes with an imported "indie" tag (fixture). Two of its three songs tagged: not yet.
+    insert(db, 'genre_tag', [tag('a1', 'g-rock'), tag('a2', 'g-rock')]);
+    await deriveAlbumGenres();
+    const albumTags = () => db.prepare(`SELECT genre_id, source FROM genre_tag WHERE entity_type = 'release_group' AND entity_id = 'rg-a' ORDER BY source, genre_id`).all();
+    expect(albumTags()).toContainEqual({ genre_id: 'g-indie', source: 'musicbrainz' });
+    // The third, by hand too (an imported tag on a song does not count): now the songs decide.
+    insert(db, 'genre_tag', [tag('a3', 'g-bedroom', 'musicbrainz')]);
+    await deriveAlbumGenres();
+    expect(albumTags()).toContainEqual({ genre_id: 'g-indie', source: 'musicbrainz' });
+    insert(db, 'genre_tag', [tag('a3', 'g-bedroom')]);
+    await deriveAlbumGenres();
+    expect(albumTags()).not.toContainEqual({ genre_id: 'g-indie', source: 'musicbrainz' });
+    expect(albumTags()).toContainEqual({ genre_id: 'g-rock', source: 'derived' });
+  });
+
+  it('counts songs, not skits, and needs two of them', () => {
+    const canon = [{ a: 'x', x: 'rx' }, { a: 'y', x: 'ry' }];
+    const tracks = [{ x: 'rx', r: 's1' }, { x: 'rx', r: 's2' }, { x: 'rx', r: 'skit' }, { x: 'ry', r: 'only' }];
+    const tags = [{ r: 's1', manual: 1 }, { r: 's2', manual: 1 }, { r: 'only', manual: 1 }];
+    expect([...tracksDecide(canon, tracks, tags, new Set(['skit']))]).toEqual(['x']);
+    expect([...tracksDecide(canon, tracks, tags, new Set())]).toEqual([]);
   });
 
   it('replaces its own rows on every run and leaves other album tags alone', async () => {

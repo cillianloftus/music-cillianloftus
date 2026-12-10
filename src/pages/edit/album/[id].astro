@@ -271,8 +271,9 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
         value={genresValue}
         options={allGenres.results.map((g) => g.name)}
         placeholder="Add a genre"
-        hint="Saving makes these your own tags, over the imported ones."
+        hint={manualGenres.results.length ? 'Set by you.' : 'From its songs and imports until you change them; a change makes them your own.'}
       />
+      <input type="hidden" name="genres_was" value={genresValue} />
       <div class="buttons">
         <button class="button button--primary" type="submit">Save</button>
         <a class="button button--quiet" href={`/album/${id}`}>Cancel</a>

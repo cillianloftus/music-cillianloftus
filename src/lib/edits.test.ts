@@ -33,6 +33,14 @@ describe('editAlbum', () => {
     expect(tags).toEqual([{ name: 'dream pop' }, { name: 'indie pop' }]);
   });
 
+  it('leaves genres alone when the form sends back what it showed', async () => {
+    // The form shows the album's imported "indie"; saving it untouched (for a title fix) must not make it the album's own.
+    await editAlbum('u-owner', 'rg-a', album({ title: 'Album A!', genres: 'indie', genres_was: 'indie' }));
+    expect(db.prepare(`SELECT count(*) AS n FROM genre_tag WHERE entity_id = 'rg-a' AND source = 'manual'`).get()).toEqual({ n: 0 });
+    await editAlbum('u-owner', 'rg-a', album({ genres: 'indie, dream pop', genres_was: 'indie' }));
+    expect(db.prepare(`SELECT count(*) AS n FROM genre_tag WHERE entity_id = 'rg-a' AND source = 'manual'`).get()).toEqual({ n: 2 });
+  });
+
   it('only accepts one of the album’s own editions as its standard', async () => {
     await expect(editAlbum('u-owner', 'rg-a', album({ preferred_release_id: 'r-b' }))).rejects.toBeInstanceOf(EditError);
     await editAlbum('u-owner', 'rg-a', album({ preferred_release_id: 'r-a-deluxe' }));

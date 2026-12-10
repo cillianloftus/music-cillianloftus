@@ -26,7 +26,13 @@ export const albumEdit = z.object({
   date: partialDate,
   availability: z.enum(['', 'for_sale', 'unpurchasable', 'unreleased']),
   preferred_release_id: z.string().max(64),
-  genres: z.string().max(500),
+  genres: z.string().max(2000),
+  /**
+   * The genres as the form showed them. Unchanged, they are left alone:
+   * saving the form for a date fix made the album's imported tags its own,
+   * and they then outranked its songs' genres for good (10 Dec).
+   */
+  genres_was: z.string().max(2000).optional(),
   /** The standard edition's label, which is what the album page shows. */
   label: z.string().trim().max(200).optional(),
   /** A Spotify album link or id; empty unlinks. */
@@ -124,7 +130,9 @@ export async function editAlbum(userId: string, id: string, input: z.infer<typeo
 
   // Genres typed here are manual tags: they win over imported ones and are
   // never recomputed. Replacing them is the whole set, not a merge.
-  const names = parseGenreList(input.genres, await knownGenreNames());
+  const known = await knownGenreNames();
+  const names = parseGenreList(input.genres, known);
+  const untouched = input.genres_was !== undefined && parseGenreList(input.genres_was, known).join('\u0000') === names.join('\u0000');
   const existing = (
     await db.prepare(
       `SELECT g.name FROM genre_tag t JOIN genre g ON g.id = t.genre_id
@@ -133,7 +141,7 @@ export async function editAlbum(userId: string, id: string, input: z.infer<typeo
       .bind(id)
       .all<{ name: string }>()
   ).results.map((r) => r.name);
-  if ([...names].sort().join() !== existing.join()) {
+  if (!untouched && [...names].sort().join() !== existing.join()) {
     const rows = names.map((name) => ({ name, id: crypto.randomUUID() }));
     statements.push(
       db.prepare(`DELETE FROM genre_tag WHERE entity_type = 'release_group' AND entity_id = ? AND source = 'manual'`).bind(id),

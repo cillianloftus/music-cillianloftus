@@ -6,6 +6,7 @@ import { fillAlbumsMoreFromMusicBrainz } from '../../../../lib/sources/musicbrai
 import { enrichArtists } from '../../../../lib/artists';
 import { fillArtistsFromWiki } from '../../../../lib/sources/wikipedia';
 import { lookForImages } from '../../../../lib/release-images';
+import { deriveAlbumGenres } from '../../../../lib/genres';
 
 /**
  * One round of a fill the nightly run does a little at a time, for
@@ -27,6 +28,8 @@ const FILLS: Record<string, () => Promise<{ left: number }>> = {
   wikidata: () => fillArtistsFromWiki({ budgetMs: 25_000, limit: 60 }),
   // Back covers, booklets and discs of physical editions, from the Cover Art Archive.
   pictures: () => lookForImages({ budgetMs: 25_000 }),
+  // Album genres from their songs, as the nightly run does (one pass, nothing left after).
+  'album-genres': async () => ({ derived: await deriveAlbumGenres(), left: 0 }),
 };
 
 export const POST: APIRoute = async ({ params }) => {

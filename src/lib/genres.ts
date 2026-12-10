@@ -518,12 +518,28 @@ export const DERIVE_THRESHOLD = 0.4;
  * every page was worked out afresh after a run that changed nothing.
  */
 export async function deriveAlbumGenres(threshold = DERIVE_THRESHOLD): Promise<number> {
-  const [canonRows, trackRows, recordingTags, albumTags] = await env.DB.batch([
+  const [canonRows, trackRows, recordingTags, albumTagRows, skitRows] = await env.DB.batch([
     env.DB.prepare(`SELECT release_group_id AS a, release_id AS x FROM v_release_group_canonical`),
     env.DB.prepare(`SELECT t.release_id AS x, t.recording_id AS r, rl.release_group_id AS a FROM track t JOIN release rl ON rl.id = t.release_id`),
-    env.DB.prepare(`SELECT entity_id AS r, genre_id AS g FROM genre_tag WHERE entity_type = 'recording' AND source <> 'derived'`),
+    env.DB.prepare(`SELECT entity_id AS r, genre_id AS g, source = 'manual' AS manual FROM genre_tag WHERE entity_type = 'recording' AND source <> 'derived'`),
     env.DB.prepare(`SELECT entity_id AS a, genre_id AS g, source, weight FROM genre_tag WHERE entity_type = 'release_group'`),
+    env.DB.prepare(`SELECT recording_id AS r FROM recording_kind WHERE kind = 'skit'`),
   ]);
+  // Albums whose songs all carry genres set by hand: those decide, and the
+  // album's imported tags (MusicBrainz, Genius, Spotify) step aside, so
+  // what Cillian filled in is used, not mixed with a placeholder (10 Dec:
+  // Glory Sound Prep kept "pop" and "r&b" beside its songs' alternative
+  // pop, art pop and electropop). Cleared on each run, so a refresh that
+  // brings them back loses them again; tags set on the album itself stay.
+  const decide = tracksDecide(
+    canonRows!.results as { a: string; x: string }[],
+    trackRows!.results as { x: string; r: string; a: string }[],
+    recordingTags!.results as { r: string; g: string; manual: number }[],
+    new Set((skitRows!.results as { r: string }[]).map((k) => k.r)),
+  );
+  const allAlbumTags = albumTagRows!.results as { a: string; g: string; source: string; weight: number }[];
+  const placeholders = allAlbumTags.filter((t) => decide.has(t.a) && t.source !== 'manual' && t.source !== 'derived');
+  const albumTags = { results: allAlbumTags.filter((t) => !placeholders.includes(t)) };
   const want = derivedAlbumGenres(
     canonRows!.results as { a: string; x: string }[],
     trackRows!.results as { x: string; r: string; a: string }[],
@@ -556,8 +572,38 @@ export async function deriveAlbumGenres(threshold = DERIVE_THRESHOLD): Promise<n
       ).bind(JSON.stringify(changed.slice(i, i + 200))),
     );
   }
+  for (let i = 0; i < placeholders.length; i += 200) {
+    statements.push(
+      env.DB.prepare(
+        `DELETE FROM genre_tag WHERE entity_type = 'release_group' AND source NOT IN ('manual', 'derived')
+           AND (entity_id, genre_id, source) IN (SELECT j.value ->> 0, j.value ->> 1, j.value ->> 2 FROM json_each(?1) j)`,
+      ).bind(JSON.stringify(placeholders.slice(i, i + 200).map((t) => [t.a, t.g, t.source]))),
+    );
+  }
   if (statements.length > 0) await env.DB.batch(statements);
   return want.size;
+}
+
+/**
+ * The albums whose songs decide their genres: every song on the standard
+ * edition (skits aside, at least two of them) has a genre set by hand.
+ * Pure.
+ */
+export function tracksDecide(
+  canon: { a: string; x: string }[],
+  tracks: { x: string; r: string }[],
+  recordingTags: { r: string; manual: number | boolean }[],
+  skits: Set<string>,
+): Set<string> {
+  const handTagged = new Set(recordingTags.filter((t) => t.manual).map((t) => t.r));
+  const onRelease = new Map<string, string[]>();
+  for (const t of tracks) (onRelease.get(t.x) ?? onRelease.set(t.x, []).get(t.x)!).push(t.r);
+  const out = new Set<string>();
+  for (const { a, x } of canon) {
+    const songs = [...new Set(onRelease.get(x) ?? [])].filter((r) => !skits.has(r));
+    if (songs.length >= 2 && songs.every((r) => handTagged.has(r))) out.add(a);
+  }
+  return out;
 }
 
 /**
