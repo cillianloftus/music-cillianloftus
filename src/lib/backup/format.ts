@@ -65,18 +65,40 @@ const POLYMORPHIC = ['artist_credit', 'genre_tag', 'rating'];
 const CATALOGUE = ['artist', 'work', 'recording', 'release_group', 'release', 'track', 'genre'];
 
 /**
- * Orders tables so parents come before children. Foreign keys are deferred
- * during a restore, so cycles (work <-> recording) are broken arbitrarily;
+ * Orders tables so parents come before children, by the foreign keys that
+ * must be filled (dump.ts passes only those; optional ones pointing ahead are
+ * loaded empty and filled in after). Any cycle left is broken arbitrarily;
  * but the entity-existence triggers fire immediately, so polymorphic tables
  * are placed after the whole catalogue.
  */
-export function restoreOrder(tables: string[], foreignKeys: Map<string, string[]>): string[] {
+export function restoreOrder(tables: string[], foreignKeys: Map<string, string[]>, optionalKeys: Map<string, string[]> = new Map()): string[] {
   const present = new Set(tables);
   const deps = new Map<string, Set<string>>();
   for (const table of tables) {
     const parents = new Set((foreignKeys.get(table) ?? []).filter((p) => p !== table && present.has(p)));
     if (POLYMORPHIC.includes(table)) for (const c of CATALOGUE) if (present.has(c)) parents.add(c);
     deps.set(table, parents);
+  }
+  // Optional keys order tables too, unless one would close a loop with what is
+  // already there (an album's listen_release_id against release.release_group_id):
+  // then it is left out, and its column loaded empty and filled in after.
+  const reaches = (from: string, to: string): boolean => {
+    const seen = new Set<string>();
+    const stack = [from];
+    while (stack.length) {
+      const t = stack.pop()!;
+      if (t === to) return true;
+      if (seen.has(t)) continue;
+      seen.add(t);
+      stack.push(...(deps.get(t) ?? []));
+    }
+    return false;
+  };
+  for (const table of [...tables].sort()) {
+    for (const parent of [...(optionalKeys.get(table) ?? [])].sort()) {
+      if (parent === table || !present.has(parent) || reaches(parent, table)) continue;
+      deps.get(table)!.add(parent);
+    }
   }
 
   const order: string[] = [];

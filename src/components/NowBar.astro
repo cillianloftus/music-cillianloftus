@@ -288,13 +288,27 @@ const onNow = Astro.url.pathname === '/now';
     visibility: hidden;
   }
 
-  /* Wider screens have no tab bar: a card in the bottom left corner. */
+  /* Wider screens have no tab bar: a player along the bottom, centred and
+     big enough to read across the room. It was a 22rem card in the corner
+     with a 40px cover, "so tiny on my desktop" (10 Dec). */
   @media (min-width: 40rem) {
     now-bar {
       right: auto;
       bottom: var(--space-4);
-      left: var(--space-4);
-      width: 22rem;
+      left: 50%;
+      width: min(40rem, calc(100vw - 2 * var(--space-4)));
+      transform: translateX(-50%);
+      gap: var(--space-2);
+      padding: var(--space-2) var(--space-3) var(--space-2) var(--space-2);
+      border-radius: calc(var(--radius-m) + var(--space-2));
+    }
+
+  }
+
+  /* Room for the bigger player at the foot of the page. */
+  @media (min-width: 40rem) {
+    :global(:root[data-nowbar] body) {
+      padding-bottom: 6.5rem;
     }
   }
 
@@ -407,5 +421,41 @@ const onNow = Astro.url.pathname === '/now';
     width: 0;
     background: var(--accent);
     transition: width 1s linear;
+  }
+
+  /* The desktop player's sizes: after the base rules, so they win. */
+  @media (min-width: 40rem) {
+    .nb-link {
+      grid-template-columns: 3.5rem minmax(0, 1fr);
+      gap: var(--space-3);
+    }
+
+    .nb-art {
+      width: 3.5rem;
+      height: 3.5rem;
+      border-radius: var(--radius-m);
+    }
+
+    .nb-title {
+      font-size: var(--step-0, 1rem);
+    }
+
+    .nb-by {
+      font-size: var(--step--1);
+    }
+
+    .nb-btn {
+      width: 3rem;
+      height: 3rem;
+    }
+
+    .nb-btn svg {
+      width: 1.6rem;
+      height: 1.6rem;
+    }
+
+    .nb-progress {
+      height: 3px;
+    }
   }
 </style>

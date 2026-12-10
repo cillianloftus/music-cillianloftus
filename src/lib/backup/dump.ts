@@ -42,13 +42,36 @@ export async function backupText(): Promise<{ created_at: string; migrations: st
   const tables = master.map((t) => t.name).filter((name) => !isExcluded(name));
 
   const foreignKeys = new Map<string, string[]>();
+  const optionalKeys = new Map<string, string[]>();
   const columns = new Map<string, string[]>();
   for (const table of tables) {
     const [fk, info] = await Promise.all([
-      env.DB.prepare('SELECT "table" AS parent FROM pragma_foreign_key_list(?)').bind(table).all<{ parent: string }>(),
+      // Only keys that must be filled decide the order. An optional one (an album's
+      // listen_release_id, 0084) made a loop with release.release_group_id, and
+      // where the walk entered it decided which came first: once album_holiday
+      // (0086) sorted ahead of release, releases came before their albums. Optional
+      // keys pointing ahead are loaded empty and filled in after (forwardColumns).
+      // A composite key (preferred_release_id with the album's own id) counts by
+      // its other columns: the row's own key is always there.
+      env.DB.prepare(
+        `SELECT f.id, f."table" AS parent, c."notnull" AS required, c.pk FROM pragma_foreign_key_list(?) f JOIN pragma_table_info(?) c ON c.name = f."from"`,
+      )
+        .bind(table, table)
+        .all<{ id: number; parent: string; required: number; pk: number }>(),
       env.DB.prepare('SELECT name FROM pragma_table_info(?) ORDER BY cid').bind(table).all<{ name: string }>(),
     ]);
-    foreignKeys.set(table, fk.results.map((r) => r.parent));
+    const keys = new Map<number, { parent: string; required: boolean; own: boolean }>();
+    for (const r of fk.results) {
+      const k = keys.get(r.id) ?? { parent: r.parent, required: true, own: false };
+      if (r.pk > 0) k.own = true;
+      else if (!r.required) k.required = false;
+      keys.set(r.id, k);
+    }
+    // A composite key through the row's own id ("my preferred edition is one of mine")
+    // never orders tables: it is always loaded empty and filled in after.
+    const plain = [...keys.values()].filter((k) => !(k.own && !k.required));
+    foreignKeys.set(table, plain.filter((k) => k.required).map((k) => k.parent));
+    optionalKeys.set(table, plain.filter((k) => !k.required).map((k) => k.parent));
     columns.set(table, info.results.map((c) => c.name));
   }
 
@@ -67,7 +90,7 @@ export async function backupText(): Promise<{ created_at: string; migrations: st
     version: BACKUP_VERSION,
     created_at,
     migrations,
-    restore_order: restoreOrder(tables, foreignKeys),
+    restore_order: restoreOrder(tables, foreignKeys, optionalKeys),
   };
 
   async function* pieces(): AsyncGenerator<string> {

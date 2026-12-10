@@ -456,6 +456,12 @@ const data = JSON.stringify({ album: albumId, ...sheet, roles }).replace(/</g, '
     bottom: calc(var(--tabbar-space, 0px) + 4.5rem);
   }
 
+  @media (min-width: 40rem) {
+    :root[data-nowbar] .tg-bar {
+      bottom: 6.5rem;
+    }
+  }
+
   .tg-bar-head {
     display: flex;
     align-items: baseline;
