@@ -27,6 +27,7 @@ const TYPE_LABELS: Record<string, string> = {
   mixtape: 'Mixtape',
   soundtrack: 'Soundtrack',
   live: 'Live album',
+  holiday: 'Holiday',
 };
 
 export function typeLabel(type: string): string {

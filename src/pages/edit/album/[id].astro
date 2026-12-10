@@ -90,6 +90,7 @@ const TYPES = [
   ['compilation', 'Compilation'],
   ['soundtrack', 'Soundtrack'],
   ['live', 'Live album'],
+  ['holiday', 'Holiday'],
 ];
 const edits = await editsOf('release_group', id);
 // Each edition's own edits, for the marks in its form.
@@ -502,6 +503,13 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
   /* The track sheet takes the page's whole width: six columns do not fit the forms' 44rem. */
   .page > .sheet {
     max-width: none;
+  }
+
+  /* On a phone the sheet keeps its width for the tracks, not the card's padding. */
+  @media (max-width: 52rem) {
+    .page > .sheet {
+      padding-inline: var(--space-2);
+    }
   }
 
   .sheet-head {

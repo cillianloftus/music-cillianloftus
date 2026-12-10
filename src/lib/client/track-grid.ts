@@ -710,10 +710,12 @@ const suggest = (() => {
           return li;
         }),
       );
+      // Under the box, as wide as it (at least 200px), and never past the screen's edge.
       const box = input.getBoundingClientRect();
-      el.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - 248))}px`;
+      const width = Math.min(Math.max(box.width, 200), window.innerWidth - 16);
+      el.style.width = `${width}px`;
+      el.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - width - 8))}px`;
       el.style.top = `${box.bottom + 4}px`;
-      el.style.minWidth = `${Math.max(box.width, 200)}px`;
       el.hidden = false;
       api.open = true;
       active = -1;

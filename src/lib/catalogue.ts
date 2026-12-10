@@ -104,8 +104,9 @@ export async function redirectFor(entityType: string, id: string): Promise<strin
 
 // Scores come from the viewer's album scores (album-scores.ts), not a join
 // on v_release_score, which is built whole for every query that names it.
+// A holiday album (0086) is type 'album' underneath, reported as 'holiday'.
 const SUMMARY_COLUMNS = `
-  g.id, g.title, g.type, g.status, g.first_release_date, g.date_precision, r.art_key`;
+  g.id, g.title, CASE WHEN EXISTS (SELECT 1 FROM album_holiday h WHERE h.release_group_id = g.id) THEN 'holiday' ELSE g.type END AS type, g.status, g.first_release_date, g.date_precision, r.art_key`;
 
 const SUMMARY_JOINS = `
   LEFT JOIN v_release_group_canonical c ON c.release_group_id = g.id

@@ -41,6 +41,15 @@ describe('editAlbum', () => {
     expect(db.prepare(`SELECT count(*) AS n FROM genre_tag WHERE entity_id = 'rg-a' AND source = 'manual'`).get()).toEqual({ n: 2 });
   });
 
+  it('makes an album a holiday album and back, its type still album underneath', async () => {
+    const { releaseGroup } = await import('./catalogue');
+    await editAlbum('u-owner', 'rg-a', album({ type: 'holiday' }));
+    expect(db.prepare(`SELECT type FROM release_group WHERE id = 'rg-a'`).get()).toEqual({ type: 'album' });
+    expect((await releaseGroup('rg-a', 'u-owner'))!.type).toBe('holiday');
+    await editAlbum('u-owner', 'rg-a', album({ type: 'album' }));
+    expect((await releaseGroup('rg-a', 'u-owner'))!.type).toBe('album');
+  });
+
   it('only accepts one of the album’s own editions as its standard', async () => {
     await expect(editAlbum('u-owner', 'rg-a', album({ preferred_release_id: 'r-b' }))).rejects.toBeInstanceOf(EditError);
     await editAlbum('u-owner', 'rg-a', album({ preferred_release_id: 'r-a-deluxe' }));

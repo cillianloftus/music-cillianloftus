@@ -1,170 +1,353 @@
 ---
 /**
- * An edition's pictures beside its front cover (release-images.ts): the
- * back, the booklet, the disc. A row of small ones under the cover; each
- * opens large over the page, arrows and swipes going through them, Escape
- * or a tap outside closing it. Without JavaScript each is a link to the
- * picture itself.
+ * An album's cover, with what else there is of it (release-images.ts):
+ * the cover is the gallery. With a back, a Flip button on the cover's
+ * corner turns it over, as you would a CD case; with more (booklet pages,
+ * the disc), a second button opens every picture large, arrows and swipes
+ * going through them. Tapping the cover opens it large too. Nothing sits
+ * under the cover: a strip of labelled thumbnails there looked bolted on
+ * and did not say "there is a back" (10 Dec).
+ *
+ * The front is the slot (CoverArt), so the page keeps its own cover.
  */
-import CoverArt from './CoverArt.astro';
-
 interface Props {
-  /** The front, which leads the row. */
+  /** The front, for the large view. */
   front: string | null;
   title: string;
   pictures: { art_key: string; label: string }[];
 }
 
 const { front, title, pictures } = Astro.props;
-const all = [...(front ? [{ art_key: front, label: 'Front' }] : []), ...pictures];
+const back = pictures.find((p) => p.label === 'Back') ?? null;
+const rest = pictures.filter((p) => p !== back);
+// Every picture for the large view, front first, then the back.
+const all = [...(front ? [{ art_key: front, label: 'Front' }] : []), ...(back ? [back] : []), ...rest];
+const restStart = rest.length ? all.indexOf(rest[0]!) : 0;
+const restLabel = (() => {
+  const kinds = [...new Set(rest.map((p) => p.label.replace(/ \d+$/, '').toLowerCase()))];
+  return kinds.length === 1 && kinds[0] === 'booklet' ? 'the booklet' : kinds.join(', ');
+})();
 ---
 
-{
-  pictures.length > 0 && (
-    <div class="gallery" data-gallery>
-      <ul role="list" aria-label={`Pictures of ${title}`}>
-        {all.map((p, i) => (
-          <li>
-            <a href={`/${p.art_key}/1200.jpg`} data-index={i} aria-label={`${p.label}, larger`}>
-              <span class="thumb"><CoverArt artKey={p.art_key} title={title} sizes="3.5rem" /></span>
-              <span class="label">{p.label}</span>
-            </a>
-          </li>
-        ))}
-      </ul>
-      <dialog class="viewer" aria-label={`Pictures of ${title}`}>
-        <figure>
-          <img alt="" data-large />
-          <figcaption data-caption></figcaption>
-        </figure>
-        <div class="controls">
-          <button type="button" class="button" data-step="-1" aria-label="Previous picture">‹</button>
-          <button type="button" class="button" data-close>Close</button>
-          <button type="button" class="button" data-step="1" aria-label="Next picture">›</button>
-        </div>
-      </dialog>
+<div class:list={['cover-gallery', { 'has-pictures': all.length > 1 }]} data-cover-gallery>
+  <div class="faces">
+    <div class="face front">
+      <slot />
     </div>
-  )
-}
+    {
+      back && (
+        <div class="face back" aria-hidden="true">
+          <img src={`/${back.art_key}/500.jpg`} srcset={`/${back.art_key}/500.jpg 500w, /${back.art_key}/1200.jpg 1200w`} sizes="(min-width: 48rem) 20rem, calc(100vw - 32px)" alt={`Back of ${title}`} width="500" height="500" loading="lazy" decoding="async" />
+        </div>
+      )
+    }
+  </div>
+
+  {
+    all.length > 1 && (
+      <>
+        {/* The whole cover opens the large view, under the buttons. */}
+        <button type="button" class="open-cover" data-open="0" aria-label={`See the pictures of ${title} large`} />
+        <div class="controls">
+          {back && (
+            <button type="button" class="pill" data-flip aria-pressed="false" aria-label="Turn the cover over">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 12a8 8 0 0 1 13.7-5.6M20 12a8 8 0 0 1-13.7 5.6M17.7 3v3.4h-3.4M6.3 21v-3.4h3.4" />
+              </svg>
+              <span data-flip-label>Back</span>
+            </button>
+          )}
+          {rest.length > 0 && (
+            <button type="button" class="pill" data-open={String(restStart)} aria-label={`See ${restLabel} (${rest.length} ${rest.length === 1 ? 'picture' : 'pictures'})`}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3.5" y="5.5" width="13" height="13" rx="2" />
+                <path d="M7.5 3.5h11a2 2 0 0 1 2 2v11" />
+              </svg>
+              {rest.length}
+            </button>
+          )}
+        </div>
+        <dialog class="viewer" aria-label={`Pictures of ${title}`}>
+          <figure>
+            <img alt="" data-large />
+            <figcaption data-caption />
+          </figure>
+          <div class="viewer-controls">
+            <button type="button" class="round" data-step="-1" aria-label="Previous picture">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+            </button>
+            <button type="button" class="round" data-close aria-label="Close">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+            <button type="button" class="round" data-step="1" aria-label="Next picture">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
+            </button>
+          </div>
+          <ul hidden data-pictures>
+            {all.map((p) => <li data-key={p.art_key} data-label={p.label} />)}
+          </ul>
+        </dialog>
+      </>
+    )
+  }
+</div>
 
 <script>
-  for (const gallery of document.querySelectorAll<HTMLElement>('[data-gallery]')) {
-    const links = [...gallery.querySelectorAll<HTMLAnchorElement>('a[data-index]')];
-    const dialog = gallery.querySelector('dialog')!;
+  for (const gallery of document.querySelectorAll<HTMLElement>('[data-cover-gallery]')) {
+    const dialog = gallery.querySelector('dialog');
+    const flip = gallery.querySelector<HTMLButtonElement>('[data-flip]');
+    const flipLabel = gallery.querySelector('[data-flip-label]');
+    const back = gallery.querySelector<HTMLElement>('.face.back');
+    if (flip) {
+      // Its back's picture is loaded once there is a sign it may be wanted.
+      flip.addEventListener('pointerenter', () => back?.querySelector('img')?.setAttribute('loading', 'eager'), { once: true });
+      flip.addEventListener('click', () => {
+        const turned = gallery.classList.toggle('turned');
+        flip.setAttribute('aria-pressed', String(turned));
+        flip.setAttribute('aria-label', turned ? 'Turn the cover back to the front' : 'Turn the cover over');
+        if (flipLabel) flipLabel.textContent = turned ? 'Front' : 'Back';
+        back?.setAttribute('aria-hidden', String(!turned));
+      });
+    }
+    if (!dialog) continue;
+    const pictures = [...dialog.querySelectorAll<HTMLElement>('[data-pictures] li')].map((li) => ({ key: li.dataset.key!, label: li.dataset.label! }));
     const large = dialog.querySelector<HTMLImageElement>('[data-large]')!;
     const caption = dialog.querySelector<HTMLElement>('[data-caption]')!;
     let at = 0;
     const show = (i: number) => {
-      at = (i + links.length) % links.length;
-      large.src = links[at]!.href;
-      large.alt = links[at]!.querySelector('.label')?.textContent ?? '';
-      caption.textContent = `${large.alt} · ${at + 1} of ${links.length}`;
+      at = (i + pictures.length) % pictures.length;
+      large.src = `/${pictures[at]!.key}/1200.jpg`;
+      large.alt = pictures[at]!.label;
+      caption.textContent = `${pictures[at]!.label} · ${at + 1} of ${pictures.length}`;
     };
-    for (const link of links) {
-      link.addEventListener('click', (event) => {
-        event.preventDefault();
-        show(Number(link.dataset.index));
+    for (const opener of gallery.querySelectorAll<HTMLButtonElement>('[data-open]')) {
+      opener.addEventListener('click', () => {
+        // The cover opens on whichever side is showing.
+        const start = opener.classList.contains('open-cover') && gallery.classList.contains('turned') ? 1 : Number(opener.dataset.open);
+        show(start);
         dialog.showModal();
       });
     }
-    for (const button of dialog.querySelectorAll<HTMLButtonElement>('[data-step]')) button.addEventListener('click', () => show(at + Number(button.dataset.step)));
+    for (const b of dialog.querySelectorAll<HTMLButtonElement>('[data-step]')) b.addEventListener('click', () => show(at + Number(b.dataset.step)));
     dialog.querySelector('[data-close]')!.addEventListener('click', () => dialog.close());
-    // A tap on the backdrop, outside the picture, closes it.
-    dialog.addEventListener('click', (event) => event.target === dialog && dialog.close());
-    dialog.addEventListener('keydown', (event) => {
-      if (event.key === 'ArrowRight') show(at + 1);
-      if (event.key === 'ArrowLeft') show(at - 1);
+    dialog.addEventListener('click', (e) => e.target === dialog && dialog.close());
+    dialog.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight') show(at + 1);
+      if (e.key === 'ArrowLeft') show(at - 1);
     });
     let startX: number | null = null;
-    dialog.addEventListener('pointerdown', (event) => (startX = event.clientX));
-    dialog.addEventListener('pointerup', (event) => {
-      if (startX !== null && Math.abs(event.clientX - startX) > 50) show(at + (event.clientX < startX ? 1 : -1));
+    dialog.addEventListener('pointerdown', (e) => (startX = e.clientX));
+    dialog.addEventListener('pointerup', (e) => {
+      if (startX !== null && Math.abs(e.clientX - startX) > 50) show(at + (e.clientX < startX ? 1 : -1));
       startX = null;
     });
   }
 </script>
 
 <style>
-  /* As wide as the cover, never wider: without this the row's whole length widened the
-     cover's column and the page with it. */
-  .gallery {
-    width: 100%;
-    contain: inline-size;
+  .cover-gallery {
+    position: relative;
+    perspective: 1600px;
   }
 
-  /* One row under the cover, scrolling sideways: a booklet of eight took three rows. */
-  ul {
+  /* Turned over as a case is: the back is the other side of the same square. */
+  .faces {
+    display: grid;
+    transform-style: preserve-3d;
+    transition: transform 0.6s cubic-bezier(0.3, 0.7, 0.2, 1);
+  }
+
+  .turned .faces {
+    transform: rotateY(180deg);
+  }
+
+  .face {
+    grid-area: 1 / 1;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+  }
+
+  .face :global(img),
+  .face :global(svg.cover) {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: var(--radius-m);
+    object-fit: cover;
+  }
+
+  .back {
+    transform: rotateY(180deg);
+  }
+
+  /* A CD's back is wider than it is tall: shown whole, not cropped to the square. */
+  .face.back img {
+    background: #0c0c0e;
+    object-fit: contain;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .faces {
+      transition: none;
+    }
+
+    .turned .faces {
+      transform: none;
+    }
+
+    .face {
+      backface-visibility: visible;
+    }
+
+    .back {
+      transform: none;
+      opacity: 0;
+    }
+
+    .turned .back {
+      opacity: 1;
+    }
+  }
+
+  .open-cover {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-m);
+    background: none;
+    cursor: zoom-in;
+  }
+
+  .open-cover:focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 3px;
+  }
+
+  /* On the cover's corner, quiet until wanted: dark glass whatever the art. */
+  .controls {
+    position: absolute;
+    right: var(--space-3);
+    bottom: var(--space-3);
     display: flex;
     gap: var(--space-2);
-    margin: var(--space-3) 0 0;
-    padding: 0 0 var(--space-1);
-    list-style: none;
-    overflow-x: auto;
-    scrollbar-width: thin;
   }
 
-  li {
-    flex: none;
-  }
-
-  a {
-    display: grid;
-    gap: 2px;
-    justify-items: center;
-    color: var(--text-muted);
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 2.25rem;
+    padding: 0 var(--space-3);
+    border: 1px solid rgb(255 255 255 / 0.18);
+    border-radius: 999px;
+    background: rgb(12 12 14 / 0.62);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    color: #fff;
+    font: inherit;
     font-size: var(--step--1);
-    text-decoration: none;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background-color 0.15s, transform 0.15s;
   }
 
-  a:hover .label {
-    color: var(--text);
+  .pill:hover {
+    background: rgb(12 12 14 / 0.82);
   }
 
-  .thumb {
-    display: block;
-    width: 3.5rem;
-    aspect-ratio: 1;
-    overflow: hidden;
-    border-radius: var(--radius-s);
-    box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+  .pill:active {
+    transform: scale(0.96);
   }
 
+  .pill:focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .pill svg {
+    width: 1rem;
+    height: 1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* The large view: the picture, dark around it, round buttons beneath. */
   .viewer {
-    width: min(92vw, 72rem);
-    max-height: 92vh;
-    padding: var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-l);
-    background: var(--surface-1);
-    color: var(--text);
+    width: min(94vw, 64rem);
+    max-width: none;
+    max-height: 94vh;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #fff;
+    overflow: visible;
   }
 
   .viewer::backdrop {
-    background: rgb(0 0 0 / 0.75);
+    background: rgb(0 0 0 / 0.88);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
   }
 
   figure {
     display: grid;
     gap: var(--space-2);
+    justify-items: center;
     margin: 0;
   }
 
   figure img {
-    width: 100%;
-    max-height: 76vh;
+    max-width: 100%;
+    max-height: 80vh;
+    border-radius: var(--radius-m);
     object-fit: contain;
+    box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
   }
 
   figcaption {
-    color: var(--text-muted);
+    color: rgb(255 255 255 / 0.75);
     font-size: var(--step--1);
-    text-align: center;
   }
 
-  .controls {
+  .viewer-controls {
     display: flex;
     justify-content: center;
-    gap: var(--space-2);
-    margin-top: var(--space-2);
+    gap: var(--space-3);
+    margin-top: var(--space-3);
+  }
+
+  .round {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border: 1px solid rgb(255 255 255 / 0.22);
+    border-radius: 50%;
+    background: rgb(255 255 255 / 0.08);
+    color: #fff;
+    cursor: pointer;
+  }
+
+  .round:hover {
+    background: rgb(255 255 255 / 0.18);
+  }
+
+  .round:focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .round svg {
+    width: 1.25rem;
+    height: 1.25rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
 </style>

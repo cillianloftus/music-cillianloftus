@@ -311,14 +311,15 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     )}
     <EntityHero artWidth="20rem">
       <Fragment slot="art">
-        <CoverArt
-          artKey={shownArt}
-          title={album.title}
-          alt={`Cover of ${shown && !isStandard ? shown.title : album.title}`}
-          sizes="(min-width: 48rem) 20rem, calc(100vw - 32px)"
-          priority
-        />
-        <CoverGallery front={shownArt} title={shown?.title ?? album.title} pictures={pictures} />
+        <CoverGallery front={shownArt} title={shown?.title ?? album.title} pictures={pictures}>
+          <CoverArt
+            artKey={shownArt}
+            title={album.title}
+            alt={`Cover of ${shown && !isStandard ? shown.title : album.title}`}
+            sizes="(min-width: 48rem) 20rem, calc(100vw - 32px)"
+            priority
+          />
+        </CoverGallery>
         {/* No cover yet: where to set one (found online, from a link, or a file). */}
         {user && !shownArt && (
           <a class="add-cover" href={`/edit/album/${album.id}#cover`}>

@@ -292,8 +292,8 @@ const data = JSON.stringify({ album: albumId, ...sheet, roles }).replace(/</g, '
   }
 
   .tg-entry {
-    flex: 1 1 4rem;
-    min-width: 4rem;
+    flex: 1 1 2.5rem;
+    min-width: 2.5rem;
     min-height: 1.75rem;
     padding: 0;
     border: 0;
@@ -451,6 +451,11 @@ const data = JSON.stringify({ album: albumId, ...sheet, roles }).replace(/</g, '
     display: none;
   }
 
+  /* Above the mini player while it shows (NowBar sets data-nowbar). */
+  :root[data-nowbar] .tg-bar {
+    bottom: calc(var(--tabbar-space, 0px) + 4.5rem);
+  }
+
   .tg-bar-head {
     display: flex;
     align-items: baseline;
@@ -515,7 +520,9 @@ const data = JSON.stringify({ album: albumId, ...sheet, roles }).replace(/</g, '
     }
 
     .tg-row {
-      grid-template-columns: 2rem 1.75rem auto minmax(0, 1fr);
+      grid-template-columns: 1.6rem 1.1rem auto minmax(0, 1fr);
+      gap: 0 6px;
+      padding-inline: 6px;
       grid-template-areas:
         'check pos title title'
         'check . kind credits'

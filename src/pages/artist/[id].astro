@@ -103,6 +103,7 @@ const SHELVES = [
   { key: 'live', heading: 'Live', types: ['live'] },
   { key: 'compilations', heading: 'Compilations', types: ['compilation'] },
   { key: 'soundtracks', heading: 'Soundtracks', types: ['soundtrack'] },
+  { key: 'holiday', heading: 'Holiday', types: ['holiday'] },
 ];
 const shelves = [
   ...SHELVES.map((s) => ({ ...s, items: releases.filter((a) => s.types.includes(a.type)), closed: false })),

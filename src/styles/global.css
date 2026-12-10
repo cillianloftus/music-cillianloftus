@@ -320,6 +320,15 @@ h1 {
 
 /* A form or a group of settings, set apart from the page: every edit and
    manage page's sections. Pages add only what differs (a wider gap). */
+/* A card's parts may be narrower than their widest content: a dropdown is as
+   wide as its longest option ("Fold into" listed every album by the artist)
+   and pushed Edit album wider than a phone (10 Dec). */
+.form-card > *,
+.form-card .input {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .form-card {
   display: grid;
   gap: var(--space-3);

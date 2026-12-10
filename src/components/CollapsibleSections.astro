@@ -170,8 +170,11 @@ const on = path.startsWith('/edit/') || path.startsWith('/manage/');
   }
 
   /* The body keeps the card's own spacing between its parts. */
+  /* One column no wider than the card, whatever is in it: a dropdown of long
+     album titles made it 430px on a 390px phone. */
   .fold-body {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: inherit;
     min-width: 0;
   }
