@@ -42,11 +42,12 @@ const Heading = level;
     margin-left: 0.4em;
   }
 
-  /* Open, a kind goes after the closed ones: they stay together as a row to
-     choose from, and the open one spreads out beneath them, rather than
-     sitting between two rows of tiles (Compilations, 10 Dec). */
+  /* Open, a kind leads: first and full width, the closed ones together in a
+     row beneath it to choose from. In its own place it sat between two rows
+     of tiles (Compilations), and after them it sank to the bottom of the
+     section (both 10 Dec). */
   .tile[open] {
-    order: 1;
+    order: -1;
     grid-column: 1 / -1;
   }
 
