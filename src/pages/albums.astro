@@ -13,6 +13,7 @@ import Segmented from '../components/Segmented.astro';
 import { ownerId } from '../lib/auth/user';
 import { byLibrary } from '../lib/library-cache';
 import { shelfOfKind, type ShelfKind, type ShelfSort } from '../lib/catalogue';
+import { apart } from '../lib/apart';
 
 const PAGE = 60;
 const params = Astro.url.searchParams;
@@ -34,7 +35,10 @@ const page = Math.max(1, Math.min(200, Number(params.get('page')) || 1));
 
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
 // The whole shelf is kept per library state, and sliced here.
-const all = await byLibrary(`shelf:v1:${kind}:${sort}`, viewerId, () => shelfOfKind(viewerId, kind, sort));
+const shelf = await byLibrary(`shelf:v1:${kind}:${sort}`, viewerId, () => shelfOfKind(viewerId, kind, sort));
+// A friend set apart (apart.ts) is never shelved beside others.
+const setApart = await apart();
+const all = setApart.albums.size ? shelf.filter((a) => !setApart.albums.has(a.id)) : shelf;
 const shown = all.slice((page - 1) * PAGE, page * PAGE);
 const more = all.length > page * PAGE;
 

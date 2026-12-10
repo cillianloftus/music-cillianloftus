@@ -41,6 +41,7 @@ import { ratingHistory } from '../../lib/ratings';
 import { spotifyLink } from '../../lib/spotify/links';
 import { splitVersion } from '../../lib/versions';
 import { trackLinks, type LinkedTrack } from '../../lib/song-links';
+import { isApart } from '../../lib/apart';
 
 const id = Astro.params.id!;
 const user = Astro.locals.user;
@@ -122,7 +123,8 @@ const links = [
   track.mbid ? { label: 'MusicBrainz', href: `https://musicbrainz.org/recording/${track.mbid}`, icon: 'musicbrainz' } : null,
 ].filter((l): l is { label: string; href: string; icon: string } => l !== null);
 const listenHref = spotifyLink('track', track.spotify_id, `${track.credits[0]?.name ?? ''} ${track.title}`);
-const rateHref = `/edit/rate/recording/${id}?return_to=${encodeURIComponent(`/track/${id}`)}`;
+// A friend set apart (apart.ts): the page opens, but never asks for a rating.
+const rateHref = (await isApart('recording', id)) ? null : `/edit/rate/recording/${id}?return_to=${encodeURIComponent(`/track/${id}`)}`;
 const playCount = plays.get(id) ?? 0;
 const listening = user && playCount > 0 ? await trackListening(user.id, id) : null;
 // Where it stands among everything else rated: only the notable is said.
@@ -206,7 +208,7 @@ function ordinalOf(n: number): string {
         </Fragment>
 
         <Fragment slot="panel">
-        <ScorePanel quality={track.quality_score} personal={track.personal_score} rating={null} trackAxes={axes} rateHref={user ? rateHref : null} />
+        <ScorePanel quality={track.quality_score} personal={track.personal_score} rating={null} trackAxes={axes} rateHref={user && rateHref ? rateHref : null} apart={rateHref === null} />
         </Fragment>
 
       <Fragment slot="more">

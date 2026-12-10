@@ -14,6 +14,7 @@ import { env } from 'cloudflare:workers';
 import { MARKET, ReauthorizationRequired, SpotifyNotConfigured, spotifyFor, type SpotifyClient } from './spotify/client';
 import { sendPush, type PushTarget, type Vapid } from './push/webpush';
 import { findRecording } from './recording-match';
+import { isApart } from './apart';
 
 /** The notification's tag on the device: one nudge at a time. */
 export const NUDGE_TAG = 'rate-now';
@@ -155,7 +156,8 @@ async function nudgeUser(userId: string, keys: Vapid): Promise<void> {
   if ((await env.CACHE.get(lastKey(userId))) === track.spotifyId) return;
   await env.CACHE.put(lastKey(userId), track.spotifyId, { expirationTtl: 6 * 3600 });
   const recording = await inLibrary(track, userId);
-  if (!recording || recording.rated) return;
+  // Nothing set apart is ever a prompt to rate (apart.ts).
+  if (!recording || recording.rated || (await isApart('recording', recording.id))) return;
   await pushToUser(userId, nudgeMessage(track, recording.id), keys);
 }
 

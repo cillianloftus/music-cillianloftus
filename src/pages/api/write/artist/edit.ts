@@ -4,6 +4,7 @@ import { mergeArtists } from '../../../../lib/merge';
 import { ReviewError } from '../../../../lib/review';
 import { setFirstImage, setImageOrder } from '../../../../lib/artist-images';
 import { addAlias, addLink, artistEdit, editArtist, EditError, removeAlias, removeLink, setImageHidden } from '../../../../lib/edits';
+import { setApart } from '../../../../lib/apart';
 
 /** Artist details, other names, links between artists, and which pictures show. */
 export const POST: APIRoute = async ({ request, redirect, locals }) => {
@@ -12,6 +13,10 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
   const back = (params: Record<string, string>) => redirect(`/edit/artist/${id}?${new URLSearchParams(params)}`, 303);
   try {
     switch (form.intent) {
+      case 'set_apart':
+      case 'bring_back':
+        await setApart(id, form.intent === 'set_apart');
+        return back({ done: form.intent === 'set_apart' ? 'Set apart.' : 'Brought back.' });
       case 'add_alias':
         await addAlias(id, form.alias ?? '');
         return back({ done: 'Name added.' });

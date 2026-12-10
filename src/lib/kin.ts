@@ -7,6 +7,7 @@
 
 import { env } from 'cloudflare:workers';
 import { byDay } from './library-cache';
+import { apart } from './apart';
 
 export interface Kin {
   id: string;
@@ -33,7 +34,11 @@ export function cosine(a: Map<string, number>, b: Map<string, number>): number {
 
 /** Worked out once a day per artist: one import barely moves it, and it is dear (byDay). */
 export async function kinOf(artistId: string, limit = 6): Promise<Kin[]> {
-  return byDay(`kin:v2:${artistId}:${limit}`, () => findKin(artistId, limit));
+  // A friend set apart (apart.ts) is never placed beside others, either way round.
+  const setApart = await apart();
+  if (setApart.artists.has(artistId)) return [];
+  const kin = await byDay(`kin:v2:${artistId}:${limit + 1}`, () => findKin(artistId, limit + 1));
+  return kin.filter((k) => !setApart.artists.has(k.id)).slice(0, limit);
 }
 
 /**

@@ -11,6 +11,7 @@ import { genreEdges, genreIndex, membersOf, recordingsInGenres, subtreeOf, track
 import { albumScores } from './album-scores';
 import { byDay, byLibrary } from './library-cache';
 import type { CreditRole } from './import/plan';
+import { apart } from './apart';
 
 export interface TrackDetail {
   id: string;
@@ -251,7 +252,7 @@ export async function genreDetail(id: string, deep = false): Promise<GenreDetail
  * song, already among the favourite tracks, and they crowded out the albums.
  */
 export async function genreAlbums(id: string, viewerId: string | null, limit = 24, deep = false): Promise<ReleaseGroupSummary[]> {
-  const [{ results }, scores] = await Promise.all([
+  const [{ results }, scores, setApart] = await Promise.all([
     env.DB.prepare(
       `${treeOf(deep)}
        SELECT DISTINCT vg.release_group_id AS id, g.first_release_date
@@ -263,11 +264,14 @@ export async function genreAlbums(id: string, viewerId: string | null, limit = 2
       .bind(id)
       .all<{ id: string }>(),
     albumScores(viewerId),
+    apart(),
   ]);
   // Rated ones by rank first (album-scores.ts); the rest stay newest first (a stable sort).
   const score = (i: string) => scores[i]?.rank ?? null;
   const ids = results
     .map((r) => r.id)
+    // A friend set apart (apart.ts) is never listed beside others.
+    .filter((i) => !setApart.albums.has(i))
     .sort((a, b) => (score(a) === null ? 1 : 0) - (score(b) === null ? 1 : 0) || (score(b) ?? 0) - (score(a) ?? 0))
     .slice(0, limit);
   const byId = new Map((await releaseGroupsByIds(ids, viewerId)).map((a) => [a.id, a]));
@@ -408,7 +412,12 @@ export function rankSimilar(id: string, profiles: AlbumProfiles, limit: number):
 }
 
 export async function similarAlbums(id: string, viewerId: string | null, limit = 8): Promise<ReleaseGroupSummary[]> {
-  const ids = rankSimilar(id, await albumProfiles(), limit);
+  // A friend set apart (apart.ts) is never placed beside others, either way round.
+  const setApart = await apart();
+  if (setApart.albums.has(id)) return [];
+  const ids = rankSimilar(id, await albumProfiles(), limit + setApart.albums.size)
+    .filter((i) => !setApart.albums.has(i))
+    .slice(0, limit);
   const byId = new Map((await releaseGroupsByIds(ids, viewerId)).map((a) => [a.id, a]));
   return ids.map((i) => byId.get(i)).filter((a): a is ReleaseGroupSummary => a !== undefined);
 }

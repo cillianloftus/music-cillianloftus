@@ -22,9 +22,11 @@ interface Props {
   rateHref?: string | null;
   /** For an album: rating the next unrated track, from the "tracks rated" line. */
   nextHref?: string | null;
+  /** Set apart (apart.ts): unrated, it shows nothing, not even "Not rated yet". */
+  apart?: boolean;
 }
 
-const { quality, personal, ratedTracks, trackCount, rating, best, trackAxes = [], rateHref = null, nextHref = null } = Astro.props;
+const { quality, personal, ratedTracks, trackCount, rating, best, trackAxes = [], rateHref = null, nextHref = null, apart = false } = Astro.props;
 const qualityRounded = quality == null ? null : Math.round(quality);
 const impact = quality != null && personal != null ? Math.round(personal - quality) : 0;
 // The number is quality; impact is shown beside it, not added (it mostly
@@ -46,6 +48,7 @@ const axes: readonly (readonly [string, number | 'n/a' | null])[] = trackAxes.le
 const bare = coverage === null && axes.length === 0 && !best && !(rating && rating.gut_score != null);
 ---
 
+{!(apart && score == null) && (
 <section class:list={['panel', { rateable: rateHref, bare }]} aria-label="Score">
   {
     /* The whole panel is the way to (re)rate: a link stretched over it, with
@@ -140,6 +143,7 @@ const bare = coverage === null && axes.length === 0 && !best && !(rating && rati
     )
   }
 </section>
+)}
 
 <style>
   .panel {

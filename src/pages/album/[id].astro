@@ -45,6 +45,7 @@ import { albumExtras, placeIn } from '../../lib/album-extras';
 import { describeDuration, describeLength, formatDuration, roleLabel, typeLabel } from '../../lib/format';
 import { FORMAT_LABELS, HOLDING_FORMATS, OWNED_PHRASE, holdingsFor } from '../../lib/holdings';
 import { playCounts } from '../../lib/history';
+import { apart } from '../../lib/apart';
 
 const id = Astro.params.id!;
 const user = Astro.locals.user;
@@ -281,6 +282,9 @@ const allCreditsShown = people.length > 12;
 const creditFamilies = groupCredits([...byRole], ([, list]) => list[0]!).map((g) => ({ family: g.key, name: g.name, roles: g.items }));
 
 const here = Astro.url.pathname + Astro.url.search;
+// A friend set apart (apart.ts): their pages open, but nothing on them asks for a rating.
+const setApart = await apart();
+const canRate = Boolean(user) && !setApart.albums.has(album.id);
 const rateHref = (type: string, entityId: string) =>
   `/edit/rate/${type}/${entityId}?return_to=${encodeURIComponent(here)}`;
 const artistNames = album.credits.map((c) => c.name).join(', ');
@@ -351,8 +355,9 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
           ratedTracks={album.rated_track_count}
           trackCount={album.track_count}
           rating={albumRating}
-          rateHref={user ? rateHref('release_group', album.id) : null}
-          nextHref={user && nextUnrated ? rateHref('recording', nextUnrated.recording_id) : null}
+          rateHref={canRate ? rateHref('release_group', album.id) : null}
+          nextHref={canRate && nextUnrated ? rateHref('recording', nextUnrated.recording_id) : null}
+          apart={setApart.albums.has(album.id)}
         />
         </Fragment>
 
@@ -477,12 +482,12 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
                         <Score quality={track.quality_score} personal={track.personal_score} size="s" quietWhenEmpty />
                       </span>
                       {/* A skit is not rated, but keeps the column, so its length lines up. */}
-                      {user && kinds.get(track.recording_id) === 'skit' && (
+                      {user && (kinds.get(track.recording_id) === 'skit' || setApart.recordings.has(track.recording_id)) && (
                         <span class="rate rate--none" aria-hidden="true">
                           <svg viewBox="0 0 24 24" />
                         </span>
                       )}
-                      {user && kinds.get(track.recording_id) !== 'skit' && (
+                      {user && kinds.get(track.recording_id) !== 'skit' && !setApart.recordings.has(track.recording_id) && (
                         <a class="rate" href={rateHref('recording', track.recording_id)} title={`Rate ${track.title}`}>
                           <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />

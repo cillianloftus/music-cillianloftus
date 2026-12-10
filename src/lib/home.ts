@@ -9,6 +9,7 @@ import { env } from 'cloudflare:workers';
 import { albumScores, byRank } from './album-scores';
 import { genreIndex } from './genres';
 import { artistLines, releaseGroupsByIds, type CreditPart, type ReleaseGroupSummary } from './catalogue';
+import { apart } from './apart';
 
 /** Albums by type, best first. */
 export async function topByType(userId: string | null, types: string[], limit = 10): Promise<ReleaseGroupSummary[]> {
@@ -129,7 +130,9 @@ export async function playedNotRated(userId: string, limit = 10): Promise<TrackC
     env.DB.prepare(`SELECT DISTINCT entity_id AS id FROM rating WHERE user_id = ?1 AND entity_type = 'recording'`).bind(userId),
   ]) as [D1Result<{ id: string; plays: number }>, D1Result<{ id: string }>];
   const own = new Set(rated.map((r) => r.id));
-  const candidates = played.filter((p) => !own.has(p.id)).slice(0, limit * 3);
+  // Nothing set apart is ever offered for rating (apart.ts).
+  const { recordings: setApart } = await apart();
+  const candidates = played.filter((p) => !own.has(p.id) && !setApart.has(p.id)).slice(0, limit * 3);
   if (candidates.length === 0) return [];
   // A score borrowed from another version counts as rated too: checked for these few, by id
   // (the view is worked out for one song with "= ?", whole with IN).
@@ -164,7 +167,9 @@ export async function worthRatingInFull(userId: string, limit = 10): Promise<(Tr
     .bind(userId)
     .all<{ id: string; gut: number; plays: number }>();
   const most = Math.max(1, ...gut.map((g) => g.plays));
+  const { recordings: setApart } = await apart();
   const top = gut
+    .filter((g) => !setApart.has(g.id))
     .map((g) => ({ ...g, worth: g.gut * 10 + 20 * (Math.log1p(g.plays) / Math.log1p(most)) }))
     .sort((a, b) => b.worth - a.worth)
     .slice(0, limit);

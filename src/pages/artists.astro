@@ -14,6 +14,7 @@ import { scoreTone } from '../lib/format';
 import { initial, roster, sortRoster, type RosterArtist, type RosterSort } from '../lib/roster';
 
 import { byLibrary } from '../lib/library-cache';
+import { apart } from '../lib/apart';
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
 const requested = Astro.url.searchParams.get('sort');
 const SORT_KEYS: RosterSort[] = ['score', 'rated', 'releases', 'recent', 'name'];
@@ -23,7 +24,9 @@ const everyone = await byLibrary('roster:v2', viewerId, () => roster(viewerId));
 // The wall is artists with something here: releases of their own, or rated
 // tracks. Those only credited on others' tracks (a producer, a guest) are
 // found by search; on the wall they were 978 of 2,205 faces with nothing to say.
-const artists = sortRoster({ ...everyone, artists: everyone.artists.filter((a) => a.releases > 0 || a.rated > 0) }, sort);
+// A friend set apart (apart.ts) is never on the wall beside others; their page still opens from search.
+const setApart = await apart();
+const artists = sortRoster({ ...everyone, artists: everyone.artists.filter((a) => (a.releases > 0 || a.rated > 0) && !setApart.artists.has(a.id)) }, sort);
 const creditedOnly = everyone.artists.length - artists.length;
 // Faces are one size (320 px): never wider than 10rem, so that covers twice the
 // pixels. A full srcset on each of a thousand faces was 420 KB of the page.

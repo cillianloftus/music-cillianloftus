@@ -11,6 +11,7 @@ import { MIN_COUNTED_MS } from '../listens/dedupe';
 import { normaliseTitle } from '../text';
 import { buildRecap, type Recap, type RecapListen, type RecapSkip } from './build';
 import { parseRange, type Range } from './range';
+import { apart } from '../apart';
 
 /** When nothing says how long a listen was, nor the track's length. */
 const TYPICAL_MS = 210_000;
@@ -302,5 +303,9 @@ export async function recapFor(userId: string, slug: string | undefined, now = D
   const earliest = slug === 'all' ? (await listeningSpan(userId)).first : null;
   const range = parseRange(slug, now, earliest);
   if (!range) return null;
-  return byLibrary(`recap:v2:${range.slug}:${range.from}:${range.to}`, userId, () => loadRecap(userId, range));
+  const [view, setApart] = await Promise.all([byLibrary(`recap:v2:${range.slug}:${range.from}:${range.to}`, userId, () => loadRecap(userId, range)), apart()]);
+  // A friend set apart (apart.ts) is listened to and named like anyone, but never offered for rating.
+  if (setApart.recordings.size === 0) return view;
+  const unrated = view.recap.ratings.unrated.filter((s) => !s.recording || !setApart.recordings.has(s.recording));
+  return { ...view, recap: { ...view.recap, ratings: { ...view.recap.ratings, unrated } } };
 }

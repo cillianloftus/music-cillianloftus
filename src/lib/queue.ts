@@ -17,6 +17,7 @@
 
 import { env } from 'cloudflare:workers';
 import { splitVersion } from './versions';
+import { apart } from './apart';
 import { albumScores } from './album-scores';
 import { byDay, byLibrary, byScores } from './library-cache';
 
@@ -226,7 +227,7 @@ export function albumPlays(userId: string): Promise<Record<string, number>> {
 
 export async function ratingQueue(userId: string): Promise<QueueEntry[]> {
   // From the album scores (kept per library state), not the view again.
-  const [scores, played, artists, plays] = await Promise.all([albumScores(userId), playedUnrated(userId), artistAverages(userId), albumPlays(userId)]);
+  const [scores, played, artists, plays, setApart] = await Promise.all([albumScores(userId), playedUnrated(userId), artistAverages(userId), albumPlays(userId), apart()]);
   const ratedCounts = JSON.stringify(
     Object.fromEntries(Object.entries(scores).filter(([, s]) => s.rated > 0).map(([id, s]) => [id, s.rated])),
   );
@@ -247,6 +248,8 @@ export async function ratingQueue(userId: string): Promise<QueueEntry[]> {
   // A remix single or EP is a version of a song rated elsewhere, not a record to rate.
   return results
     .filter((row) => !(row.type === 'single' || row.type === 'ep') || !row.title || splitVersion(row.title).version === null)
+    // A friend's music set apart is never offered for rating (apart.ts).
+    .filter((row) => !(row.entity_type === 'recording' ? setApart.recordings : setApart.albums).has(row.entity_id))
     .map((row) => ({
     entity_type: row.entity_type,
     entity_id: row.entity_id,

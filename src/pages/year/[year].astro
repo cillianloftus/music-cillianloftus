@@ -16,6 +16,7 @@ import { ownerId } from '../../lib/auth/user';
 import { releaseGroupsByIds } from '../../lib/catalogue';
 import { hydrateTracks } from '../../lib/query/run';
 import { yearInReview } from '../../lib/year';
+import { apart } from '../../lib/apart';
 
 const year = Number(Astro.params.year);
 const thisYear = new Date().getUTCFullYear();
@@ -24,8 +25,10 @@ if (!Number.isInteger(year) || year < 1900 || year > thisYear) return Astro.rewr
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
 if (!viewerId) return Astro.rewrite('/404');
 const review = await yearInReview(viewerId, year);
+// A friend set apart (apart.ts) is never listed among the year's records.
+const setApart = await apart();
 const [releases, discoveries, moments, bestOut] = await Promise.all([
-  releaseGroupsByIds(review.releases, viewerId),
+  releaseGroupsByIds(review.releases.filter((id) => !setApart.albums.has(id)), viewerId),
   hydrateTracks(review.discoveries, viewerId),
   ratingMomentsIn(viewerId, year),
   hydrateTracks(review.released.best, viewerId),

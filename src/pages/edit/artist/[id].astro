@@ -12,6 +12,7 @@ import { env } from 'cloudflare:workers';
 import Base from '../../../layouts/Base.astro';
 import { artistAbout, KIND_LABELS } from '../../../lib/artists';
 import { artist as getArtist } from '../../../lib/catalogue';
+import { isApart } from '../../../lib/apart';
 
 const id = Astro.params.id!;
 const artist = await getArtist(id);
@@ -29,6 +30,7 @@ const [about, row, allImages, names] = await Promise.all([
   env.DB.prepare(`SELECT name FROM artist WHERE id <> ? ORDER BY sort_name`).bind(id).all<{ name: string }>(),
 ]);
 const edits = await editsOf('artist', id);
+const apartNow = await isApart('artist', id);
 const params = Astro.url.searchParams;
 const links = [
   ...about.members.map((m) => ({ ...m, kind: 'member_of', label: 'Member' })),
@@ -160,6 +162,21 @@ const links = [
         <label for="other" class="visually-hidden">Other artist</label>
         <input class="input" id="other" name="other" list="artist-names" placeholder="Artist" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
         <button class="button" type="submit">Link</button>
+      </form>
+    </section>
+
+    <section aria-labelledby="apart-heading" class="form-card">
+      <h2 id="apart-heading">{apartNow ? 'Set apart' : 'Set apart from the rest'}</h2>
+      <p class="muted small">
+        {apartNow
+          ? `${artist.name}’s music stays here to play, unscored and listed nowhere beside other artists; nothing asks you to rate it.`
+          : `For someone you know: their music stays here to play, but it is never rated, ranked or listed beside other artists, and nothing asks you to rate it.`}
+      </p>
+      <form method="post" action="/api/write/artist/edit" class="inline">
+        <input type="hidden" name="id" value={id} />
+        <button class:list={['button', { 'button--quiet': apartNow }]} type="submit" name="intent" value={apartNow ? 'bring_back' : 'set_apart'}>
+          {apartNow ? `Bring ${artist.name} back` : `Set ${artist.name} apart`}
+        </button>
       </form>
     </section>
 

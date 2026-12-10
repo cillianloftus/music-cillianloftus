@@ -30,16 +30,18 @@ import { ordinal, todayIn, todayPicks, whenText, type Pick } from '../lib/today'
 import { byLibrary } from '../lib/library-cache';
 import { artistLines } from '../lib/catalogue';
 import { hueOf } from '../lib/art/playlist';
+import { apart } from '../lib/apart';
 
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
 const isOwner = Boolean(Astro.locals.user);
 // Everything here changes only when the library does (or, for the picks, the
 // day), so it is worked out once per change and kept: a dozen queries that
 // D1 runs one after another, about 0.7s, become one cache read.
-const [[recent, top, ratings, stats, picks, topSingles, topEps, topMixtapes, favourites, started, artistsLoved, genresLoved, unplayed, inFull], facts] = await Promise.all([
+const [[recentAll, top, ratings, stats, picksAll, topSingles, topEps, topMixtapes, favourites, started, artistsLoved, genresLoved, unplayed, inFull], facts] = await Promise.all([
   byLibrary(`home:v3:${todayIn()}:${isOwner ? 'owner' : 'public'}`, viewerId, () =>
     Promise.all([
-      recentReleaseGroups(viewerId, 12),
+      // A few spare, for any set apart (apart.ts) taken out below.
+      recentReleaseGroups(viewerId, 24),
       topByType(viewerId, ['album'], 10),
       recentRatings(viewerId, 8),
       libraryStats(viewerId),
@@ -57,6 +59,14 @@ const [[recent, top, ratings, stats, picks, topSingles, topEps, topMixtapes, fav
   ),
   viewerId ? libraryFacts(viewerId) : Promise.resolve([]),
 ]);
+
+// A friend set apart (apart.ts) is never placed beside others: not in
+// Recently added, not among today's picks.
+const setApart = await apart();
+const recent = recentAll.filter((r) => !setApart.albums.has(r.id)).slice(0, 12);
+const picks = picksAll.filter((p) =>
+  p.kind === 'birthday' || p.kind === 'formed' || p.kind === 'artist' ? !setApart.artists.has(p.id) : p.kind === 'favourite' ? !setApart.recordings.has(p.id) : !setApart.albums.has(p.id),
+);
 
 // Things the ratings show: the strongest fifteen sent, three shown, a fresh
 // three on every visit (Findings turns them over in the browser).
