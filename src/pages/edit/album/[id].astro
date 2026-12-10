@@ -18,6 +18,7 @@ import { geniusToken } from '../../../lib/genius';
 import { KIND_LABELS, releaseImages } from '../../../lib/release-images';
 import TrackGrid from '../../../components/TrackGrid.astro';
 import { albumSheet } from '../../../lib/album-tracks';
+import { albumDescriptors, descriptorNames } from '../../../lib/descriptors';
 
 const id = Astro.params.id!;
 const album = await releaseGroup(id, Astro.locals.user!.id);
@@ -79,6 +80,7 @@ const IGNORE = { autocomplete: 'off', 'data-1p-ignore': true, 'data-lpignore': '
 const canRefresh = Boolean(sources && (sources.mb > 0 || sources.spotify));
 const hasGenius = Boolean(await geniusToken());
 const edited = new Set(overrides.results.map((o) => o.field));
+const [descriptorsNow, descriptorOptions] = await Promise.all([albumDescriptors(id), descriptorNames()]);
 const genresValue = (manualGenres.results.length ? manualGenres.results : otherGenres.results).map((g) => g.name).join(', ');
 const date = album.first_release_date ?? '';
 const params = Astro.url.searchParams;
@@ -265,6 +267,15 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
         hint={manualGenres.results.length ? 'Set by you.' : 'From its songs and imports until you change them; a change makes them your own.'}
       />
       <input type="hidden" name="genres_was" value={genresValue} />
+      <ChipInput
+        id="descriptors"
+        name="descriptors"
+        label="Descriptors"
+        value={descriptorsNow.map((d) => d.name).join(', ')}
+        options={descriptorOptions}
+        placeholder="concept album, melancholic…"
+        hint="What it is like, beside what it is: each has a page of the albums sharing it."
+      />
       <div class="buttons">
         <button class="button button--primary" type="submit">Save</button>
         <a class="button button--quiet" href={`/album/${id}`}>Cancel</a>

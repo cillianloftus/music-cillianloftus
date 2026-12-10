@@ -1,25 +1,29 @@
 ---
 /**
  * A row of genre pills, each leading to its genre: the same on track,
- * album and artist pages, so a change here changes them all.
+ * album and artist pages, so a change here changes them all. Descriptors
+ * (0088) are the same pills in a quieter style, leading to their own pages.
  */
 interface Props {
   genres: { id: string; name: string }[];
+  /** Descriptors rather than genres: dashed, muted, linking to /descriptor/. */
+  kind?: 'genre' | 'descriptor';
   /** Read aloud for the list ("Genres", "Genres, from its album"). */
   label?: string;
   /** Shown on hover, for something the reader should know about where they came from. */
   title?: string | undefined;
 }
 
-const { genres, label = 'Genres', title } = Astro.props;
+const { genres, kind = 'genre', title } = Astro.props;
+const label = Astro.props.label ?? (kind === 'descriptor' ? 'Descriptors' : 'Genres');
 ---
 
 {
   genres.length > 0 && (
-    <ul class="genre-chips" role="list" aria-label={label} title={title}>
+    <ul class:list={['genre-chips', { descriptors: kind === 'descriptor' }]} role="list" aria-label={label} title={title}>
       {genres.map((g) => (
         <li>
-          <a href={`/genre/${g.id}`}>{g.name}</a>
+          <a href={`/${kind}/${g.id}`}>{g.name}</a>
         </li>
       ))}
     </ul>
@@ -53,5 +57,18 @@ const { genres, label = 'Genres', title } = Astro.props;
   .genre-chips a:hover,
   .genre-chips a:focus-visible {
     border-color: var(--accent);
+  }
+
+  /* What it is like, beside what it is: the same pill, quieter. */
+  .descriptors a {
+    border-style: dashed;
+    background: none;
+    color: var(--text-muted);
+    font-style: italic;
+  }
+
+  .descriptors a:hover,
+  .descriptors a:focus-visible {
+    color: var(--text);
   }
 </style>

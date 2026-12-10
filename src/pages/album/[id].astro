@@ -46,6 +46,7 @@ import { describeDuration, describeLength, formatDuration, roleLabel, typeLabel 
 import { FORMAT_LABELS, HOLDING_FORMATS, OWNED_PHRASE, holdingsFor } from '../../lib/holdings';
 import { playCounts } from '../../lib/history';
 import { apart } from '../../lib/apart';
+import { albumDescriptors } from '../../lib/descriptors';
 
 const id = Astro.params.id!;
 const user = Astro.locals.user;
@@ -108,13 +109,14 @@ const holdingError = user ? Astro.url.searchParams.get('holding_error') : null;
 // Just made by hand (Add by hand): say so, so the page reads as the result.
 const added = user && Astro.url.searchParams.get('added') === '1';
 
-const [tracks, standardTracks, genres, people, albumFacts, extras] = await Promise.all([
+const [tracks, standardTracks, genres, people, albumFacts, extras, descriptors] = await Promise.all([
   releaseId ? tracklist(releaseId, viewerId) : Promise.resolve([]),
   standardId && !isStandard ? tracklist(standardId, viewerId) : Promise.resolve([]),
   genresFor('release_group', album.id),
   releaseId ? contributors(releaseId) : Promise.resolve([]),
   viewerId ? trackFacts(viewerId, { albumId: album.id }) : Promise.resolve([]),
   albumExtras(album.id),
+  albumDescriptors(album.id),
 ]);
 // What stands out on this album: found in its tracks' ratings, not chosen.
 const albumLines = viewerId && album.quality_score !== null ? albumStanding(await albumStandings(viewerId), album.id) : [];
@@ -378,6 +380,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
         {(uploadedState === 'some' || uploadedState === 'none') && <LosslessLinks artist={album.credits[0]?.name ?? ''} album={album.title} />}
 
         <GenreChips genres={genres} />
+        <GenreChips genres={descriptors} kind="descriptor" />
 
       </Fragment>
     </EntityHero>

@@ -22,7 +22,7 @@ import { env } from 'cloudflare:workers';
 export function isCacheablePage(pathname: string): boolean {
   if (['/', '/albums', '/artists', '/diary', '/genres', '/insights', '/lists', '/playlists'].includes(pathname)) return true;
   if (pathname.endsWith('/elsewhere')) return false; // fetched from other services, cached on its own
-  return /^\/(artist|album|track|genre|year|playlist|label|list)\/[^/]+$/.test(pathname) || /^\/artist\/[^/]+\/tracks$/.test(pathname);
+  return /^\/(artist|album|track|genre|descriptor|year|playlist|label|list)\/[^/]+$/.test(pathname) || /^\/artist\/[^/]+\/tracks$/.test(pathname);
 }
 
 /** How long the edge may keep a page, in seconds: a day, served stale and refreshed (FRESH_MS). */

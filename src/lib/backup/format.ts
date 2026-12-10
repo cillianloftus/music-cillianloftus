@@ -58,7 +58,9 @@ export function isExcluded(table: string): boolean {
  * Tables the migrations fill with built-in rows (credit roles, the change
  * versions in app_setting, which triggers also write as rows are restored).
  */
-const SEEDED = new Set(['credit_role', 'app_setting']);
+// descriptor: 0088 seeds a starting vocabulary under fresh random ids, which the
+// backup's own rows (same names) replace.
+const SEEDED = new Set(['credit_role', 'app_setting', 'descriptor']);
 
 /** Tables whose insert triggers check that a polymorphic entity exists. */
 const POLYMORPHIC = ['artist_credit', 'genre_tag', 'rating'];

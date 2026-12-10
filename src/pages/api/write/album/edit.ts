@@ -8,6 +8,7 @@ import { mergeAlbums } from '../../../../lib/merge';
 import { ReviewError } from '../../../../lib/review';
 import { storeArchiveImages } from '../../../../lib/release-images';
 import { editEdition, editionEdit, albumEdit, creditWriter, editAlbum, EditError } from '../../../../lib/edits';
+import { setAlbumDescriptors } from '../../../../lib/descriptors';
 
 /** Saves an album's details, or credits a writer across it. Back to the edit page. */
 export const POST: APIRoute = async ({ request, redirect, locals }) => {
@@ -74,6 +75,8 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
     const parsed = albumEdit.safeParse(form);
     if (!parsed.success) return back({ error: parsed.error.issues[0]?.message ?? 'Check the fields.' });
     await editAlbum(locals.user!.id, id, parsed.data);
+    // Descriptors (0088): what it is like, set as typed.
+    if (typeof form.descriptors === 'string') await setAlbumDescriptors(id, form.descriptors);
     // Albums that borrow their genres from this one's tracks follow at once.
     await deriveAlbumGenres();
     return redirect(`/album/${id}?edited=1`, 303);
