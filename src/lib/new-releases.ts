@@ -17,8 +17,16 @@ import type { Getter } from './spotify/album';
 import { MARKET, spotifyFor } from './spotify/client';
 import { splitVersion } from './versions';
 
-/** How far back a release still counts as new. */
+/**
+ * How far back a release counts as new the first time an artist is looked
+ * at. After that each look reaches back to the one before (and a fortnight
+ * more), however long ago it was: looks missed for months (Spotify signed
+ * out, say) leave nothing out, and what is found stays offered until it is
+ * imported or turned down, however long that takes.
+ */
 export const NEW_WITHIN_DAYS = 90;
+/** Overlap with the previous look, for releases Spotify lists a little late. */
+const OVERLAP_DAYS = 14;
 /** The artists looked at: those with the most songs rated here. */
 const WATCHED = 250;
 
@@ -54,7 +62,7 @@ export function titleToMatch(title: string): string {
 }
 
 /** The artists worth watching, most rated first: their Spotify ids. */
-async function watched(): Promise<{ id: string; spotify_id: string }[]> {
+async function watched(): Promise<{ id: string; spotify_id: string; checked_at: string | null }[]> {
   const owner = await ownerId();
   if (!owner) return [];
   const counts = new Map<string, number>();
@@ -67,12 +75,12 @@ async function watched(): Promise<{ id: string; spotify_id: string }[]> {
     .map(([id]) => id);
   if (!top.length) return [];
   const { results } = await env.DB.prepare(
-    `SELECT a.id, a.spotify_id FROM artist a LEFT JOIN artist_release_check k ON k.artist_id = a.id
+    `SELECT a.id, a.spotify_id, k.checked_at FROM artist a LEFT JOIN artist_release_check k ON k.artist_id = a.id
      WHERE a.id IN (SELECT value FROM json_each(?1)) AND a.spotify_id IS NOT NULL
      ORDER BY k.checked_at IS NOT NULL, k.checked_at`,
   )
     .bind(JSON.stringify(top))
-    .all<{ id: string; spotify_id: string }>();
+    .all<{ id: string; spotify_id: string; checked_at: string | null }>();
   return results;
 }
 
@@ -95,9 +103,17 @@ async function heldBy(artistId: string): Promise<{ spotify: Set<string>; titles:
   return { spotify, titles };
 }
 
-/** Of an artist's albums on Spotify, the new ones the library lacks. Pure. */
-export function newOnes(albums: SpotifyAlbum[], held: { spotify: Set<string>; titles: Set<string> }, today: string, withinDays = NEW_WITHIN_DAYS): SpotifyAlbum[] {
-  const since = new Date(Date.parse(`${today}T00:00:00Z`) - withinDays * 86_400_000).toISOString().slice(0, 10);
+/** The earliest release date that still counts as new for an artist last looked at then (or never). */
+export function sinceFor(checkedAt: string | null, today: string): string {
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const first = day(Date.parse(`${today}T00:00:00Z`) - NEW_WITHIN_DAYS * 86_400_000);
+  if (!checkedAt) return first;
+  const fromLast = day(Date.parse(checkedAt) - OVERLAP_DAYS * 86_400_000);
+  return fromLast < first ? fromLast : first;
+}
+
+/** Of an artist's albums on Spotify, the new ones the library lacks: released since `since`. Pure. */
+export function newOnes(albums: SpotifyAlbum[], held: { spotify: Set<string>; titles: Set<string> }, today: string, since = sinceFor(null, today)): SpotifyAlbum[] {
   const seen = new Set<string>();
   return albums.filter((a) => {
     if (a.release_date.length !== 10 || a.release_date < since || a.release_date > today) return false;
@@ -111,14 +127,25 @@ export function newOnes(albums: SpotifyAlbum[], held: { spotify: Set<string>; ti
   });
 }
 
-async function recentAlbums(spotify: Getter, artistSpotifyId: string): Promise<SpotifyAlbum[]> {
-  // Newest first within each group; ten of each reaches well past three months for anyone.
-  const [albums, singles] = await Promise.all(
-    ['album', 'single'].map((group) =>
-      spotify.get<{ items: SpotifyAlbum[] }>(`/artists/${artistSpotifyId}/albums?include_groups=${group}&market=${MARKET}&limit=10`).then((r) => r.items),
-    ),
-  );
-  return [...albums!, ...singles!];
+/**
+ * An artist's albums and singles back to `since`: newest first within each
+ * group, page after page until a page reaches back past it (a pile-up of
+ * months is read whole), at most ten pages a group.
+ */
+async function recentAlbums(spotify: Getter, artistSpotifyId: string, since: string): Promise<SpotifyAlbum[]> {
+  const group = async (kind: 'album' | 'single') => {
+    const out: SpotifyAlbum[] = [];
+    for (let page = 0; page < 10; page++) {
+      const { items, next } = await spotify.get<{ items: SpotifyAlbum[]; next?: string | null }>(
+        `/artists/${artistSpotifyId}/albums?include_groups=${kind}&market=${MARKET}&limit=10&offset=${page * 10}`,
+      );
+      out.push(...items);
+      if (!next || items.length < 10 || items.some((a) => a.release_date < since)) break;
+    }
+    return out;
+  };
+  const [albums, singles] = await Promise.all([group('album'), group('single')]);
+  return [...albums, ...singles];
 }
 
 /**
@@ -138,7 +165,7 @@ export async function lookForNewReleases({ budgetMs = 50_000, limit = 60, client
     if (Date.now() > deadline) break;
     let albums: SpotifyAlbum[];
     try {
-      albums = await recentAlbums(spotify, artist.spotify_id);
+      albums = await recentAlbums(spotify, artist.spotify_id, sinceFor(artist.checked_at, today));
     } catch (error) {
       // Spotify asking to wait, or signed out: stop for tonight rather than burn the rest.
       console.warn('New releases: Spotify refused', artist.id, error);
@@ -148,7 +175,7 @@ export async function lookForNewReleases({ budgetMs = 50_000, limit = 60, client
     const known = new Set(
       (await env.DB.prepare(`SELECT spotify_id FROM new_release WHERE artist_id = ?`).bind(artist.id).all<{ spotify_id: string }>()).results.map((r) => r.spotify_id),
     );
-    const fresh = newOnes(albums, await heldBy(artist.id), today).filter((a) => !known.has(a.id));
+    const fresh = newOnes(albums, await heldBy(artist.id), today, sinceFor(artist.checked_at, today)).filter((a) => !known.has(a.id));
     const statements = fresh.map((a) =>
       env.DB.prepare(
         `INSERT INTO new_release (spotify_id, artist_id, title, kind, release_date, total_tracks, art_url)
