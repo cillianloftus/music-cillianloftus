@@ -7,6 +7,7 @@ import { enrichArtists } from '../../../../lib/artists';
 import { fillArtistsFromWiki } from '../../../../lib/sources/wikipedia';
 import { lookForImages } from '../../../../lib/release-images';
 import { deriveAlbumGenres } from '../../../../lib/genres';
+import { foldStrandedSongs } from '../../../../lib/editions';
 
 /**
  * One round of a fill the nightly run does a little at a time, for
@@ -30,6 +31,8 @@ const FILLS: Record<string, () => Promise<{ left: number }>> = {
   pictures: () => lookForImages({ budgetMs: 25_000 }),
   // Album genres from their songs, as the nightly run does (one pass, nothing left after).
   'album-genres': async () => ({ derived: await deriveAlbumGenres(), left: 0 }),
+  // Songs left on no album by a removed edition, folded into their twin on one.
+  stranded: () => foldStrandedSongs(),
 };
 
 export const POST: APIRoute = async ({ params }) => {

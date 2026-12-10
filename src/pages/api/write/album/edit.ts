@@ -9,6 +9,7 @@ import { ReviewError } from '../../../../lib/review';
 import { storeArchiveImages } from '../../../../lib/release-images';
 import { editEdition, editionEdit, albumEdit, creditWriter, editAlbum, EditError } from '../../../../lib/edits';
 import { setAlbumDescriptors } from '../../../../lib/descriptors';
+import { removeEdition } from '../../../../lib/editions';
 
 /** Saves an album's details, or credits a writer across it. Back to the edit page. */
 export const POST: APIRoute = async ({ request, redirect, locals }) => {
@@ -56,6 +57,10 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
             },
         '#cover',
       );
+    }
+    if (form.intent === 'remove_edition') {
+      const { folded } = await removeEdition(id, form.edition ?? '');
+      return back({ done: `Edition removed.${folded ? ` ${folded} ${folded === 1 ? 'song only it had was' : 'songs only it had were'} folded into the same ${folded === 1 ? 'song' : 'songs'} on another edition.` : ''}` });
     }
     if (form.intent === 'edition') {
       const parsed = editionEdit.safeParse(form);

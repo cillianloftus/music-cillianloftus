@@ -347,6 +347,14 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
                   <button class="button" type="submit">Save edition</button>
                 </div>
               </form>
+              {allEditions.length > 1 && e.id !== album.canonical_release_id && (
+                <form method="post" action="/api/write/album/edit" class="ed-remove" data-confirm={`Remove the edition “${e.title}”${e.note ? ` (${e.note})` : ''}? Songs only it has join the same songs on another edition.`}>
+                  <input type="hidden" name="id" value={id} />
+                  <input type="hidden" name="intent" value="remove_edition" />
+                  <input type="hidden" name="edition" value={e.id} />
+                  <button class="button button--quiet small" type="submit">Remove this edition</button>
+                </form>
+              )}
             </details>
           </li>
         ))}
@@ -514,6 +522,10 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
   /* The track sheet takes the page's whole width: six columns do not fit the forms' 44rem. */
   .page > .sheet {
     max-width: none;
+  }
+
+  .ed-remove {
+    margin-top: var(--space-2);
   }
 
   /* On a phone the sheet keeps its width for the tracks, not the card's padding. */

@@ -196,3 +196,84 @@ export async function setListenEdition(albumId: string, releaseId: string | null
   await env.DB.prepare(`UPDATE release_group SET listen_release_id = ? WHERE id = ?`).bind(releaseId, albumId).run();
   return true;
 }
+
+/**
+ * Removes one edition of an album (not its standard one, nor its only one):
+ * its tracks go, and a song only it had is folded into the same song on
+ * another of the album's editions (by title, as foldEdition pairs them),
+ * its plays, ratings and links moving across, so nothing is left on no
+ * album. A song with no match elsewhere stays in the library, on no album.
+ * Its address leads to the standard edition. (10 Dec: Mr. Morale's
+ * extended clean edition, removed by hand, left its The Heart, Part 5
+ * behind as an "Original" version on the song's page.)
+ */
+export async function removeEdition(albumId: string, releaseId: string): Promise<{ folded: number }> {
+  const { mergeRecordings } = await import('./merge');
+  const db = env.DB;
+  const [edition, standard, count] = await Promise.all([
+    db.prepare(`SELECT * FROM release WHERE id = ? AND release_group_id = ?`).bind(releaseId, albumId).first<Record<string, unknown>>(),
+    db.prepare(`SELECT release_id FROM v_release_group_canonical WHERE release_group_id = ?`).bind(albumId).first<string>('release_id'),
+    db.prepare(`SELECT count(*) AS n FROM release WHERE release_group_id = ?`).bind(albumId).first<number>('n'),
+  ]);
+  if (!edition) throw new EditError('That edition is not one of this album’s.');
+  if ((count ?? 0) < 2) throw new EditError('An album needs at least one edition.');
+  if (releaseId === standard) throw new EditError('This is the standard edition: choose another as standard first.');
+  const { results: songs } = await db
+    .prepare(`SELECT DISTINCT t.recording_id AS id, r.title FROM track t JOIN recording r ON r.id = t.recording_id WHERE t.release_id = ?`)
+    .bind(releaseId)
+    .all<{ id: string; title: string }>();
+  await db.batch([
+    db.prepare(`UPDATE release_group SET preferred_release_id = NULL WHERE preferred_release_id = ?`).bind(releaseId),
+    db.prepare(`UPDATE release_group SET listen_release_id = NULL WHERE listen_release_id = ?`).bind(releaseId),
+    db.prepare(`UPDATE holding SET release_id = ?1 WHERE release_id = ?2`).bind(standard, releaseId),
+    db.prepare(
+      `INSERT OR REPLACE INTO entity_redirect (entity_type, old_id, new_id, snapshot_json, merged_at)
+       VALUES ('release', ?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+    ).bind(releaseId, standard, JSON.stringify({ ...edition, removed: 'by hand' })),
+    db.prepare(`DELETE FROM artist_credit WHERE entity_type = 'release' AND entity_id = ?`).bind(releaseId),
+    db.prepare(`DELETE FROM field_override WHERE entity_type = 'release' AND entity_id = ?`).bind(releaseId),
+    db.prepare(`DELETE FROM lookup_log WHERE entity_id = ?`).bind(releaseId),
+    db.prepare(`DELETE FROM track WHERE release_id = ?`).bind(releaseId),
+    db.prepare(`DELETE FROM release WHERE id = ?`).bind(releaseId),
+  ]);
+  // Songs now on no album, folded into the same song on another edition.
+  const { results: remaining } = await db
+    .prepare(`SELECT DISTINCT t.recording_id AS id, r.title FROM release x JOIN track t ON t.release_id = x.id JOIN recording r ON r.id = t.recording_id WHERE x.release_group_id = ?`)
+    .bind(albumId)
+    .all<{ id: string; title: string }>();
+  const byTitle = new Map(remaining.map((r) => [normaliseTitle(r.title), r.id]));
+  let folded = 0;
+  for (const song of songs) {
+    const elsewhere = await db.prepare(`SELECT 1 FROM track WHERE recording_id = ? LIMIT 1`).bind(song.id).first();
+    if (elsewhere) continue;
+    const twin = byTitle.get(normaliseTitle(song.title));
+    if (twin && twin !== song.id) {
+      await mergeRecordings(twin, song.id);
+      folded += 1;
+    }
+  }
+  return { folded };
+}
+
+/**
+ * Songs on no album with a twin that is on one (the same work and title):
+ * folded into it, plays and ratings moving across. For songs stranded
+ * before removeEdition folded them itself.
+ */
+export async function foldStrandedSongs(): Promise<{ folded: number; left: number }> {
+  const { mergeRecordings } = await import('./merge');
+  const { results } = await env.DB.prepare(
+    `SELECT r.id AS gone,
+            (SELECT o.id FROM recording o WHERE o.work_id = r.work_id AND o.id <> r.id AND lower(o.title) = lower(r.title)
+               AND EXISTS (SELECT 1 FROM track t WHERE t.recording_id = o.id) ORDER BY o.rowid LIMIT 1) AS keep
+     FROM recording r
+     WHERE r.work_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM track t WHERE t.recording_id = r.id)`,
+  ).all<{ gone: string; keep: string | null }>();
+  let folded = 0;
+  for (const r of results) {
+    if (!r.keep) continue;
+    await mergeRecordings(r.keep, r.gone);
+    folded += 1;
+  }
+  return { folded, left: 0 };
+}
