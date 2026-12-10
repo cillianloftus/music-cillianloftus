@@ -37,7 +37,16 @@ const Heading = level;
 </details>
 
 <style>
+  /* The count stands a little apart from the name ("Albums  3", not "Albums 3"). */
+  .tile-heading .count {
+    margin-left: 0.4em;
+  }
+
+  /* Open, a kind goes after the closed ones: they stay together as a row to
+     choose from, and the open one spreads out beneath them, rather than
+     sitting between two rows of tiles (Compilations, 10 Dec). */
   .tile[open] {
+    order: 1;
     grid-column: 1 / -1;
   }
 
