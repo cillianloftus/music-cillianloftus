@@ -1,0 +1,612 @@
+---
+/**
+ * An album's tracks as one sheet to edit (src/lib/album-tracks.ts, drawn
+ * and run by src/lib/client/track-grid.ts): title, kind, genres and
+ * credits for every track at once, saved as you go. Without JavaScript it
+ * is a list, each track a link to its own edit page.
+ */
+import type { Sheet } from '../lib/album-tracks';
+
+interface Props {
+  albumId: string;
+  sheet: Sheet;
+  roles: { id: string; label: string; group: string }[];
+}
+
+const { albumId, sheet, roles } = Astro.props;
+// Inside a <script>: "</" would end it early.
+const data = JSON.stringify({ album: albumId, ...sheet, roles }).replace(/</g, '\\u003c');
+---
+
+<div class="track-grid" data-track-grid>
+  <ol class="fallback">
+    {
+      sheet.tracks.map((t) => (
+        <li>
+          <a href={`/edit/track/${t.id}`}>{t.title}</a>
+          <span class="muted small">{t.genres.length ? t.genres.join(', ') : 'Album’s genres'}</span>
+        </li>
+      ))
+    }
+  </ol>
+</div>
+<script type="application/json" data-track-sheet set:html={data} />
+
+<script>
+  import { mountAll } from '../lib/client/track-grid';
+  mountAll();
+</script>
+
+<style>
+  .fallback {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding-left: var(--space-5);
+  }
+
+  .fallback li {
+    display: grid;
+  }
+</style>
+
+<style is:global>
+  /* Drawn in the browser, so these are global, every name under .tg. */
+  .tg {
+    --tg-cols: 2rem 2rem minmax(12rem, 1.6fr) 7rem minmax(14rem, 2fr) minmax(8rem, 1fr);
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .tg .tg-muted {
+    color: var(--text-muted);
+  }
+
+  .tg-toolbar {
+    position: sticky;
+    top: var(--header-height, 0px);
+    z-index: 5;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    padding: var(--space-2) 0;
+    background: var(--surface-1);
+  }
+
+  .tg-picks,
+  .tg-state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+    margin: 0;
+    font-size: var(--step--1);
+  }
+
+  .tg-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+  }
+
+  .tg-link:hover {
+    text-decoration: underline;
+  }
+
+  .tg-status {
+    color: var(--text-muted);
+  }
+
+  .tg-status.tg-error {
+    color: var(--danger);
+    font-weight: 650;
+  }
+
+  .tg-table {
+    display: grid;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: var(--surface-1);
+  }
+
+  .tg-row {
+    display: grid;
+    grid-template-columns: var(--tg-cols);
+    align-items: center;
+    gap: 0 var(--space-2);
+    padding: 3px var(--space-2);
+    border-top: 1px solid var(--border);
+  }
+
+  .tg-row:first-child {
+    border-top: 0;
+  }
+
+  .tg-row[data-id]:hover,
+  .tg-row[data-id]:focus-within {
+    background: color-mix(in oklch, var(--surface-2) 55%, transparent);
+  }
+
+  .tg-row.tg-ticked {
+    background: color-mix(in oklch, var(--accent) 10%, transparent);
+  }
+
+  .tg-head {
+    padding-block: var(--space-2);
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 650;
+  }
+
+  .tg-sep {
+    padding: var(--space-3) var(--space-3) var(--space-1);
+    border-top: 1px solid var(--border);
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+
+  .tg-c-check {
+    display: grid;
+    place-items: center;
+  }
+
+  .tg-c-check input {
+    width: 1.1rem;
+    height: 1.1rem;
+    accent-color: var(--accent);
+  }
+
+  .tg-c-pos {
+    text-align: right;
+    font-size: var(--step--1);
+  }
+
+  .tg-c-title {
+    display: grid;
+    min-width: 0;
+  }
+
+  /* Cells read as text until touched: no box until hover or focus. */
+  .tg-input,
+  .tg-genre-box {
+    width: 100%;
+    min-width: 0;
+    min-height: 2.25rem;
+    padding: 0 var(--space-2);
+    border: 1px solid transparent;
+    border-radius: var(--radius-s);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    transition: border-color 0.12s, background-color 0.12s;
+  }
+
+  .tg-title {
+    font-weight: 650;
+    text-overflow: ellipsis;
+  }
+
+  .tg-quiet .tg-title {
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  .tg-kind {
+    padding-right: var(--space-1);
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    cursor: pointer;
+  }
+
+  .tg-row:hover .tg-input,
+  .tg-row:hover .tg-genre-box {
+    border-color: var(--border);
+  }
+
+  .tg-input:focus,
+  .tg-genre-box:focus-within {
+    border-color: var(--focus);
+    outline: 1px solid var(--focus);
+    background: var(--bg);
+  }
+
+  .tg-kind option {
+    background: var(--surface-1);
+    color: var(--text);
+  }
+
+  .tg-editions {
+    padding: 0 var(--space-2);
+    font-size: var(--step--1);
+  }
+
+  .tg-genre-box {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding-block: 3px;
+    cursor: text;
+  }
+
+  .tg-chips {
+    display: contents;
+  }
+
+  .tg-chip {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding-left: var(--space-2);
+    border-radius: 999px;
+    background: var(--surface-2);
+    font-size: var(--step--1);
+    font-weight: 600;
+    line-height: 1.6;
+  }
+
+  .tg-chip > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tg-chip-x {
+    display: grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--text-muted);
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .tg-chip-x:hover {
+    color: var(--danger);
+  }
+
+  /* What a track with none of its own takes: there, but plainly not its own. */
+  .tg-inherit {
+    overflow: hidden;
+    color: var(--text-subtle);
+    font-size: var(--step--1);
+    font-style: italic;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tg-inherit:empty {
+    display: none;
+  }
+
+  .tg-entry {
+    flex: 1 1 4rem;
+    min-width: 4rem;
+    min-height: 1.75rem;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: var(--step--1);
+  }
+
+  /* Typing hides the borrowed genres, so the box is clearly for this track. */
+  .tg-genre-box:focus-within .tg-inherit {
+    display: none;
+  }
+
+  .tg-c-credits {
+    min-width: 0;
+  }
+
+  .tg-credits {
+    display: block;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tg-credits:hover {
+    color: var(--text);
+    text-decoration: underline;
+  }
+
+  .tg-credits.tg-missing {
+    color: var(--text-subtle);
+    font-style: italic;
+  }
+
+  /* Waiting to be saved: a dot of the accent. Saved: a brief green edge. */
+  .tg .tg-dirty {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  @keyframes tg-saved {
+    from {
+      box-shadow: inset 3px 0 0 oklch(0.72 0.17 150);
+    }
+    to {
+      box-shadow: inset 3px 0 0 transparent;
+    }
+  }
+
+  .tg .tg-saved:not(.tg-dirty) {
+    animation: tg-saved 1.2s ease-out;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .tg .tg-saved:not(.tg-dirty) {
+      animation: none;
+    }
+  }
+
+  .tg-c-genres {
+    position: relative;
+    min-width: 0;
+  }
+
+  .tg-ask {
+    position: absolute;
+    z-index: 15;
+    top: calc(100% + 4px);
+    left: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: var(--surface-1);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.28);
+  }
+
+  .tg-ask p {
+    width: 100%;
+    margin: 0;
+    font-size: var(--step--1);
+    font-weight: 650;
+  }
+
+  .tg-suggest {
+    position: fixed;
+    z-index: 60;
+    max-height: 16rem;
+    margin: 0;
+    padding: var(--space-1);
+    overflow-y: auto;
+    list-style: none;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: var(--surface-1);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.28);
+  }
+
+  .tg-suggest[hidden] {
+    display: none;
+  }
+
+  .tg-suggest li {
+    display: flex;
+    align-items: center;
+    min-height: 2.25rem;
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-s);
+    font-size: var(--step--1);
+    cursor: pointer;
+  }
+
+  .tg-suggest li:hover,
+  .tg-suggest li[aria-selected='true'] {
+    background: var(--surface-2);
+  }
+
+  .tg-keys {
+    margin: 0;
+    font-size: var(--step--1);
+  }
+
+  .tg-keys kbd {
+    padding: 0 0.35em;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font: inherit;
+    font-size: 0.85em;
+  }
+
+  /* The ticked rows' actions: pinned to the bottom of the screen while any are ticked. */
+  .tg-bar {
+    position: sticky;
+    bottom: calc(var(--tabbar-space, 0px) + var(--space-3));
+    z-index: 6;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid color-mix(in oklch, var(--accent) 45%, var(--border));
+    border-radius: var(--radius-l);
+    background: var(--surface-1);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.3);
+  }
+
+  .tg-bar[hidden] {
+    display: none;
+  }
+
+  .tg-bar-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-3);
+    margin: 0;
+  }
+
+  .tg-bar-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .tg-bar-label {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 650;
+  }
+
+  .tg-bar-input {
+    width: 11rem;
+    min-height: 2.25rem;
+  }
+
+  .tg-bar-select {
+    width: auto;
+    min-height: 2.25rem;
+  }
+
+  .tg-kinds {
+    display: inline-flex;
+    gap: var(--space-1);
+  }
+
+  .tg-bar-tabs {
+    display: none;
+  }
+
+  .tg-tab {
+    min-height: 2rem;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: var(--step--1);
+    font-weight: 650;
+    cursor: pointer;
+  }
+
+  .tg-tab[aria-pressed='true'] {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+
+  /* A phone: each track a small card; title first, then kind and credits, then genres. */
+  @media (max-width: 52rem) {
+    .tg-head {
+      display: none;
+    }
+
+    .tg-row {
+      grid-template-columns: 2rem 1.75rem auto minmax(0, 1fr);
+      grid-template-areas:
+        'check pos title title'
+        'check . kind credits'
+        'check . genres genres';
+      padding-block: var(--space-2);
+    }
+
+    .tg-c-check {
+      grid-area: check;
+      align-self: start;
+      padding-top: 0.55rem;
+    }
+
+    .tg-c-pos {
+      grid-area: pos;
+      align-self: start;
+      padding-top: 0.55rem;
+    }
+
+    .tg-c-title {
+      grid-area: title;
+    }
+
+    .tg-c-kind {
+      grid-area: kind;
+    }
+
+    .tg-c-credits {
+      grid-area: credits;
+      min-width: 0;
+      text-align: right;
+    }
+
+    .tg-c-genres {
+      grid-area: genres;
+    }
+
+    /* Touch has no hover: the boxes show their edges. */
+    .tg-input,
+    .tg-genre-box {
+      border-color: var(--border);
+    }
+
+    .tg-kind {
+      width: auto;
+    }
+
+    .tg-keys {
+      display: none;
+    }
+
+    /* One short strip: the count, three tabs, and the chosen group alone. */
+    .tg-bar {
+      gap: var(--space-2);
+      padding: var(--space-3);
+    }
+
+    .tg-bar-head {
+      flex-wrap: wrap;
+      width: 100%;
+    }
+
+    .tg-bar-tabs {
+      display: inline-flex;
+      gap: var(--space-1);
+      margin-left: auto;
+    }
+
+    .tg-bar-group {
+      width: 100%;
+    }
+
+    .tg-bar-group .tg-bar-label {
+      display: none;
+    }
+
+    .tg-bar:not([data-show='genres']) [data-group='genres'],
+    .tg-bar:not([data-show='kind']) [data-group='kind'],
+    .tg-bar:not([data-show='credit']) [data-group='credit'] {
+      display: none;
+    }
+
+    .tg-bar-input {
+      flex: 1 1 8rem;
+      width: auto;
+    }
+  }
+
+  @media (hover: none) {
+    .tg-keys {
+      display: none;
+    }
+  }
+</style>

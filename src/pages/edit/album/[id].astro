@@ -16,6 +16,8 @@ import { editions, releaseGroup } from '../../../lib/catalogue';
 import { formatPartialDate } from '../../../lib/dates';
 import { geniusToken } from '../../../lib/genius';
 import { KIND_LABELS, releaseImages } from '../../../lib/release-images';
+import TrackGrid from '../../../components/TrackGrid.astro';
+import { albumSheet } from '../../../lib/album-tracks';
 
 const id = Astro.params.id!;
 const album = await releaseGroup(id, Astro.locals.user!.id);
@@ -63,21 +65,9 @@ const [albumCreditRows, albumCreditsByHand] = await Promise.all([recordingCredit
 const albumCredits = albumCreditRows.filter((c) => c.family === 'artist');
 const roleList = await creditRoles();
 const roleFamilies = groupCredits(roleList.filter((r) => r.family !== 'artist'), (r) => r).map((g) => ({ name: g.name, roles: g.items }));
-const bulkTracks = await env.DB.prepare(
-  `SELECT t.recording_id AS id, coalesce(t.title_on_release, r.title) AS title, t.position,
-          EXISTS (SELECT 1 FROM artist_credit w WHERE w.entity_type = 'recording' AND w.entity_id = r.id
-                  AND w.role IN (SELECT id FROM credit_role WHERE family = 'writing')) AS has_writer,
-          (SELECT group_concat(label || ': ' || names, ' · ') FROM (
-             SELECT cr.label, cr.position, group_concat(a.name, ', ') AS names
-             FROM artist_credit c JOIN artist a ON a.id = c.artist_id JOIN credit_role cr ON cr.id = c.role
-             WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND cr.family <> 'artist'
-             GROUP BY cr.id ORDER BY cr.position)) AS credits
-   FROM v_release_group_canonical v JOIN track t ON t.release_id = v.release_id JOIN recording r ON r.id = t.recording_id
-   WHERE v.release_group_id = ?
-   ORDER BY t.disc, t.position`,
-)
-  .bind(id)
-  .all<{ id: string; title: string; position: number; has_writer: number; credits: string | null }>();
+// Every track as one sheet to edit (TrackGrid), and the credit roles for its ticked-rows bar.
+const sheet = await albumSheet(id);
+const sheetRoles = roleFamilies.flatMap((f) => f.roles.map((r) => ({ id: r.id, label: r.label, group: f.name })));
 const standardEditionRow = allEditions.find((e) => e.id === album.canonical_release_id) ?? null;
 const links = await env.DB.prepare(
   `SELECT g.spotify_id, (SELECT 1 FROM field_override o WHERE o.entity_type = 'release' AND o.entity_id = ?2 AND o.field = 'label') AS label_edited
@@ -284,6 +274,25 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
       <p class="hint">Writers, producers and the rest are credited on tracks, below.</p>
     </CreditEditor>
 
+    <section aria-labelledby="tracks-heading" class="form-card sheet" id="tracks">
+      <div class="sheet-head">
+        <h2 id="tracks-heading">Tracks <span class="muted tabular">{sheet.tracks.length}</span></h2>
+        {
+          missingWriters > 0 && hasGenius && (
+            <form method="post" action="/api/write/track/edit" class="inline">
+              <input type="hidden" name="album" value={id} />
+              <input type="hidden" name="from" value="album" />
+              <input type="hidden" name="intent" value="genius" />
+              <button class="button button--quiet small" type="submit">
+                Find {missingWriters === 1 ? 'the missing writer' : `${missingWriters} missing writers`} on Genius
+              </button>
+            </form>
+          )
+        }
+      </div>
+      <TrackGrid albumId={id} sheet={sheet} roles={sheetRoles} />
+    </section>
+
     <section aria-labelledby="editions-heading" class="form-card">
       <h2 id="editions-heading">{allEditions.length === 1 ? 'The edition' : `Editions (${allEditions.length})`}</h2>
       <ul role="list" class="editions">
@@ -330,80 +339,6 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
           </li>
         ))}
       </ul>
-    </section>
-
-    <section aria-labelledby="writer-heading" class="form-card" id="track-credits">
-      <h2 id="writer-heading">Track credits, in bulk</h2>
-      <p class="muted">
-        {
-          writers && writers.total > 0
-            ? missingWriters === 0
-              ? `Every track on the standard edition has a writer credited.`
-              : `${missingWriters} of ${writers.total} tracks have no writer credited. MusicBrainz often has none for newer or smaller records.`
-            : 'No tracks yet.'
-        }
-      </p>
-      {
-        missingWriters > 0 && hasGenius && (
-          <form method="post" action="/api/write/track/edit" class="inline">
-            <input type="hidden" name="album" value={id} />
-            <input type="hidden" name="from" value="album" />
-            <input type="hidden" name="intent" value="genius" />
-            <button class="button button--quiet" type="submit">Find the missing ones on Genius</button>
-          </form>
-        )
-      }
-      {
-        bulkTracks.results.length > 0 && (
-          <form method="post" action="/api/write/album/edit" class="bulk">
-            <input type="hidden" name="id" value={id} />
-            <input type="hidden" name="intent" value="batch_credit" />
-            <div class="bulk-who">
-              <div class="field">
-                <label for="bulk-role">Role</label>
-                <select class="input" id="bulk-role" name="role">
-                  {roleFamilies.map((f) => (
-                    <optgroup label={f.name}>
-                      {f.roles.map((r) => (
-                        <option value={r.id} selected={r.id === 'writer'}>
-                          {r.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-              </div>
-              <div class="field grow">
-                <label for="bulk-who">Who</label>
-                <input class="input" id="bulk-who" name="who" value={primaryArtist} list="artist-list" data-artist-names required maxlength="200" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
-              </div>
-            </div>
-            <fieldset class="bulk-tracks">
-              <legend>On these tracks <span class="muted small">(the standard edition’s)</span></legend>
-              <p class="bulk-all" hidden data-bulk-all>
-                <button type="button" class="link" data-check="all">All</button> ·
-                <button type="button" class="link" data-check="none">None</button> ·
-                <button type="button" class="link" data-check="unwritten">Those with no writer</button>
-              </p>
-              <ul role="list">
-                {bulkTracks.results.map((t) => (
-                  <li>
-                    <input type="checkbox" name="track" value={t.id} id={`bulk-${t.id}`} checked data-unwritten={t.has_writer ? undefined : ''} />
-                    <label for={`bulk-${t.id}`}>
-                      <span><span class="tabular muted">{t.position}</span> {t.title}</span>
-                      {t.credits && <span class="muted small">{t.credits}</span>}
-                    </label>
-                  </li>
-                ))}
-              </ul>
-            </fieldset>
-            <div class="buttons">
-              <button class="button button--primary" type="submit" name="mode" value="add">Add to ticked tracks</button>
-              <button class="button" type="submit" name="mode" value="remove">Remove from ticked tracks</button>
-            </div>
-          </form>
-        )
-      }
     </section>
 
     <section aria-labelledby="new-edition-heading" class="form-card">
@@ -457,19 +392,6 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
       </form>
     </section>
 
-    <script>
-      for (const form of document.querySelectorAll<HTMLFormElement>('form.bulk')) {
-        const bar = form.querySelector<HTMLElement>('[data-bulk-all]');
-        if (bar) bar.hidden = false;
-        form.addEventListener('click', (event) => {
-          const which = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-check]')?.dataset.check;
-          if (!which) return;
-          for (const box of form.querySelectorAll<HTMLInputElement>('input[name=track]')) {
-            box.checked = which === 'all' || (which === 'unwritten' && box.dataset.unwritten !== undefined);
-          }
-        });
-      }
-    </script>
 
     {
       siblings.results.length > 0 && (
@@ -575,6 +497,24 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
     display: grid;
     gap: var(--space-5);
     --content-max: 44rem;
+  }
+
+  /* The track sheet takes the page's whole width: six columns do not fit the forms' 44rem. */
+  .page > .sheet {
+    max-width: none;
+  }
+
+  .sheet-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+  }
+
+  .sheet-head h2 .muted {
+    font-size: var(--step-0, 1rem);
+    font-weight: 500;
   }
 
   .subject {
@@ -753,73 +693,6 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
     min-width: 0;
   }
 
-  .bulk {
-    display: grid;
-    gap: var(--space-4);
-  }
-
-  .bulk-who {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    gap: var(--space-3);
-  }
-
-  .bulk-who .field {
-    display: grid;
-    gap: var(--space-1);
-  }
-
-  .bulk-who .grow {
-    flex: 1 1 12rem;
-  }
-
-  .bulk-tracks {
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-
-  .bulk-tracks legend {
-    margin-bottom: var(--space-2);
-    font-weight: 600;
-  }
-
-  .bulk-tracks ul {
-    display: grid;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .bulk-tracks li {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-3);
-    padding: var(--space-2) 0;
-    border-top: 1px solid var(--border);
-  }
-
-  .bulk-tracks input {
-    flex: none;
-    width: 1.15rem;
-    height: 1.15rem;
-    translate: 0 0.2em;
-    accent-color: var(--accent);
-  }
-
-  .bulk-tracks label {
-    display: grid;
-    gap: 2px;
-    cursor: pointer;
-  }
-
-  .bulk-all {
-    margin-bottom: var(--space-2);
-    color: var(--text-muted);
-    font-size: var(--step--1);
-  }
-
   .link {
     padding: 0;
     border: 0;
@@ -828,37 +701,6 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
     font: inherit;
     text-decoration: underline;
     cursor: pointer;
-  }
-
-  .unwritten summary {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--target);
-    color: var(--text-muted);
-    cursor: pointer;
-  }
-
-  .unwritten ul {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    margin: var(--space-2) 0 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .unwritten a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 2rem;
-    padding: 0 var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    text-decoration: none;
-  }
-
-  .unwritten a:hover {
-    border-color: var(--accent);
   }
 
   .inline {
