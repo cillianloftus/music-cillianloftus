@@ -31,6 +31,10 @@ import { byLibrary } from '../lib/library-cache';
 import { artistLines } from '../lib/catalogue';
 import { hueOf } from '../lib/art/playlist';
 import { apart } from '../lib/apart';
+import NewReleases from '../components/NewReleases.astro';
+import ArtistSuggestions from '../components/ArtistSuggestions.astro';
+import { waitingReleases } from '../lib/new-releases';
+import { artistSuggestions } from '../lib/artist-suggestions';
 
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
 const isOwner = Boolean(Astro.locals.user);
@@ -67,6 +71,9 @@ const recent = recentAll.filter((r) => !setApart.albums.has(r.id)).slice(0, 12);
 const picks = picksAll.filter((p) =>
   p.kind === 'birthday' || p.kind === 'formed' || p.kind === 'artist' ? !setApart.artists.has(p.id) : p.kind === 'favourite' ? !setApart.recordings.has(p.id) : !setApart.albums.has(p.id),
 );
+
+// Not kept with the rest: a look tonight or a tap on Import changes them, not the library.
+const [newReleases, suggestions] = isOwner ? await Promise.all([waitingReleases(), artistSuggestions(8)]) : [[], []];
 
 // Things the ratings show: the strongest fifteen sent, three shown, a fresh
 // three on every visit (Findings turns them over in the browser).
@@ -263,6 +270,10 @@ const statItems = [
         </section>
       )
     }
+
+    {/* New music from your artists, and artists worth bringing in: yours alone, signed in. */}
+    {isOwner && <NewReleases releases={newReleases} />}
+    {isOwner && <ArtistSuggestions suggestions={suggestions} />}
 
     {
       started.length > 0 && (

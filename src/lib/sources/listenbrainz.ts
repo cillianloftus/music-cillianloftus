@@ -100,3 +100,18 @@ export async function listensBefore(user: string, before: number, token?: string
       null,
   }));
 }
+
+/**
+ * Artists ListenBrainz's listeners play in the same sittings as this one
+ * (its similar-artists data, free and keyless), closest first, with a
+ * closeness from 0 to 1 relative to the closest. Replaced Last.fm's on
+ * 10 Dec 2026, when Last.fm put artist.getsimilar behind its Pro plan.
+ */
+export async function similarArtistsByMbid(mbid: string, limit = 30, fetcher: typeof fetch = fetch): Promise<{ name: string; mbid: string; match: number }[]> {
+  const url = `https://labs.api.listenbrainz.org/similar-artists/json?artist_mbids=${encodeURIComponent(mbid)}&algorithm=session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30`;
+  const response = await fetcher(url, { headers: { accept: 'application/json', 'user-agent': 'music.cillianloftus.com' }, signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) return [];
+  const rows = ((await response.json().catch(() => [])) as { artist_mbid: string; name: string; score: number }[]).filter((r) => r.artist_mbid !== mbid);
+  const top = Math.max(1, ...rows.map((r) => r.score));
+  return rows.slice(0, limit).map((r) => ({ name: r.name, mbid: r.artist_mbid, match: r.score / top }));
+}

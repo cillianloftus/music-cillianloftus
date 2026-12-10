@@ -148,3 +148,18 @@ export async function artistInfo(
     tags: (a.tags?.tag ?? []).map((t) => t.name.toLowerCase()).slice(0, 6),
   };
 }
+
+/** Artists Last.fm's listeners pair with this one, closest first, with how close (0 to 1). */
+export async function similarArtists(
+  key: string,
+  artist: { name: string; mbid: string | null },
+  limit = 20,
+  fetcher: Fetcher = fetch,
+): Promise<{ name: string; mbid: string | null; match: number }[]> {
+  type Body = { similarartists?: { artist?: { name: string; mbid?: string; match: string }[] } };
+  const ask = (params: Record<string, string | undefined>) => call<Body>(key, 'artist.getsimilar', { ...params, limit, autocorrect: 1 }, fetcher);
+  let body: Body | null = null;
+  if (artist.mbid) body = await ask({ mbid: artist.mbid }).catch(() => null);
+  if (!body?.similarartists?.artist?.length) body = await ask({ artist: artist.name }).catch(() => null);
+  return (body?.similarartists?.artist ?? []).map((a) => ({ name: a.name, mbid: a.mbid || null, match: Number(a.match) || 0 }));
+}

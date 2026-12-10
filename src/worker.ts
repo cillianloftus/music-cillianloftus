@@ -26,6 +26,8 @@ import { rebuildAllGutConversions, rebuildStaleGutConversions } from './lib/gut-
 import { mergeTwins } from './lib/twins';
 import { lookForImages } from './lib/release-images';
 import { rebuildAllInheritedScores } from './lib/inherited';
+import { lookForNewReleases } from './lib/new-releases';
+import { artistSuggestions } from './lib/artist-suggestions';
 
 /**
  * Checks the library against MusicBrainz's official releases a little at a
@@ -122,6 +124,9 @@ export default {
             ['Release details from Discogs', () => fillAlbumsFromDiscogs({ budgetMs: 25_000 })],
             // Back covers, booklets and discs, a few dozen releases a night (release-images.ts).
             ['Back covers and booklets from the Cover Art Archive', () => lookForImages({ budgetMs: 60_000 })],
+            ['New releases from artists here (Spotify)', () => lookForNewReleases({ budgetMs: 60_000, limit: 80 })],
+            // Worked out now, so the first page of the day does not wait on Last.fm.
+            ['Artists to bring in', () => artistSuggestions(12)],
             // Listens of tracks imported since they were heard join their recordings.
             ['Listens matched to the catalogue', async () => rematchListens(await catalogueIndex())],
             // Planner statistics kept current as the library grows. Without

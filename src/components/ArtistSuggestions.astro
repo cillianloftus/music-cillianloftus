@@ -1,0 +1,176 @@
+---
+/**
+ * Artists worth bringing into the library (src/lib/artist-suggestions.ts),
+ * each with why: played here with none of their albums, close to artists
+ * rated highly (Last.fm), or a guest on songs rated highly. Import brings
+ * in their albums, mixtapes and EPs, ahead of bulk imports; "Not for me"
+ * keeps them off the list.
+ */
+import type { ArtistSuggestion } from '../lib/artist-suggestions';
+import { hueOf } from '../lib/art/playlist';
+import Shelf from './Shelf.astro';
+
+interface Props {
+  suggestions: ArtistSuggestion[];
+  headingLevel?: 'h2' | 'h3';
+}
+
+const { suggestions, headingLevel: H = 'h2' } = Astro.props;
+const initials = (name: string) =>
+  name
+    .replace(/[^\p{L}\p{N}\s]/gu, '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join('');
+---
+
+{
+  suggestions.length > 0 && (
+    <section class="suggestions" aria-labelledby="suggestions-heading" data-discover-box>
+      <div class="head">
+        <H id="suggestions-heading">Artists to bring in</H>
+      </div>
+      <p class="status muted small" role="status" data-status />
+      <Shelf label="artists to bring in" item="min(14rem, 62vw)">
+        <ul role="list">
+          {suggestions.map((s) => (
+            <li class="card" data-card>
+              <span class="face" style={`--h: ${hueOf(s.name)}`} aria-hidden="true">
+                {initials(s.name)}
+              </span>
+              {s.href ? (
+                <a class="name" href={s.href}>
+                  {s.name}
+                </a>
+              ) : (
+                <span class="name">{s.name}</span>
+              )}
+              <span class="why small">{s.reason}</span>
+              <span class="actions" data-actions>
+                <form method="post" action="/api/write/import/discography" data-discover>
+                  <input type="hidden" name="artist" value={s.importAs} />
+                  <input type="hidden" name="kind" value="album" />
+                  <input type="hidden" name="kind" value="ep" />
+                  <input type="hidden" name="first" value="on" />
+                  <button class="button button--primary small" type="submit" aria-label={`Import ${s.name}’s albums and EPs`}>
+                    Import
+                  </button>
+                </form>
+                <form method="post" action="/api/write/discover" data-discover data-gone>
+                  <input type="hidden" name="intent" value="dismiss_artist" />
+                  <input type="hidden" name="key" value={s.key} />
+                  <button class="button button--quiet small" type="submit" aria-label={`Not ${s.name}: don’t suggest them again`}>
+                    Not for me
+                  </button>
+                </form>
+              </span>
+              <span class="done small" data-done hidden />
+            </li>
+          ))}
+        </ul>
+      </Shelf>
+    </section>
+  )
+}
+
+<script>
+  import { enhanceDiscover } from '../lib/client/discover-actions';
+  enhanceDiscover();
+</script>
+
+<style>
+  /* Never wider than the page: the shelf inside scrolls instead of stretching it. */
+  .suggestions {
+    display: grid;
+    /* One column the section's width: the shelf inside scrolls, never widens it. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .head :is(h2, h3) {
+    margin: 0;
+  }
+
+  .status:empty {
+    display: none;
+  }
+
+  .status {
+    margin: 0;
+  }
+
+  .card {
+    display: grid;
+    align-content: start;
+    gap: var(--space-1);
+    height: 100%;
+    padding: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    background: var(--surface-1);
+    transition: opacity 0.2s, transform 0.2s;
+  }
+
+  .card:global(.leaving) {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+
+  .face {
+    display: grid;
+    place-items: center;
+    width: 3rem;
+    height: 3rem;
+    margin-bottom: var(--space-2);
+    border-radius: 50%;
+    background: oklch(0.42 0.09 var(--h));
+    color: oklch(0.95 0.03 var(--h));
+    font-weight: 800;
+    letter-spacing: 0.02em;
+  }
+
+  .name {
+    overflow: hidden;
+    color: var(--text);
+    font-size: var(--step-1);
+    font-weight: 800;
+    line-height: 1.2;
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  a.name:hover {
+    text-decoration: underline;
+  }
+
+  /* Why, in full: up to three lines. */
+  .why {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--text-muted);
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+  }
+
+  .done {
+    margin-top: var(--space-2);
+    color: var(--text-muted);
+    font-weight: 650;
+  }
+
+  .done:global(.error) {
+    color: var(--danger);
+  }
+</style>

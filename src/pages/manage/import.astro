@@ -4,11 +4,19 @@ import PageHeader from '../../components/PageHeader.astro';
 import AlbumCard from '../../components/AlbumCard.astro';
 import Shelf from '../../components/Shelf.astro';
 import { recentReleaseGroups } from '../../lib/catalogue';
+import NewReleases from '../../components/NewReleases.astro';
+import ArtistSuggestions from '../../components/ArtistSuggestions.astro';
+import { waitingReleases } from '../../lib/new-releases';
+import { artistSuggestions } from '../../lib/artist-suggestions';
 
 const error = Astro.url.searchParams.get('error');
 const discographyError = Astro.url.searchParams.get('derror');
 const presetArtist = Astro.url.searchParams.get('artist') ?? '';
-const recent = await recentReleaseGroups(Astro.locals.user?.id ?? null, 12);
+const [recent, newReleases, suggestions] = await Promise.all([
+  recentReleaseGroups(Astro.locals.user?.id ?? null, 12),
+  waitingReleases(),
+  artistSuggestions(12),
+]);
 const previous = Astro.url.searchParams.get('source') ?? '';
 // A YouTube link whose song could not be found says why (api/write/import.ts).
 const why = error === 'youtube' ? (Astro.url.searchParams.get('why') ?? '') : '';
@@ -193,6 +201,9 @@ const why = error === 'youtube' ? (Astro.url.searchParams.get('why') ?? '') : ''
         if (button) button.disabled = false;
       });
     </script>
+
+    <NewReleases releases={newReleases} showEmpty />
+    <ArtistSuggestions suggestions={suggestions} />
 
     <section aria-labelledby="disco-heading" class="disco">
       <h2 id="disco-heading" class="section-label">A whole discography</h2>

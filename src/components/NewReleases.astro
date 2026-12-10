@@ -1,0 +1,210 @@
+---
+/**
+ * New music from artists in the library that is not here yet
+ * (src/lib/new-releases.ts): each a card to import in one tap or turn
+ * down, all of them at once from the heading, and a look for more now.
+ * Without JavaScript the buttons post and the page comes back.
+ */
+import type { NewRelease } from '../lib/new-releases';
+import { typeLabel } from '../lib/format';
+import Shelf from './Shelf.astro';
+
+interface Props {
+  releases: NewRelease[];
+  /** Shown with nothing new: the look-now button and a line saying so (the Import page). */
+  showEmpty?: boolean;
+  headingLevel?: 'h2' | 'h3';
+}
+
+const { releases, showEmpty = false, headingLevel: H = 'h2' } = Astro.props;
+const when = (date: string) => {
+  const days = Math.round((Date.now() - Date.parse(`${date}T12:00:00Z`)) / 86_400_000);
+  if (days <= 0) return 'Out today';
+  if (days === 1) return 'Out yesterday';
+  if (days < 7) return `Out ${days} days ago`;
+  return `Out ${new Date(`${date}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}`;
+};
+const kindLabel = (k: string, tracks: number) => `${typeLabel(k)}${k === 'single' ? '' : ` · ${tracks} ${tracks === 1 ? 'track' : 'tracks'}`}`;
+---
+
+{
+  (releases.length > 0 || showEmpty) && (
+    <section class="new-releases" aria-labelledby="new-releases-heading" data-discover-box>
+      <div class="head">
+        <H id="new-releases-heading">
+          New releases {releases.length > 0 && <span class="count tabular">{releases.length}</span>}
+        </H>
+        <span class="head-actions">
+          <form method="post" action="/api/write/discover" data-discover>
+            <input type="hidden" name="intent" value="check" />
+            <button class="button button--quiet small" type="submit">Look now</button>
+          </form>
+          {releases.length > 1 && (
+            <form method="post" action="/api/write/discover" data-discover data-all>
+              <input type="hidden" name="intent" value="import" />
+              <input type="hidden" name="id" value="" />
+              <button class="button button--primary small" type="submit">Import all {releases.length}</button>
+            </form>
+          )}
+        </span>
+      </div>
+      <p class="status muted small" role="status" data-status>
+        {releases.length === 0 ? 'Nothing new from your artists right now. Looked at nightly.' : ''}
+      </p>
+      {releases.length > 0 && (
+        <Shelf label="new releases" item="min(13rem, 58vw)">
+          <ul role="list">
+            {releases.map((r) => (
+              <li class="card" data-card>
+                <span class="art">
+                  {r.art_url ? <img src={r.art_url} alt="" width="300" height="300" loading="lazy" decoding="async" /> : <span class="art-empty" />}
+                </span>
+                <span class="when small">{when(r.release_date)}</span>
+                <span class="title" title={r.title}>{r.title}</span>
+                <a class="by small" href={`/artist/${r.artist_id}`}>{r.artist}</a>
+                <span class="muted small">{kindLabel(r.kind, r.total_tracks)}</span>
+                <span class="actions" data-actions>
+                  <form method="post" action="/api/write/discover" data-discover>
+                    <input type="hidden" name="intent" value="import" />
+                    <input type="hidden" name="id" value={r.spotify_id} />
+                    <button class="button button--primary small" type="submit" aria-label={`Import ${r.title} by ${r.artist}`}>
+                      Import
+                    </button>
+                  </form>
+                  <form method="post" action="/api/write/discover" data-discover data-gone>
+                    <input type="hidden" name="intent" value="dismiss" />
+                    <input type="hidden" name="id" value={r.spotify_id} />
+                    <button class="button button--quiet small" type="submit" aria-label={`Not ${r.title}: don’t offer it again`}>
+                      Not this
+                    </button>
+                  </form>
+                </span>
+                <span class="done small" data-done hidden />
+              </li>
+            ))}
+          </ul>
+        </Shelf>
+      )}
+    </section>
+  )
+}
+
+<script>
+  import { enhanceDiscover } from '../lib/client/discover-actions';
+  enhanceDiscover();
+</script>
+
+<style>
+  /* Never wider than the page: the shelf inside scrolls instead of stretching it. */
+  .new-releases {
+    display: grid;
+    /* One column the section's width: the shelf inside scrolls, never widens it. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+  }
+
+  .head :is(h2, h3) {
+    margin: 0;
+  }
+
+  .count {
+    margin-left: var(--space-1);
+    color: var(--accent);
+    font-size: 0.7em;
+  }
+
+  .head-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+  }
+
+  .status:empty {
+    display: none;
+  }
+
+  .status {
+    margin: 0;
+  }
+
+  .card {
+    display: grid;
+    align-content: start;
+    gap: 2px;
+    min-width: 0;
+    transition: opacity 0.2s, transform 0.2s;
+  }
+
+  .art {
+    display: block;
+    margin-bottom: var(--space-2);
+    overflow: hidden;
+    border-radius: var(--radius-m);
+    aspect-ratio: 1;
+    background: var(--surface-2);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
+  }
+
+  .art img,
+  .art-empty {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .when {
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .title {
+    overflow: hidden;
+    font-weight: 750;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .by {
+    overflow: hidden;
+    color: var(--text);
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .by:hover {
+    text-decoration: underline;
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+  }
+
+  .done {
+    margin-top: var(--space-2);
+    color: var(--text-muted);
+    font-weight: 650;
+  }
+
+  .card:global(.leaving) {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+
+  .done:global(.error) {
+    color: var(--danger);
+  }
+</style>
