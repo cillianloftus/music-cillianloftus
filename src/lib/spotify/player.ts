@@ -120,7 +120,14 @@ export type PlayerCommand =
   | { action: 'shuffle'; on: boolean }
   | { action: 'repeat'; mode: 'off' | 'track' | 'context' }
   /** A track (in its album, so the album plays on after it) or a whole album. */
-  | { action: 'start'; track?: string; album?: string; alone?: boolean }
+  | {
+      action: 'start';
+      track?: string;
+      album?: string;
+      alone?: boolean;
+      /** The device the last start went to (a mixed queue's next song): no looking it up again. */
+      device?: string;
+    }
   /** A track after the one playing (long-press, Add to queue). */
   | { action: 'queue'; track: string };
 
@@ -157,9 +164,12 @@ async function someDevice(client: SpotifyClient, from?: Origin): Promise<string>
  */
 async function target(client: SpotifyClient, from: Origin | undefined): Promise<string | undefined> {
   if (!from) return undefined;
-  const playback = await client.get<{ is_playing?: boolean } | undefined>('/me/player').catch(() => undefined);
-  if (playback?.is_playing) return undefined;
-  return someDevice(client, from).catch(() => undefined);
+  // Both at once: a mixed queue's songs start on this, and each round trip is heard as a gap (11 Dec).
+  const [playback, device] = await Promise.all([
+    client.get<{ is_playing?: boolean } | undefined>('/me/player').catch(() => undefined),
+    someDevice(client, from).catch(() => undefined),
+  ]);
+  return playback?.is_playing ? undefined : device;
 }
 
 /**
@@ -172,7 +182,8 @@ async function albumOf(client: SpotifyClient, track: string): Promise<string | u
   return found?.album?.id ?? undefined;
 }
 
-export async function control(client: SpotifyClient, command: PlayerCommand, from?: Origin): Promise<void> {
+/** Carries out a command; for a start, answers the device it went to (undefined: wherever was playing). */
+export async function control(client: SpotifyClient, command: PlayerCommand, from?: Origin): Promise<string | undefined> {
   // A song started on its own plays inside its album (looked up once, not on each try).
   // One a mixed queue starts (alone) plays by itself: the queue says what follows.
   const album =
@@ -207,16 +218,20 @@ export async function control(client: SpotifyClient, command: PlayerCommand, fro
   };
   const starting = command.action === 'start' || command.action === 'play';
   try {
-    const device = starting ? await target(client, from) : undefined;
+    // A device named by the player (where its last song went) needs no looking up.
+    const named = command.action === 'start' ? command.device : undefined;
+    const device = named ?? (starting ? await target(client, from) : undefined);
     // Where a start went, for the logs (17 Nov: a mixed playlist's song was taken and never played).
     if (command.action === 'start') console.log('Spotify start', JSON.stringify({ track: command.track, album, alone: command.alone ?? false, from, device: device ?? 'active' }));
     await send(device);
+    return device;
   } catch (error) {
     // Nothing active (Spotify not playing anywhere just now): wake a device and try once more.
     if (error instanceof SpotifyError && error.status === 404) {
       try {
-        await send(await someDevice(client, from));
-        return;
+        const woken = await someDevice(client, from);
+        await send(woken);
+        return woken;
       } catch (again) {
         explain(again);
       }

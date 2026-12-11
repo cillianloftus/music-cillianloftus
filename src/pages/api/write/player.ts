@@ -19,7 +19,13 @@ const command = z.discriminatedUnion('action', [
   z.object({ action: z.literal('queue'), track: spotifyId }),
   z
     // alone: the song by itself, not its album (a mixed queue plays what follows itself).
-    .object({ action: z.literal('start'), track: spotifyId.optional(), album: spotifyId.optional(), alone: z.boolean().optional() })
+    .object({
+      action: z.literal('start'),
+      track: spotifyId.optional(),
+      album: spotifyId.optional(),
+      alone: z.boolean().optional(),
+      device: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/).optional(),
+    })
     .refine((c) => c.track || c.album, 'A track or an album to start.'),
 ]);
 
@@ -55,9 +61,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
     const client = spotifyFor(user.id);
     // Started from a phone, it plays on the phone (player.ts, target).
     const mobile = request.headers.get('sec-ch-ua-mobile') === '?1' || /Mobi|Android|iPhone|iPad/i.test(request.headers.get('user-agent') ?? '');
-    await control(client, parsed.data as PlayerCommand, mobile ? 'phone' : 'computer');
-    // Spotify takes a moment to change track; the page polls again shortly.
-    return Response.json({ ok: true });
+    const device = await control(client, parsed.data as PlayerCommand, mobile ? 'phone' : 'computer');
+    // Spotify takes a moment to change track; the page polls again shortly. The device, for the next start.
+    return Response.json({ ok: true, device: device ?? null });
   } catch (error) {
     return failure(error);
   }

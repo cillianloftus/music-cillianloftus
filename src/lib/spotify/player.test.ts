@@ -115,7 +115,15 @@ describe('now playing', () => {
       return { is_playing: true };
     };
     await control(client, { action: 'start', track: 't'.repeat(22) }, 'phone');
-    expect(calls.map(([m, p]) => `${m} ${p}`)).toEqual([`GET /tracks/${'t'.repeat(22)}`, 'GET /me/player', 'PUT /me/player/play?']);
+    // Devices are asked alongside (a start not to wait on two round trips), but the play names none.
+    expect(calls.map(([m, p]) => `${m} ${p}`)).toEqual([`GET /tracks/${'t'.repeat(22)}`, 'GET /me/player', 'GET /me/player/devices', 'PUT /me/player/play?']);
+  });
+
+  it('goes straight to the device it is given, asking nothing first (11 Dec: slow hand-overs)', async () => {
+    const { client, calls } = fakeClient();
+    const went = await control(client, { action: 'start', track: 't'.repeat(22), alone: true, device: 'phone-device-1' }, 'phone');
+    expect(went).toBe('phone-device-1');
+    expect(calls.map(([m, p]) => `${m} ${p}`)).toEqual(['PUT /me/player/play?device_id=phone-device-1']);
   });
 
   it('says plainly why it cannot', async () => {

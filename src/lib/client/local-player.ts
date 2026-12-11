@@ -165,6 +165,8 @@ export class LocalPlayer {
     playing: boolean;
     durationMs: number;
     startedAt: number;
+    /** When the start was sent, to learn how long Spotify takes to be heard. */
+    sentAt?: number;
     /** Spotify was told to stop just before the end, so what follows starts clean. */
     pauseSent?: boolean;
   } | null = null;
@@ -180,8 +182,16 @@ export class LocalPlayer {
   private timers: ReturnType<typeof setTimeout>[] = [];
   /** A Spotify song started ahead, as your file before it ends, so it begins as that one stops. */
   private prestarted: { id: string; sentAt: number } | null = null;
-  /** How long Spotify takes to act on each kind of command, learnt as it goes. */
-  private latency: Record<string, number> = { start: 900, pause: 400, play: 400, seek: 400 };
+  /**
+   * How long Spotify takes to act on each kind of command, learnt as it goes
+   * and kept on this device (spotifyHabits). A start is timed by when its
+   * sound began (Spotify's own place in the song), not by when the site
+   * answered: the device takes a second or two more to be heard (11 Dec:
+   * four or five seconds between your file and a Spotify song).
+   */
+  private latency: Record<string, number> = { start: 1500, pause: 400, play: 400, seek: 400, ...spotifyHabits().latency };
+  /** The device Spotify played the last song on: the next start goes straight there. */
+  private device: string | null = spotifyHabits().device;
   private remoteFailures = 0;
   private lastPoll = 0;
   /** The song on now: when it began and how much was heard, seeks aside. */
@@ -460,6 +470,7 @@ export class LocalPlayer {
       } else if (ahead) {
         // Started a moment before your file ended: already under way.
         this.remote.offsetMs = Math.max(0, Date.now() - (ahead.sentAt + this.latency.start!));
+        this.remote.sentAt = ahead.sentAt;
         void this.startRemote(t.title, 0, true, true);
       } else if (play) void this.startRemote(t.title, fromMs);
     }
@@ -811,6 +822,7 @@ export class LocalPlayer {
     const r = this.remote;
     if (!r) return;
     if (!sent) {
+      r.sentAt = Date.now();
       const answer = await this.sendSpotify({ action: 'start', track: r.id, alone: true });
       if (this.remote !== r) return;
       if (!answer.ok) return this.remoteFailed(title, answer.reason, answer.error);
@@ -822,13 +834,31 @@ export class LocalPlayer {
     this.schedule();
     await new Promise((resolve) => setTimeout(resolve, 4000));
     if (this.remote !== r || !r.playing) return;
+    const asked = performance.now();
     const res = await fetch('/api/write/player', { headers: { accept: 'application/json' } }).catch(() => null);
-    const now = res?.ok ? ((await res.json().catch(() => null)) as { track?: { spotifyId?: string } | null } | null) : null;
+    const now = res?.ok
+      ? ((await res.json().catch(() => null)) as { track?: { spotifyId?: string } | null; progressMs?: number; playing?: boolean } | null)
+      : null;
     if (this.remote !== r) return;
     if (now?.track?.spotifyId === r.id) {
       this.remoteFailures = 0;
       this.waitingForSpotify = null;
       this.lastPoll = Date.now();
+      if (now.playing && typeof now.progressMs === 'number') {
+        // Where Spotify truly is: the clock set by it, and how long the start took to be heard, learnt.
+        const at = Date.now() - (performance.now() - asked) / 2;
+        const heardFrom = at - now.progressMs;
+        if (r.sentAt && fromMs < 1000) {
+          const took = heardFrom - r.sentAt;
+          if (took > 150 && took < 8000) {
+            this.latency.start = Math.round(this.latency.start! * 0.5 + took * 0.5);
+            keepSpotifyHabits({ latency: { start: this.latency.start }, device: this.device });
+          }
+        }
+        r.offsetMs = now.progressMs;
+        r.at = at;
+        this.schedule();
+      }
       return;
     }
     if (retry) return this.startRemote(title, fromMs, false);
@@ -893,18 +923,31 @@ export class LocalPlayer {
   private async sendSpotify(body: Record<string, unknown>): Promise<{ ok: boolean; reason: string | null; error: string | null }> {
     const action = String(body.action);
     const sent = performance.now();
+    // A start goes straight to the device the last one played on (the server looks it up otherwise).
+    const send = action === 'start' && this.device ? { ...body, device: this.device } : body;
     const res = await fetch('/api/write/player', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify(send),
     }).catch(() => null);
     if (res?.ok) {
-      // Spotify acts about when the site hears back: learnt per kind of command, steadily.
       const took = performance.now() - sent;
-      const was = this.latency[action] ?? took;
-      this.latency[action] = Math.round(Math.min(3000, Math.max(150, was * 0.6 + took * 0.4)));
+      if (action === 'start') {
+        // A start's timing is learnt from when it was heard (startRemote); here, only where it went.
+        const answer = (await res.json().catch(() => null)) as { device?: string | null } | null;
+        if (answer?.device && answer.device !== this.device) {
+          this.device = answer.device;
+          keepSpotifyHabits({ latency: { start: this.latency.start! }, device: this.device });
+        }
+      } else {
+        // Spotify acts about when the site hears back: learnt per kind of command, steadily.
+        const was = this.latency[action] ?? took;
+        this.latency[action] = Math.round(Math.min(3000, Math.max(150, was * 0.6 + took * 0.4)));
+      }
       return { ok: true, reason: null, error: null };
     }
+    // The device remembered has gone (Spotify closed there): looked up afresh next time.
+    if (action === 'start') this.device = null;
     const data = (await res?.json().catch(() => null)) as { reason?: string; error?: string } | null;
     return { ok: false, reason: data?.reason ?? null, error: data?.error ?? null };
   }
@@ -1049,6 +1092,25 @@ export class LocalPlayer {
       localStorage.setItem(HELD, JSON.stringify(left));
     } catch {}
   }
+}
+
+const HABITS = 'local-player:spotify';
+
+/** What this device has learnt about Spotify: how long a start takes to be heard, and where it plays. */
+function spotifyHabits(): { latency: Record<string, number>; device: string | null } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HABITS) ?? 'null') as { latency?: Record<string, number>; device?: string | null } | null;
+    const start = saved?.latency?.start;
+    return { latency: typeof start === 'number' && start > 150 && start < 8000 ? { start } : {}, device: saved?.device ?? null };
+  } catch {
+    return { latency: {}, device: null };
+  }
+}
+
+function keepSpotifyHabits(habits: { latency: Record<string, number>; device: string | null }): void {
+  try {
+    localStorage.setItem(HABITS, JSON.stringify(habits));
+  } catch {}
 }
 
 let silenceUrl: string | null = null;

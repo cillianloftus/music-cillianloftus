@@ -88,6 +88,9 @@ const onNow = Astro.url.pathname === '/now';
     }
   };
 
+  /** Now playing is open: read from the address, as the bar is kept from page to page. */
+  const onNowPage = () => location.pathname === '/now';
+
   /** What your own files' player (local-player.ts) says is on: shown here before Spotify, unless Spotify has moved on (now-choice.ts). */
   type LocalState = LocalNow & { at: number };
 
@@ -216,10 +219,17 @@ const onNow = Astro.url.pathname === '/now';
     }
 
     paint() {
+      // The Now playing page is the player: the bar never shows over it (11 Dec: a paused
+      // Spotify song sat under your file playing there).
+      if (onNowPage()) {
+        this.hidden = true;
+        document.documentElement.toggleAttribute('data-nowbar', false);
+        return;
+      }
       const local = this.shown();
       // Tapped, the bar opens Now playing for whichever is on: your file, or Spotify's song.
       this.querySelector<HTMLAnchorElement>('.nb-link')!.href = local ? `/now?recording=${encodeURIComponent(local.recordingId)}` : '/now';
-      if (local && !this.hasAttribute('data-on-now')) {
+      if (local) {
         this.hidden = false;
         document.documentElement.toggleAttribute('data-nowbar', true);
         const art = this.querySelector<HTMLImageElement>('[data-nb-art]')!;
