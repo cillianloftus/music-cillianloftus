@@ -1,0 +1,175 @@
+/**
+ * More about a collective than its songs (11 Dec, Cillian, of Glory Sound
+ * Prep and the RattPack): its years and how its songs stand, what each
+ * member did on them, who else keeps turning up, and the albums they are
+ * on. Read from the songs collective.ts finds, so it follows the group's
+ * members and dates the same way.
+ */
+
+import { env } from 'cloudflare:workers';
+import { collectiveKey, collectiveSongIds } from './collective';
+import { rankedArtistTracks, releaseGroupsByIds, type ReleaseGroupSummary } from './catalogue';
+import { byLibrary } from './library-cache';
+import { roleLabel } from './format';
+
+export interface CollectiveMember {
+  id: string;
+  name: string;
+  /** What they did on the songs, most often first: "Writer", "Producer", "Lead vocals". */
+  roles: string[];
+}
+
+export interface CollectiveRegular {
+  id: string;
+  name: string;
+  /** On how many of the songs. */
+  songs: number;
+  /** What they did most often. */
+  role: string;
+}
+
+export interface CollectiveAbout {
+  /** The group's own years when set, else from its first song to its last. */
+  from: number | null;
+  to: number | null;
+  /** Whether `to` is the group's end (false: it is still going, or only the last song's year). */
+  ended: boolean;
+  songs: number;
+  rated: number;
+  average: number | null;
+  plays: number;
+  members: CollectiveMember[];
+  regulars: CollectiveRegular[];
+  albums: ReleaseGroupSummary[];
+}
+
+/** Writing credits read as one: a member who wrote words and music is a writer. */
+const SAME_AS: Record<string, string> = { composer: 'writer', lyricist: 'writer', primary: 'artist' };
+
+/** "lead_vocals" as "Lead vocals"; the common roles by their own labels. */
+export function roleName(role: string): string {
+  if (role === 'artist') return 'Artist';
+  const plain = role.replace(/_/g, ' ');
+  return roleLabel(role, 1, plain.charAt(0).toUpperCase() + plain.slice(1));
+}
+
+/** Who else is on at least this share of the songs (and on three at the least) counts as a regular. */
+const REGULAR_SHARE = 0.3;
+const REGULARS_SHOWN = 8;
+
+interface Credits {
+  ids: string[];
+  songs: number;
+  first: number | null;
+  last: number | null;
+  members: CollectiveMember[];
+  regulars: CollectiveRegular[];
+  albumIds: string[];
+}
+
+/** What the credits say: kept per library state (an import can add a credit), keyed by members and years. */
+async function credits(groupId: string, key: string): Promise<Credits | null> {
+  return byLibrary(`collective-about:v2:${groupId}:${key}`, null, async () => {
+    const ids = await collectiveSongIds(groupId);
+    if (ids.length === 0) return null;
+    const list = JSON.stringify(ids);
+    const [songs, roles, people, albums, group] = await env.DB.batch([
+      // Versions of one song (the acoustic, the live take) are one song.
+      env.DB.prepare(
+        // Dated as collectiveSongIds dates them: the song's own date, else its first release's.
+        `SELECT count(DISTINCT coalesce(r.work_id, r.id)) AS n,
+                min(nullif(CAST(substr(d.released, 1, 4) AS INTEGER), 0)) AS first,
+                max(nullif(CAST(substr(d.released, 1, 4) AS INTEGER), 0)) AS last
+         FROM json_each(?1) j JOIN recording r ON r.id = j.value
+         JOIN (SELECT r2.id, coalesce(r2.first_release_date,
+                 (SELECT min(x.date) FROM track t JOIN release x ON x.id = t.release_id WHERE t.recording_id = r2.id)) AS released
+               FROM json_each(?1) j2 JOIN recording r2 ON r2.id = j2.value) d ON d.id = r.id`,
+      ).bind(list),
+      env.DB.prepare(
+        `SELECT c.artist_id, c.role, count(DISTINCT c.entity_id) AS n
+         FROM json_each(?1) j JOIN artist_credit c ON c.entity_type = 'recording' AND c.entity_id = j.value
+         GROUP BY c.artist_id, c.role`,
+      ).bind(list),
+      env.DB.prepare(
+        `SELECT a.id, a.name, count(DISTINCT c.entity_id) AS n
+         FROM json_each(?1) j JOIN artist_credit c ON c.entity_type = 'recording' AND c.entity_id = j.value
+         JOIN artist a ON a.id = c.artist_id
+         GROUP BY a.id`,
+      ).bind(list),
+      env.DB.prepare(
+        `SELECT ra.release_group_id AS id, count(*) AS n, min(g.first_release_date) AS released
+         FROM json_each(?1) j JOIN v_recording_album ra ON ra.recording_id = j.value
+         JOIN release_group g ON g.id = ra.release_group_id
+         WHERE ra.release_group_id IS NOT NULL
+         GROUP BY ra.release_group_id
+         ORDER BY released`,
+      ).bind(list),
+      env.DB.prepare(
+        `SELECT l.artist_id AS id, a.name FROM artist_link l JOIN artist a ON a.id = l.artist_id
+         WHERE l.other_id = ?1 AND l.kind = 'member_of' ORDER BY a.sort_name`,
+      ).bind(groupId),
+    ]);
+    const total = (songs!.results[0] as { n: number; first: number | null; last: number | null }) ?? { n: 0, first: null, last: null };
+    const memberRows = group!.results as { id: string; name: string }[];
+    const memberIds = new Set(memberRows.map((m) => m.id));
+    const roleRows = roles!.results as { artist_id: string; role: string; n: number }[];
+
+    // Each person's roles, the same kinds folded together, most often first.
+    const rolesOf = new Map<string, Map<string, number>>();
+    for (const r of roleRows) {
+      const role = SAME_AS[r.role] ?? r.role;
+      const theirs = rolesOf.get(r.artist_id) ?? new Map<string, number>();
+      theirs.set(role, Math.max(theirs.get(role) ?? 0, r.n));
+      rolesOf.set(r.artist_id, theirs);
+    }
+    const ordered = (id: string) => [...(rolesOf.get(id) ?? new Map()).entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([role]) => roleName(role));
+
+    const needed = Math.max(3, Math.ceil(ids.length * REGULAR_SHARE));
+    const regulars = (people!.results as { id: string; name: string; n: number }[])
+      .filter((p) => !memberIds.has(p.id) && p.id !== groupId && p.n >= needed)
+      .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name))
+      .slice(0, REGULARS_SHOWN)
+      .map((p) => ({ id: p.id, name: p.name, songs: p.n, role: ordered(p.id)[0] ?? '' }));
+
+    return {
+      ids,
+      songs: total.n,
+      first: total.first || null,
+      last: total.last || null,
+      members: memberRows.map((m) => ({ id: m.id, name: m.name, roles: ordered(m.id).slice(0, 4) })),
+      regulars,
+      albumIds: (albums!.results as { id: string }[]).map((a) => a.id),
+    };
+  });
+}
+
+const yearOf = (date: string | null): number | null => (date ? Number(date.slice(0, 4)) || null : null);
+
+/** All of it, for the group's page; null when it is not a collective or has no songs together. */
+export async function collectiveAbout(groupId: string, viewerId: string | null): Promise<CollectiveAbout | null> {
+  const key = await collectiveKey(groupId);
+  if (!key) return null;
+  const found = await credits(groupId, key);
+  if (!found) return null;
+  const [ranked, albums, dates] = await Promise.all([
+    rankedArtistTracks(groupId, viewerId, 'together'),
+    releaseGroupsByIds(found.albumIds, viewerId),
+    env.DB.prepare(`SELECT begin_date, end_date FROM artist WHERE id = ?`).bind(groupId).first<{ begin_date: string | null; end_date: string | null }>(),
+  ]);
+  const scored = ranked.filter((t) => t.quality_score !== null);
+  const order = new Map(found.albumIds.map((id, i) => [id, i]));
+  const begin = yearOf(dates?.begin_date ?? null);
+  const end = yearOf(dates?.end_date ?? null);
+  return {
+    from: begin ?? found.first,
+    to: begin ? end : found.last,
+    ended: end !== null,
+    songs: found.songs,
+    rated: scored.length,
+    average: scored.length ? scored.reduce((sum, t) => sum + t.quality_score!, 0) / scored.length : null,
+    plays: ranked.reduce((sum, t) => sum + t.plays, 0),
+    members: found.members,
+    regulars: found.regulars,
+    albums: [...albums].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)),
+  };
+}

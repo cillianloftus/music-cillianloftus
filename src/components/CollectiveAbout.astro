@@ -1,0 +1,120 @@
+---
+/**
+ * More about a collective (collective-about.ts), under its songs: one line
+ * of how they stand, what each member did, who else keeps turning up, and
+ * the albums the songs are on. Every collective's page shows it the same way.
+ */
+import type { CollectiveAbout } from '../lib/collective-about';
+import PeoplePills from './PeoplePills.astro';
+import Shelf from './Shelf.astro';
+import AlbumCard from './AlbumCard.astro';
+
+interface Props {
+  about: CollectiveAbout;
+}
+
+const { about } = Astro.props;
+const years =
+  about.from === null ? null : about.to === null ? (about.ended ? String(about.from) : `${about.from}–now`) : about.from === about.to ? String(about.from) : `${about.from}–${about.to}`;
+const facts = [
+  years,
+  `${about.songs} ${about.songs === 1 ? 'song' : 'songs'}`,
+  about.rated > 0 && about.average !== null ? `${about.rated} rated, averaging ${Math.round(about.average)}` : null,
+  about.plays > 0 ? `${about.plays.toLocaleString('en-GB')} ${about.plays === 1 ? 'play' : 'plays'}` : null,
+].filter(Boolean);
+---
+
+<section class="collective" aria-labelledby="collective-heading">
+  <h2 id="collective-heading">Together</h2>
+  <p class="facts tabular">{facts.join(' · ')}</p>
+
+  <dl class="members">
+    {
+      about.members.map((m) => (
+        <div>
+          <dt>
+            <a href={`/artist/${m.id}`}>{m.name}</a>
+          </dt>
+          <dd>{m.roles.length ? m.roles.join(', ') : '—'}</dd>
+        </div>
+      ))
+    }
+  </dl>
+
+  {
+    about.regulars.length > 0 && (
+      <>
+        <h3 id="regulars-heading">Often with them</h3>
+        <PeoplePills
+          label="Often with them"
+          people={about.regulars.map((r) => ({
+            name: r.name,
+            href: `/artist/${r.id}`,
+            note: `${r.songs} ${r.songs === 1 ? 'song' : 'songs'}`,
+            title: r.role || undefined,
+          }))}
+        />
+      </>
+    )
+  }
+
+  {
+    about.albums.length > 0 && (
+      <>
+        <h3>On these albums</h3>
+        <Shelf label="albums">
+          <ul role="list">
+            {about.albums.map((album) => (
+              <li>
+                <AlbumCard album={album} level={3} />
+              </li>
+            ))}
+          </ul>
+        </Shelf>
+      </>
+    )
+  }
+</section>
+
+<style>
+  .collective {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  h3 {
+    margin-block: var(--space-3) 0;
+    font-size: var(--step-0, 1rem);
+  }
+
+  .facts {
+    margin: 0;
+    color: var(--text-muted);
+  }
+
+  /* Each member and what they did, names lined up in one column. */
+  .members {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: var(--space-2) var(--space-4);
+    margin: 0;
+  }
+
+  .members > div {
+    display: contents;
+  }
+
+  dt a {
+    font-weight: 650;
+    text-decoration: none;
+  }
+
+  dt a:hover {
+    text-decoration: underline;
+  }
+
+  dd {
+    margin: 0;
+    color: var(--text-muted);
+  }
+</style>

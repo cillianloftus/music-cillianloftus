@@ -49,7 +49,7 @@ if (!artist) {
 }
 
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
-const [albums, appearances, { tracks: ownTracks, total: ownTotal }, collaborators, about, images, genres, breakdown, kin, sampling, features, { tracks: togetherTracks, total: togetherTotal }] = await Promise.all([
+const [albums, appearances, { tracks: ownTracks, total: ownTotal }, collaborators, about, images, genres, breakdown, kin, sampling, features, { tracks: togetherTracks, total: togetherTotal }, collective] = await Promise.all([
   artistReleaseGroups(artist.id, viewerId),
   artistAppearances(artist.id),
   artistTracks(artist.id, viewerId, 0, TRACKS_PER_PAGE),
@@ -62,6 +62,7 @@ const [albums, appearances, { tracks: ownTracks, total: ownTotal }, collaborator
   artistSampling(id, 8),
   artistFeatures(id, viewerId),
   artistTracks(id, viewerId, 0, TRACKS_PER_PAGE, 'together'),
+  collectiveAbout(id, viewerId),
 ]);
 // A collective's songs (collective.ts): its favourites when it has no songs of its own
 // (Glory Sound Prep), else a list of their own beside them, the same in every way.
@@ -240,6 +241,8 @@ const facts = [
 ].filter(Boolean);
 import { splitVersion } from '../../lib/versions';
 import { togetherHeading } from '../../lib/collective';
+import { collectiveAbout } from '../../lib/collective-about';
+import CollectiveAbout from '../../components/CollectiveAbout.astro';
 ---
 
 <Base
@@ -548,6 +551,9 @@ import { togetherHeading } from '../../lib/collective';
             </section>
       ))
     }
+
+    {/* A collective: its years, who did what, its regulars and its albums. */}
+    {collective && <CollectiveAbout about={collective} />}
 
     {/* After their own favourites: songs they are a guest on come second. */}
     {

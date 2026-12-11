@@ -531,7 +531,7 @@ const FULL_PLAYS = 50;
 /** How many favourite tracks an artist page shows at a time. */
 export const TRACKS_PER_PAGE = 10;
 
-type RankedTrack = Pick<ArtistTrack, 'id' | 'title' | 'quality_score' | 'personal_score' | 'plays' | 'off_streaming'>;
+export type RankedTrack = Pick<ArtistTrack, 'id' | 'title' | 'quality_score' | 'personal_score' | 'plays' | 'off_streaming'>;
 export type TrackPlace = Pick<ArtistTrack, 'album_id' | 'album_title' | 'art_key'>;
 
 /**
@@ -552,13 +552,7 @@ export async function artistTracks(
   /** 'own': as primary artist. 'together': a collective's songs (collective.ts), shown apart from its own. */
   set: 'own' | 'together' = 'own',
 ): Promise<{ tracks: ArtistTrack[]; total: number }> {
-  // Ratings and plays decide it, not imports (byScoresAndPlays). A collective's are keyed
-  // by its members and years, so a change of either shows at once.
-  const together = set === 'together' ? await collectiveKey(artistId) : '';
-  if (set === 'together' && !together) return { tracks: [], total: 0 };
-  const ranked = await byScoresAndPlays(`artist-ranking:v4:${artistId}:${set}:${together}`, viewerId, async () =>
-    set === 'own' ? rankArtistTracks(artistId, viewerId) : rankArtistTracks(artistId, viewerId, await collectiveSongIds(artistId), false),
-  );
+  const ranked = await rankedArtistTracks(artistId, viewerId, set);
   const stretch = ranked.slice(from, from + limit);
   if (stretch.length === 0) return { tracks: [], total: ranked.length };
   const places = await trackPlaces(stretch.map((t) => t.id));
@@ -566,6 +560,17 @@ export async function artistTracks(
     tracks: stretch.map((t) => ({ ...t, album_id: null, album_title: null, art_key: null, ...places[t.id] })),
     total: ranked.length,
   };
+}
+
+/** An artist's rated or played songs, best first, with scores and plays: kept, and paged by artistTracks. */
+export async function rankedArtistTracks(artistId: string, viewerId: string | null, set: 'own' | 'together' = 'own'): Promise<RankedTrack[]> {
+  // Ratings and plays decide it, not imports (byScoresAndPlays). A collective's are keyed
+  // by its members and years, so a change of either shows at once.
+  const together = set === 'together' ? await collectiveKey(artistId) : '';
+  if (set === 'together' && !together) return [];
+  return byScoresAndPlays(`artist-ranking:v4:${artistId}:${set}:${together}`, viewerId, async () =>
+    set === 'own' ? rankArtistTracks(artistId, viewerId) : rankArtistTracks(artistId, viewerId, await collectiveSongIds(artistId), false),
+  );
 }
 
 async function rankArtistTracks(artistId: string, viewerId: string | null, together: string[] = [], own = true): Promise<RankedTrack[]> {

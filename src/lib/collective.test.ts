@@ -50,3 +50,20 @@ describe('a collective’s songs', () => {
     expect(togetherHeading(2)).toBe('Songs by both');
   });
 });
+
+describe('more about a collective', () => {
+  it('says its years, what each member did, who else is on its songs and their albums', async () => {
+    const { collectiveAbout, roleName } = await import('./collective-about');
+    // Yolanda mixed a1: on its only song, so a regular.
+    db.prepare(`INSERT INTO artist_credit (id, entity_type, entity_id, artist_id, role, position) VALUES ('cy', 'recording', 'a1', 'art-y', 'mixer', 1), ('cx', 'recording', 'a1', 'art-x', 'composer', 3)`).run();
+    const about = (await collectiveAbout('gsp', 'u-owner'))!;
+    expect(about).toMatchObject({ from: 2015, to: 2016, ended: true, songs: 1 });
+    expect(about.members.find((m) => m.id === 'art-p')?.roles).toEqual(['Producer']);
+    expect(about.members.find((m) => m.id === 'art-x')?.roles).toEqual(['Artist', 'Writer']);
+    // On fewer than three songs, nobody is a regular yet.
+    expect(about.regulars).toEqual([]);
+    expect(about.albums.map((a) => a.id)).toEqual(['rg-a']);
+    expect(roleName('lead_vocals')).toBe('Lead vocals');
+    expect(await collectiveAbout('art-x', 'u-owner')).toBeNull();
+  });
+});
