@@ -186,8 +186,6 @@ const releaseAverage = scores.length ? Math.round(scores.reduce((a, b) => a + b,
 const songsAverage = releaseAverage === null && collective?.average != null ? Math.round(collective.average) : null;
 const average = releaseAverage ?? songsAverage;
 // A collective's songs together, under its score: every one of them a click away.
-/** Roles of one kind shown under Credited as before the rest fold away. */
-const ROLES_PER_FAMILY = 6;
 const togetherFacts = collective
   ? {
       songs: `${collective.songs} ${collective.songs === 1 ? 'song' : 'songs'} together`,
@@ -425,7 +423,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
                 {
                   togetherFacts && (
                     <span class="muted">
-                      <a href={`/artist/${id}/tracks?set=together`}>{togetherFacts.songs}</a>
+                      <a href={`/artist/${id}/together`}>{togetherFacts.songs}</a>
                       {togetherFacts.plays && ` · ${togetherFacts.plays}`}
                     </span>
                   )
@@ -525,27 +523,14 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
                     <div>
                       <dt>{f.name}</dt>
                       <dd>
-                        {/* The most of each kind; a long tail (a session player's thirty instruments) a tap away. */}
                         <ul role="list">
-                          {f.roles.slice(0, ROLES_PER_FAMILY).map((r) => (
+                          {f.roles.map((r) => (
                             <li>
                               <a href={`/artist/${artist.id}/as/${r.role}`}>{r.label}</a>
                               <span class="tabular">{r.count}</span>
                             </li>
                           ))}
                         </ul>
-                        {f.roles.length > ROLES_PER_FAMILY && (
-                          <Disclosure heading={`${f.roles.length - ROLES_PER_FAMILY} more`} quiet>
-                            <ul role="list">
-                              {f.roles.slice(ROLES_PER_FAMILY).map((r) => (
-                                <li>
-                                  <a href={`/artist/${artist.id}/as/${r.role}`}>{r.label}</a>
-                                  <span class="tabular">{r.count}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </Disclosure>
-                        )}
                       </dd>
                     </div>
                   ))}
@@ -1241,32 +1226,26 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
     margin: 0;
   }
 
-  /* Each kind of credit in even columns, two even on a phone, so the
-     panel stays compact and the counts line up. */
+  /* Each kind of credit is one wrapped run of roles, so the panel stays
+     about as tall as the best tracks beside it. */
   .credits-panel ul {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
-    gap: var(--space-1) var(--space-5);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
     margin: 0;
     padding: 0;
     list-style: none;
   }
 
-  /* Role on the left, its count against the right edge, so counts line up. */
   .credits-panel li {
-    display: flex;
+    display: inline-flex;
     align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-3);
-    min-width: 0;
+    gap: 0.35em;
+    white-space: nowrap;
   }
 
   .credits-panel li .tabular {
     font-weight: 750;
-  }
-
-  .credits-panel :global(.disclosure) {
-    margin-top: var(--space-1);
   }
 
   /* Songs they are a guest on: the count small beside the heading, as on shelves. */

@@ -5,10 +5,11 @@
  * (collective.ts). Every member writes and produces in Glory Sound Prep;
  * what tells them apart is who is the artist and who programs the drums.
  *
- * A role counts for a member by how often they hold it on the songs they
- * are on, less the more of the other members share it: lead vocals on most
- * songs beat the writing credit everyone has, and a one-off (handclaps on
- * one song) beats neither.
+ * A role tells by how much more often this member holds it, on the songs
+ * they are on, than the others do on theirs: Raul Cubina engineers most of
+ * Glory Sound Prep's songs and the others now and then, so Recording
+ * engineer is his. Those come first; then what they do most, shared or
+ * not (all three write), so each member reads as what they bring.
  */
 
 import { env } from 'cloudflare:workers';
@@ -19,11 +20,8 @@ import { byLibrary } from './library-cache';
 /** The most roles shown for one member. */
 export const ROLES_SHOWN = 3;
 
-/** How much a role shared by every other member counts, against one theirs alone. */
-const SHARED_WEIGHT = 0.1;
-
-/** A role on fewer than this share of a member's songs says little about them. */
-const TELLING_SHARE = 0.15;
+/** How much more often than the others a member must hold a role for it to be theirs. */
+const TELLING_LEAD = 0.15;
 
 /** member id -> their most telling roles, most telling first ("Lead vocals", "Guitar", "Writer"). */
 export async function memberRoles(groupId: string): Promise<Map<string, string[]>> {
@@ -77,23 +75,22 @@ export function telling(rows: ({ artist_id: string; role: string; n: number } & 
     theirs.set(role, Math.max(theirs.get(role) ?? 0, r.n));
     held.set(r.artist_id, theirs);
   }
-  const holders = new Map<string, number>();
-  for (const roles of held.values()) for (const role of roles.keys()) holders.set(role, (holders.get(role) ?? 0) + 1);
-  const others = Math.max(1, held.size - 1);
+  const share = (member: string, role: string) => (held.get(member)?.get(role) ?? 0) / Math.max(1, songsOn.get(member) ?? 0);
 
   const out = new Map<string, string[]>();
   for (const [member, roles] of held) {
-    const songs = Math.max(1, songsOn.get(member) ?? 0);
-    const scored = [...roles].map(([role, n]) => {
-      const shared = held.size > 1 ? (holders.get(role)! - 1) / others : 0;
-      return { role, score: (n / songs) * (1 - (1 - SHARED_WEIGHT) * shared), rank: importance(role, ranks.get(role)) };
+    const others = [...held.keys()].filter((m) => m !== member);
+    const scored = [...roles.keys()].map((role) => {
+      const mine = share(member, role);
+      const theirs = others.length ? others.reduce((sum, m) => sum + share(m, role), 0) / others.length : 0;
+      return { role, mine, lead: mine - theirs, rank: importance(role, ranks.get(role)) };
     });
-    scored.sort((a, b) => b.score - a.score || a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.role.localeCompare(b.role));
-    // What only some of them do, and do often enough to say something
-    // (not handclaps on one song); what they all do only when it is all they do.
-    const everyone = (role: string) => held.size > 1 && holders.get(role) === held.size;
-    const telling = scored.filter((x) => !everyone(x.role) && (roles.get(x.role)! / songs >= TELLING_SHARE));
-    out.set(member, (telling.length > 0 ? telling : scored).slice(0, ROLES_SHOWN).map((x) => roleName(x.role)));
+    const byRank = (a: (typeof scored)[number], b: (typeof scored)[number]) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.role.localeCompare(b.role);
+    const own = scored.filter((x) => x.lead >= TELLING_LEAD).sort((a, b) => b.lead - a.lead || byRank(a, b));
+    const shared = scored.filter((x) => x.lead < TELLING_LEAD).sort((a, b) => b.mine - a.mine || byRank(a, b));
+    // What only they do, then what they do most: both say what they bring.
+    const chosen = [...own, ...shared];
+    out.set(member, chosen.slice(0, ROLES_SHOWN).map((x) => roleName(x.role)));
   }
   return out;
 }

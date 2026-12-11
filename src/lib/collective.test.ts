@@ -80,7 +80,7 @@ describe('more about a collective', () => {
 });
 
 describe('what each member brings', () => {
-  it('says what sets them apart, not what they all do', async () => {
+  it('says what only they do, then what they do most', async () => {
     const { telling } = await import('./members');
     const row = (artist_id: string, role: string, n: number, family: string, position: number) => ({ artist_id, role, n, family, position });
     // Four members over ten songs: all write and produce; one sings lead,
@@ -89,10 +89,10 @@ describe('what each member brings', () => {
     rows.push(row('a', 'lead_vocals', 9, 'performance', 1), row('a', 'guitar', 8, 'performance', 3), row('b', 'guitar', 10, 'performance', 3));
     rows.push(row('c', 'drums', 10, 'performance', 5), row('c', 'handclaps', 1, 'performance', 90));
     const roles = telling(rows, new Map(['a', 'b', 'c', 'd'].map((m) => [m, 10])));
-    expect(roles.get('a')).toEqual(['Lead vocals', 'Guitar']);
-    expect(roles.get('b')).toEqual(['Guitar']);
-    expect(roles.get('c')).toEqual(['Drums']);
-    // Nothing of their own: what they all do is still what they do.
+    // What only they do first, then what they do most; never a one-off.
+    expect(roles.get('a')).toEqual(['Lead vocals', 'Guitar', 'Writer']);
+    expect(roles.get('b')).toEqual(['Guitar', 'Writer', 'Producer']);
+    expect(roles.get('c')).toEqual(['Drums', 'Writer', 'Producer']);
     expect(roles.get('d')).toEqual(['Writer', 'Producer']);
   });
 });

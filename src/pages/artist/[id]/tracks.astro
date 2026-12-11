@@ -10,6 +10,13 @@ import { artistTracks, TRACKS_PER_PAGE } from '../../../lib/catalogue';
 
 export const partial = true;
 
+// A fragment for the page's pager, not a page: opened in the browser
+// itself, it sends on to where those songs are listed properly.
+if (Astro.request.headers.get('sec-fetch-dest') === 'document') {
+  const set = Astro.url.searchParams.get('set');
+  return Astro.redirect(set === 'together' ? `/artist/${Astro.params.id}/together` : `/artist/${Astro.params.id}`);
+}
+
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
 // ?set=together: a collective's songs (collective.ts), paged like its own. ?set=featured: songs they are a guest on.
 const asked = Astro.url.searchParams.get('set');
