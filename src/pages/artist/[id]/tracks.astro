@@ -11,8 +11,9 @@ import { artistTracks, TRACKS_PER_PAGE } from '../../../lib/catalogue';
 export const partial = true;
 
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
-// ?set=together: a collective's songs (collective.ts), paged like its own.
-const set = Astro.url.searchParams.get('set') === 'together' ? 'together' : 'own';
+// ?set=together: a collective's songs (collective.ts), paged like its own. ?set=featured: songs they are a guest on.
+const asked = Astro.url.searchParams.get('set');
+const set = asked === 'together' || asked === 'featured' ? asked : 'own';
 const { tracks } = await artistTracks(Astro.params.id!, viewerId, TRACKS_PER_PAGE, Infinity, set);
 const pages = Array.from({ length: Math.ceil(tracks.length / TRACKS_PER_PAGE) }, (_, i) =>
   tracks.slice(i * TRACKS_PER_PAGE, (i + 1) * TRACKS_PER_PAGE),

@@ -549,8 +549,8 @@ export async function artistTracks(
   viewerId: string | null,
   from: number,
   limit: number,
-  /** 'own': as primary artist. 'together': a collective's songs (collective.ts), shown apart from its own. */
-  set: 'own' | 'together' = 'own',
+  /** 'own': as primary artist. 'together': a collective's songs (collective.ts), shown apart from its own. 'featured': songs they are a guest on, the favourites of someone with none of their own. */
+  set: ArtistTrackSet = 'own',
 ): Promise<{ tracks: ArtistTrack[]; total: number }> {
   const ranked = await rankedArtistTracks(artistId, viewerId, set);
   const stretch = ranked.slice(from, from + limit);
@@ -563,17 +563,20 @@ export async function artistTracks(
 }
 
 /** An artist's rated or played songs, best first, with scores and plays: kept, and paged by artistTracks. */
-export async function rankedArtistTracks(artistId: string, viewerId: string | null, set: 'own' | 'together' = 'own'): Promise<RankedTrack[]> {
+export type ArtistTrackSet = 'own' | 'together' | 'featured';
+
+export async function rankedArtistTracks(artistId: string, viewerId: string | null, set: ArtistTrackSet = 'own'): Promise<RankedTrack[]> {
   // Ratings and plays decide it, not imports (byScoresAndPlays). A collective's are keyed
   // by its members and years, so a change of either shows at once.
   const together = set === 'together' ? await collectiveKey(artistId) : '';
   if (set === 'together' && !together) return [];
   return byScoresAndPlays(`artist-ranking:v4:${artistId}:${set}:${together}`, viewerId, async () =>
-    set === 'own' ? rankArtistTracks(artistId, viewerId) : rankArtistTracks(artistId, viewerId, await collectiveSongIds(artistId), false),
+    set === 'together' ? rankArtistTracks(artistId, viewerId, await collectiveSongIds(artistId), null) : rankArtistTracks(artistId, viewerId, [], set === 'own' ? 'primary' : 'featured'),
   );
 }
 
-async function rankArtistTracks(artistId: string, viewerId: string | null, together: string[] = [], own = true): Promise<RankedTrack[]> {
+/** Their songs credited in one role (primary, or featured), and/or the given ones (a collective's). */
+async function rankArtistTracks(artistId: string, viewerId: string | null, together: string[] = [], role: 'primary' | 'featured' | null = 'primary'): Promise<RankedTrack[]> {
   // The artist's songs, and every score of the viewer's, apart, then
   // matched here. Joined, the score view was worked out again for each of
   // the artist's songs: 153,000 rows for Logic's 502. Apart: about 7,000.
@@ -587,9 +590,9 @@ async function rankArtistTracks(artistId: string, viewerId: string | null, toget
                 SELECT 1 FROM track t JOIN release x ON x.id = t.release_id JOIN release_group g ON g.id = x.release_group_id
                 WHERE t.recording_id = r.id AND (x.spotify_id IS NOT NULL OR g.spotify_id IS NOT NULL)) AS streamable
        FROM recording r
-       WHERE (?4 = 1 AND r.id IN (SELECT c.entity_id FROM artist_credit c WHERE c.entity_type = 'recording' AND c.artist_id = ?2 AND c.role = 'primary'))
+       WHERE r.id IN (SELECT c.entity_id FROM artist_credit c WHERE c.entity_type = 'recording' AND c.artist_id = ?2 AND c.role = ?4)
           OR r.id IN (SELECT value FROM json_each(?3))`,
-    ).bind(viewerId, artistId, JSON.stringify(together), own ? 1 : 0),
+    ).bind(viewerId, artistId, JSON.stringify(together), role),
     env.DB.prepare(`SELECT recording_id, quality_score, personal_score FROM v_recording_score WHERE user_id = ?1`).bind(viewerId),
   ]);
   const scored = new Map(

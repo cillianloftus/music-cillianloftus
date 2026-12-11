@@ -70,7 +70,15 @@ const [albums, appearances, { tracks: ownTracks, total: ownTotal }, collaborator
 const memberCount = togetherTotal ? ((await env.DB.prepare(`SELECT count(*) AS n FROM artist_link WHERE other_id = ? AND kind = 'member_of'`).bind(id).first<number>('n')) ?? 0) : 0;
 const ownSet = { key: 'tracks', heading: 'Favourite tracks', tracks: ownTracks, total: ownTotal, url: `/artist/${id}/tracks` };
 const togetherSet = { key: 'together', heading: togetherHeading(memberCount), tracks: togetherTracks, total: togetherTotal, url: `/artist/${id}/tracks?set=together` };
-const trackSets = (ownTracks.length > 0 ? [ownSet, togetherSet] : [{ ...togetherSet, heading: 'Favourite tracks' }]).filter((t) => t.tracks.length > 0);
+const mainSets = (ownTracks.length > 0 ? [ownSet, togetherSet] : [{ ...togetherSet, heading: 'Favourite tracks' }]).filter((t) => t.tracks.length > 0);
+// No songs of their own and none as a collective: the songs they are a guest
+// on are their favourites (Graydon Weaver, featured on QUEEF STEW), ranked and
+// paged the same, and not listed again under Featured on.
+const guestFavourites = mainSets.length === 0 ? await artistTracks(id, viewerId, 0, TRACKS_PER_PAGE, 'featured') : { tracks: [], total: 0 };
+const trackSets =
+  guestFavourites.tracks.length > 0
+    ? [{ key: 'tracks', heading: 'Favourite tracks', tracks: guestFavourites.tracks, total: guestFavourites.total, url: `/artist/${id}/tracks?set=featured` }]
+    : mainSets;
 const topTracks = trackSets[0]?.tracks ?? [];
 // Songs they are a guest on: ten, the rest a tap away. One row a song: a
 // live take of the same song ("HE KNOWS" on C,XOXO and on Apple Music Live)
@@ -572,7 +580,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
 
     {/* After their own favourites: songs they are a guest on come second. */}
     {
-      featured.length > 0 && (
+      featured.length > 0 && guestFavourites.tracks.length === 0 && (
         <section aria-labelledby="featured-heading" class="featured">
           <h2 id="featured-heading">
             Featured on <span class="count tabular">{featured.length}</span>
