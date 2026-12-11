@@ -391,24 +391,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
             </p>
           )
         }
-        <MemberList members={about.members} roles={memberRolesOf} />
-        {
-          about.memberOf.length > 0 && (
-            <p class="muted">
-              Member of{' '}
-              {about.memberOf.map((m, i) => (
-                <>
-                  {i > 0 && ', '}
-                  <a href={`/artist/${m.id}`}>{m.name}</a>
-                  {m.years && <span class="years"> ({m.years})</span>}
-                </>
-              ))}
-            </p>
-          )
-        }
-        <GenreChips genres={genres} />
-        </div>
-        <div class="what">
+        {/* The score first after the name: it is what the site is for. */}
           {(average !== null || count || togetherFacts) && (
             <div class="verdict">
               {average !== null && (
@@ -431,7 +414,27 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
               </span>
             </div>
           )}
+        <GenreChips genres={genres} />
         </div>
+        {(about.members.length > 0 || about.memberOf.length > 0) && (
+        <div class="what">
+        <MemberList members={about.members} roles={memberRolesOf} />
+        {
+          about.memberOf.length > 0 && (
+            <p class="muted">
+              Member of{' '}
+              {about.memberOf.map((m, i) => (
+                <>
+                  {i > 0 && ', '}
+                  <a href={`/artist/${m.id}`}>{m.name}</a>
+                  {m.years && <span class="years"> ({m.years})</span>}
+                </>
+              ))}
+            </p>
+          )
+        }
+        </div>
+        )}
       </div>
     </header>
 
