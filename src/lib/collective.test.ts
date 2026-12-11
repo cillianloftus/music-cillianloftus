@@ -66,4 +66,13 @@ describe('more about a collective', () => {
     expect(roleName('lead_vocals')).toBe('Lead vocals');
     expect(await collectiveAbout('art-x', 'u-owner')).toBeNull();
   });
+
+  it('lists the songs one other person is on with it, and what they did', async () => {
+    const { collectiveSongsWith } = await import('./collective-about');
+    db.prepare(`INSERT INTO artist_credit (id, entity_type, entity_id, artist_id, role, position) VALUES ('cy', 'recording', 'a1', 'art-y', 'mixer', 1), ('cy2', 'recording', 'a1', 'art-y', 'background_vocals', 2)`).run();
+    const songs = await collectiveSongsWith('gsp', 'art-y', 'u-owner');
+    expect(songs.map((s) => [s.id, s.year, s.album_title])).toEqual([['a1', 2015, 'Album A']]);
+    expect(songs[0]!.roles.sort()).toEqual(['Background vocals', 'Mixing engineer']);
+    expect(await collectiveSongsWith('gsp', 'art-q', 'u-owner')).toEqual([]);
+  });
 });

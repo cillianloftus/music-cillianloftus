@@ -11,9 +11,11 @@ import AlbumCard from './AlbumCard.astro';
 
 interface Props {
   about: CollectiveAbout;
+  /** The collective's id: each regular leads to the songs they are on with it. */
+  groupId: string;
 }
 
-const { about } = Astro.props;
+const { about, groupId } = Astro.props;
 const years =
   about.from === null ? null : about.to === null ? (about.ended ? String(about.from) : `${about.from}–now`) : about.from === about.to ? String(about.from) : `${about.from}–${about.to}`;
 const facts = [
@@ -49,7 +51,7 @@ const facts = [
           label="Often with them"
           people={about.regulars.map((r) => ({
             name: r.name,
-            href: `/artist/${r.id}`,
+            href: `/artist/${groupId}/with/${r.id}`,
             note: `${r.songs} ${r.songs === 1 ? 'song' : 'songs'}`,
             title: r.role || undefined,
           }))}

@@ -29,6 +29,7 @@ import TrackPage from '../../components/TrackPage.astro';
 import RowList from '../../components/RowList.astro';
 import MediaRow from '../../components/MediaRow.astro';
 import Disclosure from '../../components/Disclosure.astro';
+import EmptyState from '../../components/EmptyState.astro';
 import { withoutFeaturing } from '../../lib/text';
 import { artistImages } from '../../lib/artist-images';
 import { artistBreakdown } from '../../lib/discover';
@@ -230,6 +231,17 @@ const arcReleases: ArcRelease[] = albums
   .filter((g) => ['album', 'mixtape', 'ep', 'single'].includes(g.type) && g.quality_score != null && g.first_release_date)
   .map((g) => ({ id: g.id, title: g.title, type: g.type, date: g.first_release_date!, score: g.quality_score! }));
 const showArc = hasArc(arcReleases);
+// Nothing at all to show: no music of theirs, none they are on, no one they work with.
+const emptyPage =
+  albums.length === 0 &&
+  trackSets.length === 0 &&
+  !collective &&
+  featured.length === 0 &&
+  appearances.length === 0 &&
+  collaborators.length === 0 &&
+  kin.length === 0 &&
+  sampling.takesFrom.length === 0 &&
+  sampling.takenBy.length === 0;
 // Album bars start a little below the lowest average, so close scores still differ visibly.
 const albumFloor = breakdown?.albums.length ? Math.max(0, Math.min(...breakdown.albums.map((x) => x.average)) - 15) : 0;
 const albumShare = (avg: number) => Math.max(6, Math.round(((avg - albumFloor) / Math.max(1, 100 - albumFloor)) * 100));
@@ -405,11 +417,14 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
 
     {/* Their music first: it is what the page is for. Then favourites, credits and the breakdown. */}
     {
+      // Nothing under their name: no Releases heading over nothing. A page with nothing at all says so, kindly.
       albums.length === 0 ? (
-        <section aria-labelledby="albums-heading">
-          <h2 id="albums-heading">Releases</h2>
-          <p class="muted">No releases under this name in the catalogue.</p>
-        </section>
+        emptyPage && (
+          <EmptyState center>
+            <p class="nothing-title">Wow, it’s quiet in here.</p>
+            <p>No songs, no credits, no company yet. Just tumbleweed.</p>
+          </EmptyState>
+        )
       ) : (
         <Tiles>
           {shelves.map((shelf) => (
@@ -553,7 +568,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
     }
 
     {/* A collective: its years, who did what, its regulars and its albums. */}
-    {collective && <CollectiveAbout about={collective} />}
+    {collective && <CollectiveAbout about={collective} groupId={id} />}
 
     {/* After their own favourites: songs they are a guest on come second. */}
     {
@@ -1066,6 +1081,12 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
 </script>
 
 <style>
+  .nothing-title {
+    color: var(--text);
+    font-size: var(--step-1, 1.25rem);
+    font-weight: 700;
+  }
+
   .hidden-note {
     color: var(--text-muted);
     font-size: var(--step--1);

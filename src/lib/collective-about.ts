@@ -8,7 +8,7 @@
 
 import { env } from 'cloudflare:workers';
 import { collectiveKey, collectiveSongIds } from './collective';
-import { rankedArtistTracks, releaseGroupsByIds, type ReleaseGroupSummary } from './catalogue';
+import { rankedArtistTracks, releaseGroupsByIds, trackPlaces, type ReleaseGroupSummary } from './catalogue';
 import { byLibrary } from './library-cache';
 import { roleLabel } from './format';
 
@@ -172,4 +172,66 @@ export async function collectiveAbout(groupId: string, viewerId: string | null):
     regulars: found.regulars,
     albums: [...albums].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)),
   };
+}
+
+export interface CollectiveSongWith {
+  id: string;
+  title: string;
+  year: number | null;
+  /** What the other person did on it: "Mixing engineer, Producer". */
+  roles: string[];
+  album_title: string | null;
+  art_key: string | null;
+  quality_score: number | null;
+  personal_score: number | null;
+}
+
+/**
+ * A collective's songs that one other person is on (a regular under
+ * "Often with them": Travis Mendes on Stupid Deep and the rest), oldest
+ * first, with what they did on each. Versions of one song are one row,
+ * the rated or earliest standing for it.
+ */
+export async function collectiveSongsWith(groupId: string, otherId: string, viewerId: string | null): Promise<CollectiveSongWith[]> {
+  const key = await collectiveKey(groupId);
+  if (!key) return [];
+  const found = await credits(groupId, key);
+  if (!found) return [];
+  const [{ results }, ranked] = await Promise.all([
+    env.DB.prepare(
+      `SELECT r.id, r.title, r.work_id,
+              coalesce(r.first_release_date,
+                       (SELECT min(x.date) FROM track t JOIN release x ON x.id = t.release_id WHERE t.recording_id = r.id)) AS released,
+              group_concat(DISTINCT c.role) AS roles
+       FROM json_each(?1) j
+       JOIN artist_credit c ON c.entity_type = 'recording' AND c.entity_id = j.value AND c.artist_id = ?2
+       JOIN recording r ON r.id = j.value
+       GROUP BY r.id`,
+    )
+      .bind(JSON.stringify(found.ids), otherId)
+      .all<{ id: string; title: string; work_id: string | null; released: string | null; roles: string }>(),
+    rankedArtistTracks(groupId, viewerId, 'together'),
+  ]);
+  const scores = new Map(ranked.map((t) => [t.id, t]));
+  // One row a song: the rated version, else the earliest.
+  const songs = new Map<string, (typeof results)[number] & { roleSet: Set<string> }>();
+  for (const r of [...results].sort((a, b) => (a.released ?? '9999').localeCompare(b.released ?? '9999'))) {
+    const k = r.work_id ?? r.id;
+    const had = songs.get(k);
+    const roleSet = new Set([...(had?.roleSet ?? []), ...r.roles.split(',').map((x) => SAME_AS[x] ?? x)]);
+    if (!had || (scores.has(r.id) && !scores.has(had.id))) songs.set(k, { ...r, roleSet });
+    else had.roleSet = roleSet;
+  }
+  const list = [...songs.values()].sort((a, b) => (a.released ?? '9999').localeCompare(b.released ?? '9999') || a.title.localeCompare(b.title));
+  const places = await trackPlaces(list.map((s) => s.id));
+  return list.map((s) => ({
+    id: s.id,
+    title: s.title,
+    year: yearOf(s.released),
+    roles: [...s.roleSet].map(roleName),
+    album_title: places[s.id]?.album_title ?? null,
+    art_key: places[s.id]?.art_key ?? null,
+    quality_score: scores.get(s.id)?.quality_score ?? null,
+    personal_score: scores.get(s.id)?.personal_score ?? null,
+  }));
 }

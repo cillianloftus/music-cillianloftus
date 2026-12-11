@@ -7,13 +7,15 @@
  */
 interface Props {
   plain?: boolean;
+  /** Centred, with room around it: when it stands for a whole page that has nothing on it. */
+  center?: boolean;
   class?: string | undefined;
 }
 
-const { plain = false, class: className } = Astro.props;
+const { plain = false, center = false, class: className } = Astro.props;
 ---
 
-<div class:list={['empty-state', className, { plain }]}>
+<div class:list={['empty-state', className, { plain, center }]}>
   <slot />
 </div>
 
@@ -26,6 +28,12 @@ const { plain = false, class: className } = Astro.props;
     border: 1px dashed var(--border);
     border-radius: var(--radius-l);
     color: var(--text-muted);
+  }
+
+  .center {
+    justify-items: center;
+    padding-block: var(--space-7, 3rem);
+    text-align: center;
   }
 
   .plain {
