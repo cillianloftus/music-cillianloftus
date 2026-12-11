@@ -4,6 +4,7 @@ import { kickJobs } from '../../../../lib/jobs/runner';
 import { createBatch, deleteBatch, PRIORITY, renameBatch } from '../../../../lib/jobs/queue';
 import { getArtistDetails } from '../../../../lib/musicbrainz/client';
 import { env } from 'cloudflare:workers';
+import { dismissSuggestion } from '../../../../lib/artist-suggestions';
 
 /**
  * Queues an artist's discography. With fetch (the import and artist pages)
@@ -45,6 +46,9 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
     }
     if (result.queued.length) kickJobs(locals.cfContext);
     else await deleteBatch(batch);
+    // From Artists to bring in, with nothing of theirs that counts as an album or EP: not suggested again.
+    const suggestion = form.get('suggestion')?.toString();
+    if (suggestion && result.found === 0) await dismissSuggestion(suggestion);
     if (json) return Response.json({ artist, ...result }, { status: 202 });
     return redirect('/manage/jobs', 303);
   } catch (error) {

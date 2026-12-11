@@ -55,6 +55,7 @@ const initials = (name: string) =>
                   <input type="hidden" name="kind" value="album" />
                   <input type="hidden" name="kind" value="ep" />
                   <input type="hidden" name="first" value="on" />
+                  <input type="hidden" name="suggestion" value={s.key} />
                   <button class="button button--primary small" type="submit" aria-label={`Import ${s.name}’s albums and EPs`}>
                     Import albums
                   </button>

@@ -17,7 +17,10 @@ function told(answer: Answer): string {
   if (answer.error) return answer.error;
   if (answer.message) return answer.message;
   const n = Array.isArray(answer.queued) ? answer.queued.length : (answer.queued ?? 0);
-  return n ? `${n} ${n === 1 ? 'release' : 'releases'} on the way.` : 'Nothing to import: all of it is here.';
+  if (n) return `${n} ${n === 1 ? 'release' : 'releases'} on the way.`;
+  // A discography with nothing that counts (DJ Capcom, 11 Dec: mixtapes and DJ mixes, none official).
+  if (answer.found === 0) return 'MusicBrainz has no official albums or EPs of theirs, only mixtapes, DJ mixes or bootlegs. They won’t be suggested again.';
+  return `All ${answer.found} of their albums and EPs are already here.`;
 }
 
 export function enhanceDiscover(): void {
