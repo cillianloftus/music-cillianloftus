@@ -9,9 +9,28 @@
  */
 
 import { env } from 'cloudflare:workers';
-import { trackPlaces, type FeaturedTrack } from './catalogue';
 
-export async function collectiveSongs(groupId: string, viewerId: string | null): Promise<FeaturedTrack[]> {
+/**
+ * What decides a group's collective songs: its members and its years. Part
+ * of the cache key for its favourite tracks (catalogue.ts artistTracks), so
+ * a change of dates or members is seen at once. Empty when it has fewer
+ * than two members (not a collective).
+ */
+export async function collectiveKey(groupId: string): Promise<string> {
+  const row = await env.DB.prepare(
+    `SELECT a.begin_date, a.end_date,
+            (SELECT group_concat(artist_id) FROM (SELECT artist_id FROM artist_link WHERE other_id = a.id AND kind = 'member_of' ORDER BY artist_id)) AS members,
+            (SELECT count(*) FROM artist_link WHERE other_id = a.id AND kind = 'member_of') AS n
+     FROM artist a WHERE a.id = ?`,
+  )
+    .bind(groupId)
+    .first<{ begin_date: string | null; end_date: string | null; members: string | null; n: number }>();
+  if (!row || row.n < 2) return '';
+  return `${row.begin_date ?? ''}-${row.end_date ?? ''}-${row.members}`;
+}
+
+/** The songs every member is credited on in the group's years, oldest first (not those credited to the group itself). */
+export async function collectiveSongIds(groupId: string): Promise<string[]> {
   const { results } = await env.DB.prepare(
     `WITH members AS (
        SELECT artist_id FROM artist_link WHERE other_id = ?1 AND kind = 'member_of'
@@ -34,40 +53,21 @@ export async function collectiveSongs(groupId: string, viewerId: string | null):
        FROM everyone e JOIN recording r ON r.id = e.id
        WHERE NOT EXISTS (SELECT 1 FROM artist_credit g WHERE g.entity_type = 'recording' AND g.entity_id = r.id AND g.artist_id = ?1)
      )
-     SELECT d.id, d.title, d.released,
-            (SELECT group_concat(a.name, ', ') FROM artist_credit p JOIN artist a ON a.id = p.artist_id
-             WHERE p.entity_type = 'recording' AND p.entity_id = d.id AND p.role = 'primary') AS lead
-     FROM dated d, span s
+     SELECT d.id FROM dated d, span s
      WHERE (SELECT count(*) FROM members) >= 2
        AND d.released IS NOT NULL
        AND CAST(substr(d.released, 1, 4) AS INTEGER) BETWEEN coalesce(s.from_year, 0) AND s.to_year
-     LIMIT 500`,
+     ORDER BY d.released, d.title
+     LIMIT 1000`,
   )
     .bind(groupId)
-    .all<{ id: string; title: string; released: string | null; lead: string | null }>();
-  if (results.length === 0) return [];
-  const [places, scores] = await Promise.all([
-    trackPlaces(results.map((r) => r.id)),
-    viewerId
-      ? // Read whole and matched here: the view is built whole for any IN on it (as artistFeatures).
-        env.DB.prepare(`SELECT recording_id, quality_score, personal_score FROM v_recording_score WHERE user_id = ?`)
-          .bind(viewerId)
-          .all<{ recording_id: string; quality_score: number | null; personal_score: number | null }>()
-          .then((r) => new Map(r.results.map((s) => [s.recording_id, s])))
-      : Promise.resolve(new Map<string, { quality_score: number | null; personal_score: number | null }>()),
-  ]);
-  // In the order they came out: a collective's songs read as its story.
-  return results
-    .map((r) => {
-      const s = scores.get(r.id);
-      return { ...r, quality_score: s?.quality_score ?? null, personal_score: s?.personal_score ?? null, album_id: null, album_title: null, art_key: null, ...places[r.id] };
-    })
-    .sort((a, b) => (a.released ?? '').localeCompare(b.released ?? '') || a.title.localeCompare(b.title));
+    .all<{ id: string }>();
+  return results.map((r) => r.id);
 }
 
 const WORDS = ['', 'one', 'both', 'three', 'four', 'five', 'six', 'seven', 'eight'];
 
-/** "Songs by all three", for the section's heading. */
+/** "Songs by all three", for the section of a collective's songs beside its own. */
 export function togetherHeading(members: number): string {
   if (members === 2) return 'Songs by both';
   return `Songs by all ${WORDS[members] ?? members}`;

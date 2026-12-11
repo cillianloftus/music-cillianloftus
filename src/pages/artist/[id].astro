@@ -49,7 +49,7 @@ if (!artist) {
 }
 
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
-const [albums, appearances, { tracks: topTracks, total: trackTotal }, collaborators, about, images, genres, breakdown, kin, sampling, features] = await Promise.all([
+const [albums, appearances, { tracks: ownTracks, total: ownTotal }, collaborators, about, images, genres, breakdown, kin, sampling, features, { tracks: togetherTracks, total: togetherTotal }] = await Promise.all([
   artistReleaseGroups(artist.id, viewerId),
   artistAppearances(artist.id),
   artistTracks(artist.id, viewerId, 0, TRACKS_PER_PAGE),
@@ -61,10 +61,15 @@ const [albums, appearances, { tracks: topTracks, total: trackTotal }, collaborat
   kinOf(id, 6),
   artistSampling(id, 8),
   artistFeatures(id, viewerId),
+  artistTracks(id, viewerId, 0, TRACKS_PER_PAGE, 'together'),
 ]);
-// A group credited on nothing (a collective, Glory Sound Prep): the songs all its members made in its years.
-const memberCount = (await env.DB.prepare(`SELECT count(*) AS n FROM artist_link WHERE other_id = ? AND kind = 'member_of'`).bind(id).first<number>('n')) ?? 0;
-const together = memberCount >= 2 ? await collectiveSongs(id, viewerId) : [];
+// A collective's songs (collective.ts): its favourites when it has no songs of its own
+// (Glory Sound Prep), else a list of their own beside them, the same in every way.
+const memberCount = togetherTotal ? ((await env.DB.prepare(`SELECT count(*) AS n FROM artist_link WHERE other_id = ? AND kind = 'member_of'`).bind(id).first<number>('n')) ?? 0) : 0;
+const ownSet = { key: 'tracks', heading: 'Favourite tracks', tracks: ownTracks, total: ownTotal, url: `/artist/${id}/tracks` };
+const togetherSet = { key: 'together', heading: togetherHeading(memberCount), tracks: togetherTracks, total: togetherTotal, url: `/artist/${id}/tracks?set=together` };
+const trackSets = (ownTracks.length > 0 ? [ownSet, togetherSet] : [{ ...togetherSet, heading: 'Favourite tracks' }]).filter((t) => t.tracks.length > 0);
+const topTracks = trackSets[0]?.tracks ?? [];
 // Songs they are a guest on: ten, the rest a tap away. One row a song: a
 // live take of the same song ("HE KNOWS" on C,XOXO and on Apple Music Live)
 // gives way to the studio one, or to whichever is rated.
@@ -234,7 +239,7 @@ const facts = [
   average !== null ? `averaging ${average} across ${rated.length} rated` : null,
 ].filter(Boolean);
 import { splitVersion } from '../../lib/versions';
-import { collectiveSongs, togetherHeading } from '../../lib/collective';
+import { togetherHeading } from '../../lib/collective';
 ---
 
 <Base
@@ -466,17 +471,17 @@ import { collectiveSongs, togetherHeading } from '../../lib/collective';
       (topTracks.length > 0 || roleFamilies.length > 0) && (
         <div class="pair">
     {
-          topTracks.length > 0 && (
-            <section aria-labelledby="tracks-heading" class="favourites" data-favourites={trackTotal > TRACKS_PER_PAGE ? `/artist/${artist.id}/tracks` : undefined} data-total={trackTotal} data-per-page={TRACKS_PER_PAGE}>
+          trackSets.slice(0, 1).map((t) => (
+            <section aria-labelledby={`${t.key}-heading`} class="favourites" data-favourites={t.total > TRACKS_PER_PAGE ? t.url : undefined} data-total={t.total} data-per-page={TRACKS_PER_PAGE}>
               <div class="favourites-head">
-                <h2 id="tracks-heading">Favourite tracks</h2>
+                <h2 id={`${t.key}-heading`}>{t.heading}</h2>
                 {/* Ten at a time, sideways; past the last comes the first again, and before the first the last. */}
-                {trackTotal > TRACKS_PER_PAGE && (
+                {t.total > TRACKS_PER_PAGE && (
                   <div class="pager" data-pager hidden>
                     <button type="button" data-step="-1" aria-label="Previous ten">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
                     </button>
-                    <span class="tabular" data-showing aria-live="polite">1–{TRACKS_PER_PAGE} of {trackTotal}</span>
+                    <span class="tabular" data-showing aria-live="polite">1–{Math.min(TRACKS_PER_PAGE, t.total)} of {t.total}</span>
                     <button type="button" data-step="1" aria-label="Next ten">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
                     </button>
@@ -484,10 +489,10 @@ import { collectiveSongs, togetherHeading } from '../../lib/collective';
                 )}
               </div>
               <div class="track-pages" data-track-pages>
-                <TrackPage tracks={topTracks} from={0} />
+                <TrackPage tracks={t.tracks} from={0} />
               </div>
             </section>
-          )
+          ))
         }
 
           {
@@ -518,33 +523,30 @@ import { collectiveSongs, togetherHeading } from '../../lib/collective';
       )
     }
 
-    {/* A collective's songs, through its members (collective.ts), in the order they came out. */}
+    {/* A collective's songs beside its own (collective.ts), paged the same way. */}
     {
-      together.length > 0 && (
-        <section aria-labelledby="together-heading" class="featured">
-          <h2 id="together-heading">
-            {togetherHeading(memberCount)} <span class="count tabular">{together.length}</span>
-          </h2>
-          <RowList labelledby="together-heading">
-            {together.slice(0, FEATURES_SHOWN).map((t) => (
-              <MediaRow href={`/track/${t.id}`} title={withoutFeaturing(t.title)} artKey={t.art_key} artTitle={t.album_title ?? t.title} score={{ quality: t.quality_score, personal: t.personal_score }}>
-                <span>{[t.lead, t.album_title, yearOf(t.released)].filter(Boolean).join(' · ')}</span>
-              </MediaRow>
-            ))}
-          </RowList>
-          {together.length > FEATURES_SHOWN && (
-            <Disclosure heading={`Show ${together.length - FEATURES_SHOWN} more`} quiet>
-              <RowList>
-                {together.slice(FEATURES_SHOWN).map((t) => (
-                  <MediaRow href={`/track/${t.id}`} title={withoutFeaturing(t.title)} artKey={t.art_key} artTitle={t.album_title ?? t.title} score={{ quality: t.quality_score, personal: t.personal_score }}>
-                    <span>{[t.lead, t.album_title, yearOf(t.released)].filter(Boolean).join(' · ')}</span>
-                  </MediaRow>
-                ))}
-              </RowList>
-            </Disclosure>
-          )}
-        </section>
-      )
+      trackSets.slice(1).map((t) => (
+            <section aria-labelledby={`${t.key}-heading`} class="favourites" data-favourites={t.total > TRACKS_PER_PAGE ? t.url : undefined} data-total={t.total} data-per-page={TRACKS_PER_PAGE}>
+              <div class="favourites-head">
+                <h2 id={`${t.key}-heading`}>{t.heading}</h2>
+                {/* Ten at a time, sideways; past the last comes the first again, and before the first the last. */}
+                {t.total > TRACKS_PER_PAGE && (
+                  <div class="pager" data-pager hidden>
+                    <button type="button" data-step="-1" aria-label="Previous ten">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
+                    </button>
+                    <span class="tabular" data-showing aria-live="polite">1–{Math.min(TRACKS_PER_PAGE, t.total)} of {t.total}</span>
+                    <button type="button" data-step="1" aria-label="Next ten">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div class="track-pages" data-track-pages>
+                <TrackPage tracks={t.tracks} from={0} />
+              </div>
+            </section>
+      ))
     }
 
     {/* After their own favourites: songs they are a guest on come second. */}
@@ -863,11 +865,13 @@ import { collectiveSongs, togetherHeading } from '../../lib/collective';
   // copy of the last page waits before the first and a copy of the first
   // after the last: once a swipe settles on a copy, the strip jumps to the
   // page it copies, so the list runs on round in either direction.
-  const section = document.querySelector<HTMLElement>('[data-favourites]');
-  const strip = section?.querySelector<HTMLElement>('[data-track-pages]');
-  const pager = section?.querySelector<HTMLElement>('[data-pager]');
-  const showing = section?.querySelector<HTMLElement>('[data-showing]');
-  if (section && strip && pager && showing) {
+  // Each list of them: their own, and a collective's beside it.
+  for (const section of document.querySelectorAll<HTMLElement>('[data-favourites]')) {
+  const strip = section.querySelector<HTMLElement>('[data-track-pages]');
+  const pager = section.querySelector<HTMLElement>('[data-pager]');
+  const showing = section.querySelector<HTMLElement>('[data-showing]');
+  if (!strip || !pager || !showing) continue;
+  {
     const total = Number(section.dataset.total);
     const perPage = Number(section.dataset.perPage);
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -963,6 +967,7 @@ import { collectiveSongs, togetherHeading } from '../../lib/collective';
       );
       near.observe(section);
     } else void load();
+  }
   }
 </script>
 

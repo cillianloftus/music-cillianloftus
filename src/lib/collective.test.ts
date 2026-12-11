@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { d1 } from '../test/d1';
 import { migratedDb, seedLibrary } from '../test/db';
-import { collectiveSongs, togetherHeading } from './collective';
+import { collectiveKey, collectiveSongIds, togetherHeading } from './collective';
 
 let db: DatabaseSync;
 
@@ -20,7 +20,7 @@ beforeEach(() => {
   db.prepare(`UPDATE recording SET first_release_date = '2020', date_precision = 'year' WHERE id = 'b1'`).run();
 });
 
-const songs = async () => (await collectiveSongs('gsp', 'u-owner')).map((t) => t.id);
+const songs = () => collectiveSongIds('gsp');
 
 describe('a collective’s songs', () => {
   it('are those every member is credited on, any role, while it was active', async () => {
@@ -38,6 +38,11 @@ describe('a collective’s songs', () => {
   it('leave out what is credited to the group itself', async () => {
     db.prepare(`INSERT INTO artist_credit (id, entity_type, entity_id, artist_id, role, position) VALUES ('cg', 'recording', 'a1', 'gsp', 'primary', 2)`).run();
     expect(await songs()).toEqual([]);
+  });
+
+  it('are keyed by members and years, and only for a group of two or more', async () => {
+    expect(await collectiveKey('gsp')).toBe('2015-2016-art-p,art-x');
+    expect(await collectiveKey('art-x')).toBe('');
   });
 
   it('are headed for how many made them', () => {
