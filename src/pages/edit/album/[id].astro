@@ -80,7 +80,12 @@ const IGNORE = { autocomplete: 'off', 'data-1p-ignore': true, 'data-lpignore': '
 const canRefresh = Boolean(sources && (sources.mb > 0 || sources.spotify));
 const hasGenius = Boolean(await geniusToken());
 const edited = new Set(overrides.results.map((o) => o.field));
-const [descriptorsNow, descriptorOptions] = await Promise.all([albumDescriptors(id), descriptorNames()]);
+const [typesNow, moodsNow, typeOptions, moodOptions] = await Promise.all([
+  albumDescriptors(id, 'type'),
+  albumDescriptors(id, 'mood'),
+  descriptorNames('type'),
+  descriptorNames('mood'),
+]);
 const genresValue = (manualGenres.results.length ? manualGenres.results : otherGenres.results).map((g) => g.name).join(', ');
 const date = album.first_release_date ?? '';
 const params = Astro.url.searchParams;
@@ -198,7 +203,7 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
       </div>
       <div class="row">
         <div class="field">
-          <div class="label-row"><label for="type">Type</label><Edited entity="release_group" id={id} field="type" edits={edits} /></div>
+          <div class="label-row"><label for="type">Release</label><Edited entity="release_group" id={id} field="type" edits={edits} /></div>
           <select class="input" id="type" name="type">
             {TYPES.map(([value, label]) => <option value={value} selected={album.type === value}>{label}</option>)}
           </select>
@@ -268,13 +273,20 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
       />
       <input type="hidden" name="genres_was" value={genresValue} />
       <ChipInput
-        id="descriptors"
-        name="descriptors"
-        label="Descriptors"
-        value={descriptorsNow.map((d) => d.name).join(', ')}
-        options={descriptorOptions}
-        placeholder="concept album, melancholic…"
-        hint="What it is like, beside what it is: each has a page of the albums sharing it."
+        id="album-types"
+        name="album_types"
+        label="Type"
+        value={typesNow.map((d) => d.name).join(', ')}
+        options={typeOptions}
+        placeholder="concept album, storytelling…"
+      />
+      <ChipInput
+        id="moods"
+        name="moods"
+        label="Mood"
+        value={moodsNow.map((d) => d.name).join(', ')}
+        options={moodOptions}
+        placeholder="melancholic, nocturnal…"
       />
       <div class="buttons">
         <button class="button button--primary" type="submit">Save</button>

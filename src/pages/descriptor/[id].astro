@@ -1,6 +1,6 @@
 ---
 /**
- * One descriptor (0088) and every album carrying it, the best rated first.
+ * One Type or Mood (0088, 0089) and every album carrying it, the best rated first.
  */
 import Base from '../../layouts/Base.astro';
 import PageHeader from '../../components/PageHeader.astro';
@@ -10,7 +10,7 @@ import EmptyState from '../../components/EmptyState.astro';
 import { ownerId } from '../../lib/auth/user';
 import { albumScores } from '../../lib/album-scores';
 import { releaseGroupsByIds } from '../../lib/catalogue';
-import { descriptorDetail } from '../../lib/descriptors';
+import { descriptorDetail, FACET_LABELS } from '../../lib/descriptors';
 
 const found = await descriptorDetail(Astro.params.id ?? '');
 if (!found) return Astro.rewrite('/404');
@@ -20,14 +20,16 @@ const [albums, scores] = await Promise.all([releaseGroupsByIds(found.albumIds, v
 const rank = (id: string) => scores[id]?.rank ?? null;
 albums.sort((a, b) => (rank(a.id) === null ? 1 : 0) - (rank(b.id) === null ? 1 : 0) || (rank(b.id) ?? 0) - (rank(a.id) ?? 0) || (b.first_release_date ?? '').localeCompare(a.first_release_date ?? ''));
 const name = found.descriptor.name;
+const facet = FACET_LABELS[found.descriptor.facet];
 ---
 
-<Base title={name[0]!.toUpperCase() + name.slice(1)} description={`Albums described as ${name}.`}>
+<Base title={name[0]!.toUpperCase() + name.slice(1)} description={`Albums whose ${facet.toLowerCase()} is ${name}.`}>
   <div class="wrap page">
+    <p class="eyebrow">{facet}</p>
     <PageHeader title={name[0]!.toUpperCase() + name.slice(1)} count={albums.length} />
     {
       albums.length === 0 ? (
-        <EmptyState>No album carries this yet. Add it on an album’s edit page, under Descriptors.</EmptyState>
+        <EmptyState>No album carries this yet. Add it on an album’s edit page, under {facet}.</EmptyState>
       ) : (
         <CardGrid>
           {albums.map((album) => (

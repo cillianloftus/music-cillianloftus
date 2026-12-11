@@ -380,7 +380,8 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
         {(uploadedState === 'some' || uploadedState === 'none') && <LosslessLinks artist={album.credits[0]?.name ?? ''} album={album.title} />}
 
         <GenreChips genres={genres} />
-        <GenreChips genres={descriptors} kind="descriptor" />
+        <GenreChips genres={descriptors.filter((d) => d.facet === 'type')} kind="descriptor" label="Type" />
+        <GenreChips genres={descriptors.filter((d) => d.facet === 'mood')} kind="descriptor" label="Mood" mood />
 
       </Fragment>
     </EntityHero>

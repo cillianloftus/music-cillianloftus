@@ -6,21 +6,22 @@
  */
 interface Props {
   genres: { id: string; name: string }[];
-  /** Descriptors rather than genres: dashed, muted, linking to /descriptor/. */
+  /** A Type or Mood (0088, 0089) rather than a genre: linking to /descriptor/; a mood tinted, a type dashed. */
   kind?: 'genre' | 'descriptor';
+  mood?: boolean;
   /** Read aloud for the list ("Genres", "Genres, from its album"). */
   label?: string;
   /** Shown on hover, for something the reader should know about where they came from. */
   title?: string | undefined;
 }
 
-const { genres, kind = 'genre', title } = Astro.props;
-const label = Astro.props.label ?? (kind === 'descriptor' ? 'Descriptors' : 'Genres');
+const { genres, kind = 'genre', title, mood = false } = Astro.props;
+const label = Astro.props.label ?? (kind === 'descriptor' ? (mood ? 'Mood' : 'Type') : 'Genres');
 ---
 
 {
   genres.length > 0 && (
-    <ul class:list={['genre-chips', { descriptors: kind === 'descriptor' }]} role="list" aria-label={label} title={title}>
+    <ul class:list={['genre-chips', { descriptors: kind === 'descriptor', moods: mood }]} role="list" aria-label={label} title={title}>
       {genres.map((g) => (
         <li>
           <a href={`/${kind}/${g.id}`}>{g.name}</a>
@@ -70,5 +71,18 @@ const label = Astro.props.label ?? (kind === 'descriptor' ? 'Descriptors' : 'Gen
   .descriptors a:hover,
   .descriptors a:focus-visible {
     color: var(--text);
+  }
+
+  /* How it feels: a soft tint rather than a dashed edge, so the two rows read apart. */
+  .moods a {
+    border-style: solid;
+    border-color: transparent;
+    background: color-mix(in oklch, var(--accent) 14%, transparent);
+    color: var(--text);
+  }
+
+  .moods a:hover,
+  .moods a:focus-visible {
+    border-color: var(--accent);
   }
 </style>

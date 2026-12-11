@@ -80,8 +80,9 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
     const parsed = albumEdit.safeParse(form);
     if (!parsed.success) return back({ error: parsed.error.issues[0]?.message ?? 'Check the fields.' });
     await editAlbum(locals.user!.id, id, parsed.data);
-    // Descriptors (0088): what it is like, set as typed.
-    if (typeof form.descriptors === 'string') await setAlbumDescriptors(id, form.descriptors);
+    // Type and Mood (0088, 0089): set as typed.
+    if (typeof form.album_types === 'string') await setAlbumDescriptors(id, 'type', form.album_types);
+    if (typeof form.moods === 'string') await setAlbumDescriptors(id, 'mood', form.moods);
     // Albums that borrow their genres from this one's tracks follow at once.
     await deriveAlbumGenres();
     return redirect(`/album/${id}?edited=1`, 303);
