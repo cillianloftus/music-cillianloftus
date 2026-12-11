@@ -9,6 +9,7 @@ import { lookForImages } from '../../../../lib/release-images';
 import { deriveAlbumGenres } from '../../../../lib/genres';
 import { foldStrandedSongs } from '../../../../lib/editions';
 import { removeCleanEditions } from '../../../../lib/clean';
+import { fillStandInArt } from '../../../../lib/stand-in-art';
 import { fillDescriptorsLibrary } from '../../../../lib/descriptor-sources';
 
 /**
@@ -37,6 +38,8 @@ const FILLS: Record<string, () => Promise<{ left: number }>> = {
   stranded: () => foldStrandedSongs(),
   // Clean editions swapped for the edition as released (clean.ts).
   clean: () => removeCleanEditions(),
+  // A cover for what has none: the released version's for a demo, else the artist's picture.
+  'stand-in-art': () => fillStandInArt(),
   // Type and Mood for albums already here, rated ones first.
   descriptors: () => fillDescriptorsLibrary({ budgetMs: 25_000 }),
 };

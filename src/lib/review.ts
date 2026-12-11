@@ -9,6 +9,7 @@
  * open anomaly whose rule no longer fires closes itself.
  */
 
+import { noRealCover } from './stand-in-art';
 import { env } from 'cloudflare:workers';
 import { normaliseName, normaliseTitle } from './text';
 import { splitVersion, versionPairs } from './versions';
@@ -133,7 +134,7 @@ export async function findAnomalies(): Promise<Finding[]> {
     env.DB.prepare(
       `SELECT c.release_group_id AS id FROM v_release_group_canonical c
        JOIN release r ON r.id = c.release_id
-       WHERE r.art_key IS NULL`,
+       WHERE ${noRealCover('r')}`,
     ),
     env.DB.prepare(`SELECT r.id FROM recording r WHERE NOT EXISTS (SELECT 1 FROM track t WHERE t.recording_id = r.id)`),
     env.DB.prepare(OUTDATED_RATINGS),

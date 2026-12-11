@@ -23,6 +23,7 @@ const year = yearOf(album.first_release_date);
     title={album.title}
     sizes="(min-width: 72rem) 14rem, (min-width: 40rem) 30vw, 46vw"
     priority={priority}
+    tag={(album.type as string) === 'demo' ? 'Demo' : null}
   />
   <div class="meta">
     <Heading class="title"><a href={`/album/${album.id}`}>{album.title}</a></Heading>

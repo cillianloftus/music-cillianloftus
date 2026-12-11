@@ -110,6 +110,7 @@ const missingWriters = writers ? writers.total - (writers.credited ?? 0) : 0;
 const coverEditions = [...allEditions].sort((a, b) => Number(b.id === album.canonical_release_id) - Number(a.id === album.canonical_release_id));
 // Each edition's pictures besides the front: back, booklet, disc (release-images.ts).
 const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id, await releaseImages(e.id)] as const)));
+import { isStandInKey } from '../../../lib/stand-in-art';
 ---
 
 <Base title={`Edit ${album.title}`}>
@@ -144,7 +145,7 @@ const pictures = new Map(await Promise.all(coverEditions.map(async (e) => [e.id,
                 <input type="hidden" name="id" value={id} />
                 <input type="hidden" name="intent" value="cover" />
                 <input type="hidden" name="edition" value={e.id} />
-                <button class="button" type="submit">{e.art_key ? 'Find a cover again' : 'Find a cover'}</button>
+                <button class="button" type="submit">{e.art_key && !isStandInKey(e.art_key) ? 'Find a cover again' : 'Find a cover'}</button>
                 <span class="hint">Looks on the Cover Art Archive, Apple Music, Spotify and Genius; the archive's back cover, booklet and disc come too.</span>
               </form>
               <form method="post" action="/api/write/album/cover" class="cover-way cover-link">

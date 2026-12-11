@@ -4,8 +4,11 @@
  * choose from (made once each, src/lib/import/coverart.ts), the JPEG for
  * anything that ignores srcset. Square and sized up front, so it never
  * shifts layout. Without art, a quiet tile built from the title stands in.
+ * A stand-in cover (stand-in-art.ts: the released version's, or the
+ * artist's picture) is shown faded, with its tag ("Demo") where there is room.
  */
 import { WEBP_SIZES } from '../lib/import/coverart';
+import { isStandInKey } from '../lib/stand-in-art';
 
 interface Props {
   artKey: string | null;
@@ -15,9 +18,12 @@ interface Props {
   sizes: string;
   /** For the one above-the-fold image on a page. */
   priority?: boolean;
+  /** Said on a stand-in cover, where it is big enough ("Demo"). */
+  tag?: string | null;
 }
 
-const { artKey, title, alt = '', sizes, priority = false } = Astro.props;
+const { artKey, title, alt = '', sizes, priority = false, tag = null } = Astro.props;
+const standIn = isStandInKey(artKey);
 const base = artKey ? `/${artKey}` : null;
 const initials = title
   .replace(/[^\p{L}\p{N}\s]/gu, '')
@@ -29,7 +35,23 @@ const initials = title
 ---
 
 {
-  base ? (
+  base && standIn ? (
+    <span class="stand-in">
+      <img
+        class="cover cover--stand-in"
+        src={`${base}/500.jpg`}
+        srcset={WEBP_SIZES.map((w) => `${base}/${w}.webp ${w}w`).join(', ')}
+        sizes={sizes}
+        width="500"
+        height="500"
+        alt={alt}
+        loading={priority ? 'eager' : 'lazy'}
+        fetchpriority={priority ? 'high' : undefined}
+        decoding="async"
+      />
+      {tag && <span class="stand-in-tag">{tag}</span>}
+    </span>
+  ) : base ? (
     <img
       class="cover"
       src={`${base}/500.jpg`}
@@ -65,6 +87,39 @@ const initials = title
     border-radius: var(--radius-m);
     background: var(--surface-2);
     object-fit: cover;
+  }
+
+  /* Not its own cover: borrowed, and looks it. */
+  .stand-in {
+    position: relative;
+    display: block;
+    container-type: inline-size;
+  }
+
+  .cover--stand-in {
+    display: block;
+    filter: saturate(0.35) brightness(0.92);
+  }
+
+  .stand-in-tag {
+    position: absolute;
+    left: 6%;
+    bottom: 6%;
+    padding: 0.2em 0.6em;
+    border-radius: 999px;
+    background: rgb(0 0 0 / 0.62);
+    color: #fff;
+    font-size: clamp(0.65rem, 7cqi, 0.95rem);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    backdrop-filter: blur(4px);
+  }
+
+  /* A thumbnail has no room to say it. */
+  @container (max-width: 90px) {
+    .stand-in-tag {
+      display: none;
+    }
   }
 
   .cover--empty {

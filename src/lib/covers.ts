@@ -14,6 +14,7 @@ import { storeSpotifyArt } from './import/spotify';
 import { fetchSpotifyAlbum } from './spotify/album';
 import { connection, spotifyFor } from './spotify/client';
 import { geniusAlbumCover, geniusToken } from './genius';
+import { isStandInKey } from './stand-in-art';
 
 export type CoverSource = 'cover art archive' | 'itunes' | 'spotify' | 'genius' | null;
 
@@ -104,7 +105,8 @@ export async function findCover(releaseId: string, { replace }: { replace: boole
     .bind(releaseId)
     .first<{ mbid: string | null; spotify_id: string | null; art_key: string | null; group_mbid: string | null; group_spotify_id: string | null; standard_id: string }>();
   if (!row) return null;
-  if (row.art_key && !replace) return null;
+  // A stand-in (stand-in-art.ts) is no cover: looked for as if there were none.
+  if (row.art_key && !isStandInKey(row.art_key) && !replace) return null;
 
   // Each step stores a new version (artKeyFor); art_key is cleared so each step can set it.
   const clear = () => env.DB.prepare(`UPDATE release SET art_key = NULL WHERE id = ?`).bind(releaseId).run();
@@ -153,7 +155,7 @@ export async function findCover(releaseId: string, { replace }: { replace: boole
     }
   }
 
-  if (!row.art_key && row.mbid && row.group_mbid) {
+  if ((!row.art_key || isStandInKey(row.art_key)) && row.mbid && row.group_mbid) {
     const key = await storeCoverArt({ releaseId, releaseMbid: row.mbid, releaseGroupMbid: row.group_mbid });
     if (key) return 'cover art archive';
   }

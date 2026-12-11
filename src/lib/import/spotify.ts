@@ -13,6 +13,7 @@
  * need no searching for it.
  */
 
+import { STAND_IN_GLOB } from '../stand-in-art';
 import { env } from 'cloudflare:workers';
 import { ownerId } from '../auth/user';
 import { MusicBrainzError, releasesByBarcode } from '../musicbrainz/client';
@@ -143,7 +144,7 @@ export async function storeSpotifyArt(releaseId: string, album: SpotifyAlbum): P
       }),
     ),
   );
-  await env.DB.prepare(`UPDATE release SET art_key = ? WHERE id = ? AND art_key IS NULL`).bind(key, releaseId).run();
+  await env.DB.prepare(`UPDATE release SET art_key = ? WHERE id = ? AND (art_key IS NULL OR art_key GLOB '${STAND_IN_GLOB}')`).bind(key, releaseId).run();
 }
 
 export async function importFromSpotify(target: SpotifyTarget, client?: SpotifyClient): Promise<SpotifyImportResult> {
