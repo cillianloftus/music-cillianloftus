@@ -72,7 +72,7 @@ import { MAX_FILES } from '../../../lib/import/files';
   import { groupAlbums, type AlbumGroup, type FileRecord } from '../../../lib/tags/albums';
   import { AUDIO_EXTENSIONS } from '../../../lib/tags/albums';
   import { readTags } from '../../../lib/tags/read';
-  import { describeUpload, uploadAudio } from '../../../lib/audio-upload';
+  import { currentUpload, uploadInBackground, UPLOAD_CHANNEL, type UploadState } from '../../../lib/client/background-uploads';
 
   const MAX_FILES = 2000;
   const $ = <T extends Element>(selector: string) => document.querySelector<T>(selector)!;
@@ -88,6 +88,16 @@ import { MAX_FILES } from '../../../lib/import/files';
   const addButton = $<HTMLButtonElement>('[data-add]');
 
   choose.hidden = false;
+  // Opened while an upload runs (the frame over the shell, or another visit): say so, and follow it.
+  const running = currentUpload();
+  if (running && !running.finished) {
+    status.textContent = `Uploading ${running.label} in the background: ${running.done} of ${running.total}. You can choose another folder meanwhile.`;
+    new BroadcastChannel(UPLOAD_CHANNEL).addEventListener('message', (event) => {
+      const s = event.data as UploadState;
+      if (!preview.hidden) return;
+      status.textContent = s.finished ? `${s.label}: ${s.message ?? 'uploaded.'}` : `Uploading ${s.label} in the background: ${s.done} of ${s.total}.`;
+    });
+  }
   // Phones cannot pick a folder; there the same input takes a set of files.
   if (!('webkitdirectory' in picker)) {
     $('[data-pick-label]').textContent = 'Choose files';
@@ -295,16 +305,19 @@ import { MAX_FILES } from '../../../lib/import/files';
         list.appendChild(li);
       }
       addButton.hidden = true;
-      await uploadAll();
-      $('[data-preview-heading]').textContent = 'Done';
+      uploadAll(body.albums.length === 1 ? body.albums[0]!.title : `${body.albums.length} albums`);
     } catch (error) {
       status.textContent = error instanceof Error ? error.message : 'The import failed.';
       addButton.disabled = false;
     }
   });
 
-  /** Every file's audio, to the private store (src/lib/audio-upload.ts), as catalogued. */
-  async function uploadAll() {
+  /**
+   * Every file's audio, to the private store (src/lib/audio-upload.ts), as
+   * catalogued: in the background (background-uploads.ts), so it carries on
+   * wherever you go on the site; this page follows along while it is open.
+   */
+  function uploadAll(label: string) {
     const prefix = rootInput.value.trim().replace(/[\\/]+$/, '');
     const local = records.flatMap((r) => {
       const file = fileFor.get(r.path);
@@ -324,20 +337,21 @@ import { MAX_FILES } from '../../../lib/import/files';
         },
       ];
     });
-    $('[data-preview-heading]').textContent = 'Uploading the audio…';
+    $('[data-preview-heading]').textContent = 'Uploading the audio';
+    status.textContent = 'Uploading in the background: carry on anywhere on the site, the corner shows how it is going.';
     progress.hidden = false;
-    try {
-      const report = await uploadAudio(local, (done, total) => {
-        progress.max = Math.max(1, total);
-        progress.value = done;
-        status.textContent = total ? `Uploading the audio: ${done} of ${total}…` : '';
-      });
-      status.textContent = describeUpload(report);
-    } catch (error) {
-      status.textContent = error instanceof Error ? error.message : 'The audio could not be uploaded. Import the folder again to retry.';
-    } finally {
-      progress.hidden = true;
-    }
+    new BroadcastChannel(UPLOAD_CHANNEL).addEventListener('message', (event) => {
+      const s = event.data as UploadState;
+      if (s.label !== label) return;
+      progress.max = Math.max(1, s.total);
+      progress.value = s.done;
+      progress.hidden = s.finished;
+      if (s.finished) {
+        status.textContent = s.message ?? '';
+        $('[data-preview-heading]').textContent = s.error ? 'Not uploaded' : 'Done';
+      }
+    });
+    uploadInBackground(local, label);
   }
 
   $('[data-again]').addEventListener('click', () => {

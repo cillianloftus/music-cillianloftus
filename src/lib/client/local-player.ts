@@ -17,6 +17,8 @@
  * on the same channel.
  */
 
+import { becomeShell, shellAbove } from './shell';
+
 export interface LocalTrack {
   /** Your uploaded file, played here; or, with none, */
   fileId: string | null;
@@ -87,6 +89,8 @@ export const CHANNEL = 'local-player';
 declare global {
   interface Window {
     __localPlayer?: LocalPlayer;
+    /** Makes (or answers) this window's player: for a frame below when this window is the shell. */
+    __makeLocalPlayer?: () => LocalPlayer;
   }
 }
 
@@ -864,10 +868,16 @@ function hold(body: string): void {
   } catch {}
 }
 
-/** The player of the shell this page is framed in, if it is. */
+/**
+ * The player of the shell this page is framed in, if it is. A shell made
+ * by something else (an upload, background-uploads.ts) has no player yet:
+ * one is made there, so the music lives in the shell too, never in a frame
+ * inside the frame.
+ */
 export function framedHost(): LocalPlayer | null {
   try {
-    return window.top && window.top !== window ? (window.top.__localPlayer ?? null) : null;
+    if (!window.top || window.top === window) return null;
+    return window.top.__localPlayer ?? (shellAbove() ? (window.top.__makeLocalPlayer?.() ?? null) : null);
   } catch {
     return null;
   }
@@ -882,50 +892,6 @@ export function hostPlayer(): LocalPlayer {
   document.body.appendChild(audio);
   window.__localPlayer = new LocalPlayer(audio);
   return window.__localPlayer;
-}
-
-/**
- * This page becomes the shell: the site goes on in a frame over it, from
- * this same address, and this page's own content is hidden once the frame
- * has drawn (until then it stays, so nothing flashes).
- */
-function becomeShell(): void {
-  if (document.querySelector('iframe.site-frame')) return;
-  const style = document.createElement('style');
-  style.textContent = `
-    :root[data-shell], :root[data-shell] body { overflow: hidden; height: 100%; }
-    :root[data-shell] body > :not(.site-frame) { display: none !important; }
-    .site-frame {
-      position: fixed; z-index: 2147483000;
-      top: env(safe-area-inset-top); right: env(safe-area-inset-right);
-      bottom: env(safe-area-inset-bottom); left: env(safe-area-inset-left);
-      width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right));
-      height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-      border: 0; background: var(--bg, #000); visibility: hidden;
-    }
-    :root[data-shell] .site-frame { visibility: visible; }`;
-  document.head.appendChild(style);
-  const frame = document.createElement('iframe');
-  frame.className = 'site-frame';
-  frame.title = document.title;
-  frame.src = location.href;
-  // Reloading with the keys reloads the page in the frame; the music carries on.
-  addEventListener('keydown', (event) => {
-    if (!isReloadKey(event)) return;
-    event.preventDefault();
-    frame.contentWindow?.location.reload();
-  });
-  frame.addEventListener('load', () => {
-    document.documentElement.setAttribute('data-shell', '');
-    // The address and title follow the frame, so a reload or a shared link lands where you are.
-    try {
-      const w = frame.contentWindow!;
-      history.replaceState(history.state, '', w.location.pathname + w.location.search + w.location.hash);
-      document.title = w.document.title;
-      frame.title = w.document.title;
-    } catch {}
-  });
-  document.body.appendChild(frame);
 }
 
 /**
@@ -1007,3 +973,6 @@ export function resumeAfterReload(): void {
   hostPlayer().resume(saved);
   becomeShell();
 }
+
+// A frame below can ask this window for a player (framedHost), when this window is the shell.
+if (typeof window !== 'undefined') window.__makeLocalPlayer = hostPlayer;

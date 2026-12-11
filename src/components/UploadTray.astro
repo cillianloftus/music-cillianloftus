@@ -1,0 +1,118 @@
+---
+/**
+ * Your files uploading in the background (background-uploads.ts), on every
+ * page while it goes: how far, how many are waiting, and how it ended.
+ * Bottom left on a wide screen (the player is centred, the import tray on
+ * the right); along the top on a phone, clear of the tab bar and player.
+ */
+---
+
+<aside class="upload-tray" aria-label="Uploads" data-upload-tray hidden>
+  <p class="line" role="status" data-line></p>
+  <progress max="1" value="0" data-bar></progress>
+  <button type="button" class="close" data-close hidden aria-label="Close">×</button>
+</aside>
+
+<script>
+  import { currentUpload, UPLOAD_CHANNEL, type UploadState } from '../lib/client/background-uploads';
+
+  const tray = document.querySelector<HTMLElement>('[data-upload-tray]');
+  if (tray) {
+    const line = tray.querySelector<HTMLElement>('[data-line]')!;
+    const bar = tray.querySelector<HTMLProgressElement>('[data-bar]')!;
+    const close = tray.querySelector<HTMLButtonElement>('[data-close]')!;
+    let hideTimer: number | undefined;
+    const show = (s: UploadState | null) => {
+      if (!s) return;
+      window.clearTimeout(hideTimer);
+      tray.hidden = false;
+      tray.classList.toggle('error', s.error);
+      bar.hidden = s.finished;
+      bar.max = Math.max(1, s.total);
+      bar.value = s.done;
+      const waiting = s.waiting ? ` · ${s.waiting} more waiting` : '';
+      line.textContent = s.finished ? `${s.label}: ${s.message ?? 'done.'}` : `Uploading ${s.label}: ${s.done} of ${s.total}${waiting}. Carry on browsing.`;
+      close.hidden = !s.finished;
+      if (s.finished && !s.error && !s.waiting) hideTimer = window.setTimeout(() => (tray.hidden = true), 12_000);
+    };
+    close.addEventListener('click', () => (tray.hidden = true));
+    // A page opened mid-upload asks where it stands; after that, it follows along.
+    const now = currentUpload();
+    // Running, or finished in the last minute (it may have ended while this page loaded).
+    if (now && (!now.finished || Date.now() - now.at < 60_000)) show(now);
+    new BroadcastChannel(UPLOAD_CHANNEL).addEventListener('message', (event) => show(event.data as UploadState));
+  }
+</script>
+
+<style>
+  .upload-tray {
+    position: fixed;
+    z-index: 49;
+    left: max(var(--gutter), env(safe-area-inset-left));
+    bottom: max(var(--space-4), env(safe-area-inset-bottom));
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    width: min(24rem, calc(100vw - 2 * var(--gutter)));
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    background: var(--surface-1);
+    box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.5);
+  }
+
+  .upload-tray[hidden] {
+    display: none;
+  }
+
+  .upload-tray.error {
+    border-color: var(--danger);
+  }
+
+  .line {
+    margin: 0;
+    font-size: var(--step--1);
+    font-weight: 600;
+  }
+
+  progress {
+    grid-column: 1 / -1;
+    width: 100%;
+    height: 4px;
+    accent-color: var(--accent);
+  }
+
+  progress[hidden] {
+    display: none;
+  }
+
+  .close {
+    grid-row: 1;
+    grid-column: 2;
+    width: 2rem;
+    height: 2rem;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--text-muted);
+    font-size: 1.1rem;
+    cursor: pointer;
+  }
+
+  /* With the player playing (it sits bottom centre from 40rem), the tray clears it. */
+  :global(:root[data-nowbar]) .upload-tray {
+    bottom: 6.5rem;
+  }
+
+  /* A phone: along the top, clear of the tab bar and the player at the foot. */
+  @media (max-width: 40rem) {
+    .upload-tray,
+    :global(:root[data-nowbar]) .upload-tray {
+      top: max(var(--space-2), env(safe-area-inset-top));
+      bottom: auto;
+      left: var(--gutter);
+      width: calc(100vw - 2 * var(--gutter));
+    }
+  }
+</style>
