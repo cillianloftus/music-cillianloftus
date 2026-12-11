@@ -27,6 +27,7 @@ import { findPlayedAlbums } from '../import/played';
 import { storeArchiveImages } from '../release-images';
 import { catalogueIndex } from '../listens/match';
 import { rematchListens } from '../listens/store';
+import { fillAlbumDescriptors } from '../descriptor-sources';
 
 /** An imported release's songs joined to the same recordings already here (twins.ts), so their ratings show. */
 async function joinTwins(releaseId: string): Promise<void> {
@@ -228,6 +229,9 @@ async function importRelease(job: JobRow): Promise<void> {
 
   // Its back cover, booklet and disc, where the archive keeps them: beside the next import too.
   if (releaseMbid) background.push(storeArchiveImages(result.releaseId, releaseMbid).catch((error) => console.warn('Release pictures failed', error)));
+
+  // Its Type and Mood from its tags and Wikidata entry, added beside any set by hand (descriptor-sources.ts).
+  if (releaseGroupMbid) background.push(fillAlbumDescriptors(result.releaseGroupId).catch((error) => console.warn('Type and Mood failed', error)));
 
   lap('art');
   const filesAttached = payload.files?.length ? await attachFiles(result.releaseId, payload.files) : undefined;

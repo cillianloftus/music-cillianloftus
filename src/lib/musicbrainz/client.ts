@@ -171,7 +171,8 @@ const RELEASE_INC = [
 ];
 
 /** The same for a release group: its artists and genres, and the lists and series it is in. */
-const GROUP_INC = ['artist-credits', 'genres', 'series-rels'];
+// Tags and links too (11 Dec): an album's Type and Mood are read from its tags and its Wikidata entry (descriptor-sources.ts).
+const GROUP_INC = ['artist-credits', 'genres', 'tags', 'series-rels', 'url-rels'];
 
 /** A release with everything an import needs, in one request. */
 export function getRelease(mbid: string): Promise<MbRelease> {

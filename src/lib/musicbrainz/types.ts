@@ -69,6 +69,10 @@ export interface MbReleaseGroup {
   'first-release-date': string;
   'artist-credit'?: MbArtistCredit[];
   genres?: MbGenre[];
+  /** Every tag people gave it, genres among them (inc=tags). */
+  tags?: MbGenre[];
+  /** Links elsewhere (inc=url-rels): its Wikidata entry among them. */
+  relations?: { type: string; url?: { resource: string } }[];
 }
 
 export interface MbReleaseSummary {

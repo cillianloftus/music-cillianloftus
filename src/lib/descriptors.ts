@@ -53,7 +53,17 @@ export async function setAlbumDescriptors(albumId: string, facet: Facet, text: s
   const now = (await albumDescriptors(albumId, facet)).map((d) => d.name);
   if (names.join('\u0000') === now.join('\u0000')) return false;
   const rows = JSON.stringify(names.map((name, i) => ({ name, id: crypto.randomUUID(), i })));
+  // Taken off by hand: remembered, so no source (descriptor-sources.ts) adds it back.
+  const gone = now.filter((n) => !names.includes(n));
   await env.DB.batch([
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO album_descriptor_removed (release_group_id, descriptor_id)
+       SELECT ?2, d.id FROM json_each(?1) j JOIN descriptor d ON d.name = j.value`,
+    ).bind(JSON.stringify(gone), albumId),
+    // Put back by hand: no longer held off.
+    env.DB.prepare(
+      `DELETE FROM album_descriptor_removed WHERE release_group_id = ?2 AND descriptor_id IN (SELECT d.id FROM json_each(?1) j JOIN descriptor d ON d.name = j.value ->> '$.name')`,
+    ).bind(rows, albumId),
     env.DB.prepare(
       `INSERT INTO descriptor (id, name, facet) SELECT j.value ->> '$.id', j.value ->> '$.name', ?2 FROM json_each(?1) j WHERE true ON CONFLICT (name) DO NOTHING`,
     ).bind(rows, facet),

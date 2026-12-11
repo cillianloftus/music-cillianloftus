@@ -8,6 +8,7 @@ import { fillArtistsFromWiki } from '../../../../lib/sources/wikipedia';
 import { lookForImages } from '../../../../lib/release-images';
 import { deriveAlbumGenres } from '../../../../lib/genres';
 import { foldStrandedSongs } from '../../../../lib/editions';
+import { fillDescriptorsLibrary } from '../../../../lib/descriptor-sources';
 
 /**
  * One round of a fill the nightly run does a little at a time, for
@@ -33,6 +34,8 @@ const FILLS: Record<string, () => Promise<{ left: number }>> = {
   'album-genres': async () => ({ derived: await deriveAlbumGenres(), left: 0 }),
   // Songs left on no album by a removed edition, folded into their twin on one.
   stranded: () => foldStrandedSongs(),
+  // Type and Mood for albums already here, rated ones first.
+  descriptors: () => fillDescriptorsLibrary({ budgetMs: 25_000 }),
 };
 
 export const POST: APIRoute = async ({ params }) => {
