@@ -17,6 +17,7 @@
  * on the same channel.
  */
 
+import { albumLevel, Gapless } from './gapless';
 import { becomeShell, shellAbove } from './shell';
 
 export interface LocalTrack {
@@ -98,6 +99,9 @@ declare global {
 const SILENCE = 'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQIAAACAgA==';
 
 const HELD = 'listens-waiting';
+
+/** How long a Play waits for the song decoded (gapless.ts), so even its first join is to the sample. */
+const DECODE_WAIT_MS = 1500;
 
 /**
  * What is on, kept in the tab (sessionStorage) so a reload carries on from
@@ -182,6 +186,24 @@ export class LocalPlayer {
   private lastPoll = 0;
   /** The song on now: when it began and how much was heard, seeks aside. */
   private listen: { recordingId: string; startedAt: string | null; heardMs: number; lastAt: number | null } | null = null;
+  /**
+   * Your files decoded and joined to the sample (gapless.ts), made at the
+   * first need; null where the browser has no Web Audio. While it plays a
+   * song, the element loops silence, as for a Spotify song, so the lock
+   * screen, headphones and a phone's screen-off playing all carry on.
+   */
+  private engine: Gapless | null = null;
+  private engineMade = false;
+  /** The song on plays from the engine. */
+  private web: { fileId: string } | null = null;
+  /** The next song, set going on the engine for the moment the element's song ends (the first join of a Play). */
+  private armed: { index: number; fileId: string } | null = null;
+  /** The next song being decoded (its place and file), so it is asked for once. */
+  private preparedFor: string | null = null;
+  /** Counts each change of song, so what was set going for an earlier one lets it be. */
+  private turn = 0;
+  /** Seconds the engine's clock has stood still while it should be playing (a phone that stopped it). */
+  private stalled = 0;
 
   constructor(audio: HTMLAudioElement) {
     this.audio = audio;
@@ -200,6 +222,7 @@ export class LocalPlayer {
         remote.at = Date.now();
         void this.sendSpotify({ action: 'play' });
       }
+      if (this.web) void this.engine?.resume().catch(() => {});
       if (this.listen && !this.listen.startedAt) this.listen.startedAt = new Date().toISOString();
       if (this.listen) this.listen.lastAt = performance.now();
       this.schedule();
@@ -214,30 +237,42 @@ export class LocalPlayer {
         remote.playing = false;
         void this.sendSpotify({ action: 'pause' });
       }
+      // The audio clock stops with it, so a song joined on still starts to the sample.
+      if (this.web) void this.engine?.pause().catch(() => {});
+      this.disarm();
       this.clearTimers();
       this.hear();
       this.broadcast();
     });
     on('seeking', () => {
+      // (The silence under an engine's song seeks each time it loops round: nothing to undo.)
+      if (!this.web) this.disarm();
       // Listening resumes from the new place; the jump itself is not heard.
       this.hear();
       if (this.listen) this.listen.lastAt = this.audio.paused ? null : performance.now();
     });
-    on('ended', () => this.finished());
+    // The element's song ended: the next already playing on the engine (armed), or started now.
+    on('ended', () => (this.armed ? this.adopt() : this.finished()));
     on('error', () => {
-      if (this.remote) return;
+      if (this.remote || this.web) return;
       this.problem = 'This file would not play here.';
       this.broadcast();
     });
     on('loadedmetadata', () => this.broadcast());
     on('timeupdate', () => {
       this.hear();
-      // A couple of seconds in, the next file starts loading on the spare.
-      if (!this.remote && this.audio.currentTime > 2) this.prepareNext();
-      const audio = this.audio;
-      if (!this.remote && 'mediaSession' in navigator && audio.duration && 'setPositionState' in navigator.mediaSession) {
+      // A couple of seconds in (or at once in a short song: an intro, an interlude), the
+      // next file starts loading (decoding, or on the spare).
+      if (!this.remote && (this.fileTime() > 2 || this.fileDuration() - this.fileTime() < 20)) this.prepareNext();
+      if (!this.remote && !this.web) this.arm();
+      const duration = this.fileDuration();
+      if (!this.remote && 'mediaSession' in navigator && duration && 'setPositionState' in navigator.mediaSession) {
         try {
-          navigator.mediaSession.setPositionState({ duration: audio.duration, position: audio.currentTime, playbackRate: audio.playbackRate });
+          navigator.mediaSession.setPositionState({
+            duration,
+            position: Math.min(duration, this.fileTime()),
+            playbackRate: this.web ? 1 : this.audio.playbackRate,
+          });
         } catch {}
       }
     });
@@ -263,7 +298,10 @@ export class LocalPlayer {
     this.channel?.addEventListener('message', (event) => this.command(event.data as LocalMessage));
     setInterval(() => this.queue.length > 0 && this.broadcast(), 2000);
     // A Spotify song's clock: its end starts what follows; Spotify is asked now and then.
-    setInterval(() => this.tickRemote(), 1000);
+    setInterval(() => {
+      this.tickRemote();
+      this.watch();
+    }, 1000);
     addEventListener('pagehide', () => {
       this.hear();
       this.report(true);
@@ -278,6 +316,8 @@ export class LocalPlayer {
 
   /** Inside the tap that started it: lets the phone play once the queue has arrived. */
   prime(): void {
+    // The audio clock may only start inside a tap: this is one.
+    void this.gapless()?.resume().catch(() => {});
     if (this.queue.length > 0 || this.audio.getAttribute('src')) return;
     this.audio.src = SILENCE;
     void this.audio.play().catch(() => {});
@@ -298,7 +338,7 @@ export class LocalPlayer {
   keep(): void {
     if (this.queue.length === 0) return;
     // The whole queue played out: nothing to carry on with.
-    if (!this.remote && this.audio.ended && this.repeat === 'off' && this.order.indexOf(this.index) === this.order.length - 1) {
+    if (!this.remote && (this.web ? this.engine?.done : this.audio.ended) && this.repeat === 'off' && this.order.indexOf(this.index) === this.order.length - 1) {
       try {
         sessionStorage.removeItem(RESUME);
       } catch {}
@@ -307,7 +347,7 @@ export class LocalPlayer {
     const saved: Resume = {
       queue: this.queue,
       index: this.index,
-      positionMs: this.remote ? this.remotePosition() : Math.round(this.audio.currentTime * 1000),
+      positionMs: this.remote ? this.remotePosition() : Math.round(this.fileTime() * 1000),
       playing: this.remote ? this.remote.playing : !this.audio.paused,
       at: Date.now(),
       shuffle: this.shuffle,
@@ -352,13 +392,27 @@ export class LocalPlayer {
     this.report();
     this.index = (i + this.queue.length) % this.queue.length;
     const t = this.queue[this.index]!;
+    const turn = ++this.turn;
+    this.disarm();
+    this.preparedFor = null;
     // Leaving a Spotify song for one of your files: Spotify stops (a Spotify song next replaces it anyway).
     const leaving = this.remote;
     this.remote = null;
     this.clearTimers();
     const file = this.fileFor(t);
     if (leaving?.playing && file && !leaving.pauseSent) void this.sendSpotify({ action: 'pause' });
-    if (file) {
+    const engine = file ? this.gapless() : this.engine;
+    if (file && engine?.buffer(file)) {
+      // Decoded already (it was next, or played before): from the engine, the next to be joined on.
+      if (!play) void engine.pause().catch(() => {});
+      engine.start(file, this.index, fromMs / 1000, albumLevel(this.queue, this.index));
+      this.web = { fileId: file };
+      this.spareFor = null;
+      this.silenceUnder();
+      this.listen = { recordingId: t.recordingId, startedAt: null, heardMs: 0, lastAt: null };
+    } else if (file) {
+      engine?.stop();
+      this.web = null;
       if (this.spareFor === file && fromMs === 0) {
         // Loaded already: the spare plays, and what played becomes the spare.
         const was = this.audio;
@@ -373,14 +427,27 @@ export class LocalPlayer {
       }
       this.spareFor = null;
       this.audio.loop = false;
-      this.audio.volume = levelFor(t.loudness);
+      this.audio.volume = albumLevel(this.queue, this.index);
       if (fromMs > 0) {
         const audio = this.audio;
         audio.addEventListener('loadedmetadata', () => (audio.currentTime = fromMs / 1000), { once: true });
       }
       this.listen = { recordingId: t.recordingId, startedAt: null, heardMs: 0, lastAt: null };
+      if (play && engine?.fits(t.lengthMs)) {
+        // A moment's wait for it decoded, so the whole Play is joined to the sample; past
+        // that, the element starts it (loaded meanwhile) and the engine takes the next.
+        play = false;
+        const decoded = engine.load(file);
+        void Promise.race([decoded, new Promise<null>((done) => setTimeout(() => done(null), DECODE_WAIT_MS))]).then((buffer) => {
+          if (this.turn !== turn) return;
+          if (buffer && this.audio.paused) this.go(this.index, true, fromMs);
+          else void this.play();
+        });
+      }
     } else {
       // Spotify plays it (and counts the listen, as with any Spotify play); silence here.
+      engine?.stop();
+      this.web = null;
       this.listen = null;
       this.remote = { id: t.spotifyId ?? '', offsetMs: fromMs, at: Date.now(), playing: play, durationMs: t.lengthMs ?? 0, startedAt: Date.now() };
       this.audio.loop = true;
@@ -396,20 +463,145 @@ export class LocalPlayer {
         void this.startRemote(t.title, 0, true, true);
       } else if (play) void this.startRemote(t.title, fromMs);
     }
-    if ('mediaSession' in navigator) {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: t.title,
-        artist: t.artist,
-        album: t.album ?? '',
-        artwork: t.artKey ? [{ src: new URL(`/${t.artKey}/500.jpg`, location.href).href, sizes: '500x500', type: 'image/jpeg' }] : [],
-      });
-    }
+    this.describe(t);
     this.broadcast();
     if (play) void this.play();
   }
 
+  /** The song on, for the lock screen, headphones and car. */
+  private describe(t: LocalTrack): void {
+    if (!('mediaSession' in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: t.title,
+      artist: t.artist,
+      album: t.album ?? '',
+      artwork: t.artKey ? [{ src: new URL(`/${t.artKey}/500.jpg`, location.href).href, sizes: '500x500', type: 'image/jpeg' }] : [],
+    });
+  }
+
+  /** The engine, made at the first need (null without Web Audio). */
+  private gapless(): Gapless | null {
+    if (!this.engineMade) {
+      this.engineMade = true;
+      this.engine = Gapless.make();
+      if (this.engine) {
+        this.engine.onJoin = (index) => this.joined(index);
+        this.engine.onEnd = () => this.web && this.finished();
+      }
+    }
+    return this.engine;
+  }
+
+  /** Seconds into your file playing (the engine's, or the element's). */
+  private fileTime(): number {
+    return this.web && this.engine ? this.engine.position() : this.audio.currentTime;
+  }
+
+  private fileDuration(): number {
+    return this.web && this.engine ? this.engine.duration() : this.audio.duration;
+  }
+
+  /** Silence looping on the element under the engine's song (left as it is if it already is). */
+  private silenceUnder(): void {
+    const quiet = silence();
+    if (this.audio.getAttribute('src') !== quiet) this.audio.src = quiet;
+    this.audio.loop = true;
+  }
+
+  /**
+   * The element's song nearly over and the next decoded: the next set going
+   * on the engine for the moment it ends. The first join of a Play that
+   * began on the element; close, though not to the sample (the element's
+   * clock is not the engine's). Every join after is from the engine.
+   */
+  private arm(): void {
+    const a = this.audio;
+    const engine = this.engine;
+    if (this.armed || !engine || a.paused || a.loop || !Number.isFinite(a.duration)) return;
+    const left = a.duration - a.currentTime;
+    if (left > 3 || left < 0.05 || engine.ctx.state !== 'running') return;
+    const at = this.upcoming();
+    const t = at === null ? null : this.queue[at];
+    const file = t ? this.fileFor(t) : null;
+    if (at === null || !file || !engine.buffer(file)) return;
+    if (engine.start(file, at, 0, albumLevel(this.queue, at), engine.ctx.currentTime + left)) this.armed = { index: at, fileId: file };
+  }
+
+  private disarm(): void {
+    if (!this.armed) return;
+    this.armed = null;
+    this.engine?.stop();
+  }
+
+  /** The element's song ended with the next already playing on the engine: that is the song on now. */
+  private adopt(): void {
+    const armed = this.armed!;
+    this.armed = null;
+    this.joined(armed.index, true);
+  }
+
+  /** The engine moved on to the song joined on (or adopted from the element): the queue follows, the sound untouched. */
+  private joined(index: number, fromElement = false): void {
+    this.hear();
+    this.report();
+    this.turn++;
+    this.preparedFor = null;
+    this.clearTimers();
+    this.index = index;
+    const t = this.queue[index]!;
+    this.web = { fileId: this.engine?.current?.fileId ?? this.fileFor(t) ?? '' };
+    if (fromElement) {
+      this.spareFor = null;
+      this.silenceUnder();
+      void this.audio.play().catch(() => {});
+    }
+    this.listen = { recordingId: t.recordingId, startedAt: new Date().toISOString(), heardMs: 0, lastAt: performance.now() };
+    this.describe(t);
+    this.broadcast();
+    this.prepareNext();
+    this.schedule();
+  }
+
+  /** The song after this one, joined on (or let go, when that changed). */
+  private rejoin(): void {
+    const engine = this.engine;
+    if (!engine || !this.web) return;
+    const next = this.upcoming();
+    const t = next === null ? null : this.queue[next];
+    const file = t ? this.fileFor(t) : null;
+    if (next === null || !file || !engine.buffer(file)) return engine.unjoin();
+    engine.join(file, next, albumLevel(this.queue, next));
+  }
+
+  /**
+   * A phone that stopped the audio clock (screen off, a call) is asked to
+   * start it again; one that will not have it, a few seconds on, hears the
+   * song from the element instead, from where it was.
+   */
+  private watch(): void {
+    const engine = this.engine;
+    if (!this.web || !engine || this.audio.paused || engine.ctx.state === 'running') {
+      this.stalled = 0;
+      return;
+    }
+    void engine.resume().catch(() => {});
+    if (++this.stalled < 3) return;
+    this.stalled = 0;
+    const at = engine.position();
+    const fileId = this.web.fileId;
+    engine.stop();
+    this.web = null;
+    const audio = this.audio;
+    audio.loop = false;
+    audio.src = `/audio/${fileId}`;
+    audio.volume = albumLevel(this.queue, this.index);
+    audio.addEventListener('loadedmetadata', () => (audio.currentTime = at), { once: true });
+    void this.play();
+  }
+
   async play(): Promise<void> {
     try {
+      if (this.web) await this.engine?.resume().catch(() => {});
       await this.audio.play();
       this.problem = null;
       this.waitingForTap = false;
@@ -427,7 +619,7 @@ export class LocalPlayer {
   }
 
   previous(): void {
-    if ((this.remote ? this.remotePosition() / 1000 : this.audio.currentTime) > 3) this.seekTo(0);
+    if ((this.remote ? this.remotePosition() / 1000 : this.fileTime()) > 3) this.seekTo(0);
     else {
       const at = this.order.indexOf(this.index);
       this.go(this.order[(at - 1 + this.order.length) % this.order.length] ?? 0, true);
@@ -438,12 +630,22 @@ export class LocalPlayer {
   setShuffle(on: boolean): void {
     this.shuffle = on;
     this.order = on ? shuffled(this.queue.length, this.index) : this.queue.map((_, i) => i);
+    this.followOrder();
     this.broadcast();
   }
 
   setRepeat(mode: Repeat): void {
     this.repeat = mode;
+    this.followOrder();
     this.broadcast();
+  }
+
+  /** What plays next changed: the song joined on, or set going, follows. */
+  private followOrder(): void {
+    if (this.armed && this.armed.index !== this.upcoming()) this.disarm();
+    this.preparedFor = null;
+    this.rejoin();
+    this.schedule();
   }
 
   command(m: LocalMessage): void {
@@ -464,6 +666,7 @@ export class LocalPlayer {
     const t = this.queue[this.index];
     if (!t) return null;
     const a = this.audio;
+    const duration = this.fileDuration();
     return {
       recordingId: t.recordingId,
       title: t.title,
@@ -473,11 +676,11 @@ export class LocalPlayer {
       artKey: t.artKey,
       art: t.artKey ? `/${t.artKey}/250.jpg` : null,
       playing: this.remote ? this.remote.playing : !a.paused,
-      positionMs: this.remote ? this.remotePosition() : Math.round(a.currentTime * 1000),
+      positionMs: this.remote ? this.remotePosition() : Math.round(this.fileTime() * 1000),
       durationMs: this.remote
         ? this.remote.durationMs || (t.lengthMs ?? 0)
-        : Number.isFinite(a.duration) && a.duration > 0
-          ? Math.round(a.duration * 1000)
+        : Number.isFinite(duration) && duration > 0
+          ? Math.round(duration * 1000)
           : (t.lengthMs ?? 0),
       source: this.remote ? 'spotify' : 'file',
       index: this.index,
@@ -492,7 +695,7 @@ export class LocalPlayer {
   finished(): void {
     const at = this.order.indexOf(this.index);
     if (this.repeat === 'one') {
-      if (this.remote) return this.go(this.index, true);
+      if (this.remote || this.web) return this.go(this.index, true);
       // Heard through: a listen of its own, then from the top.
       this.hear();
       this.report();
@@ -510,6 +713,7 @@ export class LocalPlayer {
         this.remote.playing = false;
         this.audio.pause();
       }
+      if (this.web) this.audio.pause();
       this.hear();
       this.report();
       this.broadcast();
@@ -524,7 +728,18 @@ export class LocalPlayer {
       void this.sendSpotify({ action: 'seek', positionMs: to });
       this.schedule();
       this.broadcast();
-    } else this.audio.currentTime = to / 1000;
+    } else if (this.web && this.engine) {
+      this.hear();
+      // Started again from there (the clock stays stopped if paused), and the next joined on again.
+      this.engine.start(this.web.fileId, this.index, to / 1000, albumLevel(this.queue, this.index));
+      if (this.listen) this.listen.lastAt = this.audio.paused ? null : performance.now();
+      this.rejoin();
+      this.schedule();
+      this.broadcast();
+    } else {
+      this.disarm();
+      this.audio.currentTime = to / 1000;
+    }
   }
 
   /** Where the Spotify song is by this clock. */
@@ -702,12 +917,35 @@ export class LocalPlayer {
     return this.repeat === 'all' && !this.shuffle ? (this.order[0] ?? null) : null;
   }
 
-  /** The next of your files, loading on the spare while this song plays. */
+  /**
+   * The next of your files, made ready while this song plays: decoded on the
+   * engine and joined on, to the sample; or, too long for memory (or where it
+   * would not decode), loading on the spare element as before.
+   */
   private prepareNext(): void {
     const next = this.upcoming();
     const t = next === null ? null : this.queue[next];
     const file = t ? this.fileFor(t) : null;
-    if (!file || this.spareFor === file) return;
+    if (!file) return this.rejoin();
+    const engine = this.engine;
+    if (engine && engine.fits(t!.lengthMs)) {
+      const key = `${next}:${file}`;
+      if (this.preparedFor === key) return;
+      this.preparedFor = key;
+      const now = this.queue[this.index];
+      engine.keepOnly([now ? this.fileFor(now) : null, file]);
+      void engine.load(file).then((buffer) => {
+        if (this.preparedFor !== key) return;
+        if (buffer) this.rejoin();
+        else this.spareLoad(file);
+      });
+      return;
+    }
+    this.spareLoad(file);
+  }
+
+  private spareLoad(file: string): void {
+    if (this.spareFor === file) return;
     this.spareFor = file;
     this.spare.loop = false;
     this.spare.preload = 'auto';
@@ -751,12 +989,13 @@ export class LocalPlayer {
       }
       return;
     }
-    const a = this.audio;
-    if (a.paused || !Number.isFinite(a.duration) || !next || this.fileFor(next) || !next.spotifyId) return;
-    const left = (a.duration - a.currentTime) * 1000;
+    const duration = this.fileDuration();
+    if (this.audio.paused || !Number.isFinite(duration) || !next || this.fileFor(next) || !next.spotifyId) return;
+    const left = (duration - this.fileTime()) * 1000;
     const id = next.spotifyId;
+    const turn = this.turn;
     later(left - this.latency.start!, () => {
-      if (this.remote || this.audio !== a || a.paused) return;
+      if (this.remote || this.turn !== turn || this.audio.paused) return;
       this.prestarted = { id, sentAt: Date.now() };
       void this.sendSpotify({ action: 'start', track: id, alone: true }).then((answer) => {
         // Refused: the song is tried again in the ordinary way when yours ends.
