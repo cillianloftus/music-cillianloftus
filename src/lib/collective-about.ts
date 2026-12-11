@@ -1,8 +1,8 @@
 /**
  * More about a collective than its songs (11 Dec, Cillian, of Glory Sound
- * Prep and the RattPack): its years and how its songs stand, what each
- * member did on them, who else keeps turning up, and the albums they are
- * on. Read from the songs collective.ts finds, so it follows the group's
+ * Prep and the RattPack): its years and how its songs stand, who else
+ * keeps turning up, and the albums they are on (what each member brings:
+ * members.ts). Read from the songs collective.ts finds, so it follows the group's
  * members and dates the same way.
  */
 
@@ -11,13 +11,6 @@ import { collectiveKey, collectiveSongIds } from './collective';
 import { rankedArtistTracks, releaseGroupsByIds, trackPlaces, type ReleaseGroupSummary } from './catalogue';
 import { byLibrary } from './library-cache';
 import { roleLabel } from './format';
-
-export interface CollectiveMember {
-  id: string;
-  name: string;
-  /** What they did on the songs, most often first: "Writer", "Producer", "Lead vocals". */
-  roles: string[];
-}
 
 export interface CollectiveRegular {
   id: string;
@@ -38,7 +31,6 @@ export interface CollectiveAbout {
   rated: number;
   average: number | null;
   plays: number;
-  members: CollectiveMember[];
   regulars: CollectiveRegular[];
   albums: ReleaseGroupSummary[];
   /** The songs together, and what keys them (members and years): for readings over them, such as genres. */
@@ -46,8 +38,38 @@ export interface CollectiveAbout {
   key: string;
 }
 
-/** Writing credits read as one: a member who wrote words and music is a writer. */
-const SAME_AS: Record<string, string> = { composer: 'writer', lyricist: 'writer', primary: 'artist' };
+/**
+ * Credits read as one: a member who wrote words and music is a writer, one
+ * who produced some songs and co-produced others a producer.
+ */
+export const SAME_AS: Record<string, string> = {
+  composer: 'writer',
+  lyricist: 'writer',
+  additional_writer: 'writer',
+  primary: 'artist',
+  co_producer: 'producer',
+  additional_producer: 'producer',
+  // One instrument however the credit names it: Drums, not also "Drums (drum set)".
+  drums_drum_set: 'drums',
+  additional_drums: 'drums',
+  bass_guitar: 'bass',
+  electric_bass_guitar: 'bass',
+  electric_bass: 'bass',
+  acoustic_bass: 'bass',
+  additional_bass: 'bass',
+  electric_guitar: 'guitar',
+  acoustic_guitar: 'guitar',
+  lead_guitar: 'guitar',
+  rhythm_guitar: 'guitar',
+  additional_guitar: 'guitar',
+  keyboard: 'keyboards',
+  additional_keyboards: 'keyboards',
+  grand_piano: 'piano',
+  upright_piano: 'piano',
+  additional_piano: 'piano',
+  vocal: 'lead_vocals',
+  vocalist: 'lead_vocals',
+};
 
 /** "lead_vocals" as "Lead vocals"; the common roles by their own labels. */
 export function roleName(role: string): string {
@@ -85,14 +107,13 @@ interface Credits {
   songs: number;
   first: number | null;
   last: number | null;
-  members: CollectiveMember[];
   regulars: CollectiveRegular[];
   albumIds: string[];
 }
 
 /** What the credits say: kept per library state (an import can add a credit), keyed by members and years. */
 async function credits(groupId: string, key: string): Promise<Credits | null> {
-  return byLibrary(`collective-about:v3:${groupId}:${key}`, null, async () => {
+  return byLibrary(`collective-about:v5:${groupId}:${key}`, null, async () => {
     const ids = await collectiveSongIds(groupId);
     if (ids.length === 0) return null;
     const list = JSON.stringify(ids);
@@ -161,7 +182,6 @@ async function credits(groupId: string, key: string): Promise<Credits | null> {
       songs: total.n,
       first: total.first || null,
       last: total.last || null,
-      members: memberRows.map((m) => ({ id: m.id, name: m.name, roles: ordered(m.id).slice(0, 4) })),
       regulars,
       albumIds: (albums!.results as { id: string }[]).map((a) => a.id),
     };
@@ -193,7 +213,6 @@ export async function collectiveAbout(groupId: string, viewerId: string | null):
     rated: scored.length,
     average: scored.length ? scored.reduce((sum, t) => sum + t.quality_score!, 0) / scored.length : null,
     plays: ranked.reduce((sum, t) => sum + t.plays, 0),
-    members: found.members,
     regulars: found.regulars,
     albums: [...albums].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)),
     songIds: found.ids,

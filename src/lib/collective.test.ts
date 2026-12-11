@@ -58,8 +58,10 @@ describe('more about a collective', () => {
     db.prepare(`INSERT INTO artist_credit (id, entity_type, entity_id, artist_id, role, position) VALUES ('cy', 'recording', 'a1', 'art-y', 'mixer', 1), ('cx', 'recording', 'a1', 'art-x', 'composer', 3)`).run();
     const about = (await collectiveAbout('gsp', 'u-owner'))!;
     expect(about).toMatchObject({ from: 2015, to: 2016, ended: true, songs: 1 });
-    expect(about.members.find((m) => m.id === 'art-p')?.roles).toEqual(['Producer']);
-    expect(about.members.find((m) => m.id === 'art-x')?.roles).toEqual(['Artist', 'Writer']);
+    const { memberRoles } = await import('./members');
+    const roles = await memberRoles('gsp');
+    expect(roles.get('art-p')).toEqual(['Producer']);
+    expect(roles.get('art-x')).toEqual(['Artist', 'Writer']);
     // On fewer than three songs, nobody is a regular yet.
     expect(about.regulars).toEqual([]);
     expect(about.albums.map((a) => a.id)).toEqual(['rg-a']);
@@ -74,5 +76,23 @@ describe('more about a collective', () => {
     expect(songs.map((s) => [s.id, s.year, s.album_title])).toEqual([['a1', 2015, 'Album A']]);
     expect(songs[0]!.roles.sort()).toEqual(['Background vocals', 'Mixing engineer']);
     expect(await collectiveSongsWith('gsp', 'art-q', 'u-owner')).toEqual([]);
+  });
+});
+
+describe('what each member brings', () => {
+  it('says what sets them apart, not what they all do', async () => {
+    const { telling } = await import('./members');
+    const row = (artist_id: string, role: string, n: number, family: string, position: number) => ({ artist_id, role, n, family, position });
+    // Four members over ten songs: all write and produce; one sings lead,
+    // two play guitar, one plays drums, and one clapped once.
+    const rows = ['a', 'b', 'c', 'd'].flatMap((m) => [row(m, 'writer', 10, 'writing', 1), row(m, 'producer', 10, 'production', 1)]);
+    rows.push(row('a', 'lead_vocals', 9, 'performance', 1), row('a', 'guitar', 8, 'performance', 3), row('b', 'guitar', 10, 'performance', 3));
+    rows.push(row('c', 'drums', 10, 'performance', 5), row('c', 'handclaps', 1, 'performance', 90));
+    const roles = telling(rows, new Map(['a', 'b', 'c', 'd'].map((m) => [m, 10])));
+    expect(roles.get('a')).toEqual(['Lead vocals', 'Guitar']);
+    expect(roles.get('b')).toEqual(['Guitar']);
+    expect(roles.get('c')).toEqual(['Drums']);
+    // Nothing of their own: what they all do is still what they do.
+    expect(roles.get('d')).toEqual(['Writer', 'Producer']);
   });
 });

@@ -1,0 +1,100 @@
+---
+/**
+ * A group's members in its header, each with what they bring to it
+ * (members.ts: Jon Bellion, Artist; someone else, Lead vocals and
+ * Guitar). A big band shows six, the rest a tap away, so the header stays
+ * a header. A group whose members have no credits on its songs, or all
+ * the same ones, lists them by name, on one line.
+ */
+import Disclosure from './Disclosure.astro';
+
+interface Props {
+  members: { id: string; name: string; years: string | null }[];
+  roles: Map<string, string[]>;
+}
+
+const { members, roles } = Astro.props;
+/** Members shown before the rest fold away. */
+const SHOWN = 6;
+// Every member the same (all Radiohead's are writers, and nothing else is
+// credited): their names say as much.
+const said = new Set(members.map((m) => roles.get(m.id)?.join(', ') ?? ''));
+const credited = members.some((m) => (roles.get(m.id)?.length ?? 0) > 0) && said.size > 1;
+// Those with something to say first, then as they come.
+const ordered = credited ? [...members].sort((a, b) => Number((roles.get(b.id)?.length ?? 0) > 0) - Number((roles.get(a.id)?.length ?? 0) > 0)) : members;
+const first = ordered.length > SHOWN + 1 ? ordered.slice(0, SHOWN) : ordered;
+const rest = ordered.slice(first.length);
+---
+
+{
+  credited ? (
+    <div class="members">
+      <dl class="pairs" aria-label="Members">
+        {first.map((m) => (
+          <div>
+            <dt>
+              <a href={`/artist/${m.id}`}>{m.name}</a>
+              {m.years && <span class="years"> ({m.years})</span>}
+            </dt>
+            <dd>{roles.get(m.id)?.join(', ') || 'Member'}</dd>
+          </div>
+        ))}
+      </dl>
+      {rest.length > 0 && (
+        <Disclosure heading={`${rest.length} more`} quiet>
+          <dl class="pairs" aria-label="More members">
+            {rest.map((m) => (
+              <div>
+                <dt>
+                  <a href={`/artist/${m.id}`}>{m.name}</a>
+                  {m.years && <span class="years"> ({m.years})</span>}
+                </dt>
+                <dd>{roles.get(m.id)?.join(', ') || 'Member'}</dd>
+              </div>
+            ))}
+          </dl>
+        </Disclosure>
+      )}
+    </div>
+  ) : (
+    members.length > 0 && (
+      <p class="muted">
+        Members:{' '}
+        {members.map((m, i) => (
+          <>
+            {i > 0 && ', '}
+            <a href={`/artist/${m.id}`}>{m.name}</a>
+            {m.years && <span class="years"> ({m.years})</span>}
+          </>
+        ))}
+      </p>
+    )
+  )
+}
+
+<style>
+  .members {
+    display: grid;
+    gap: var(--space-2);
+    margin-block: var(--space-3);
+  }
+
+  dt a {
+    color: var(--text);
+    font-weight: 650;
+    text-decoration: none;
+  }
+
+  dt a:hover {
+    text-decoration: underline;
+  }
+
+  dd {
+    color: var(--text-muted);
+  }
+
+  .years {
+    color: var(--text-muted);
+    font-weight: 400;
+  }
+</style>

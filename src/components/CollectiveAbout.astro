@@ -1,8 +1,9 @@
 ---
 /**
- * More about a collective (collective-about.ts), under its header: one line
- * of how they stand, what each member did, who else keeps turning up, and
- * the albums the songs are on. Every collective's page shows it the same way.
+ * The company a collective keeps (collective-about.ts), low on its page:
+ * who else keeps turning up on its songs, and the albums the songs are on.
+ * How the songs stand and what each member did sit in the header. Every
+ * collective's page shows it the same way.
  */
 import type { CollectiveAbout } from '../lib/collective-about';
 import PeoplePills from './PeoplePills.astro';
@@ -13,82 +14,44 @@ interface Props {
   about: CollectiveAbout;
   /** The collective's id: each regular leads to the songs they are on with it. */
   groupId: string;
-  /** The header already shows the songs' average (no rated releases of its own): not said twice. */
-  scoreShown?: boolean;
 }
 
-const { about, groupId, scoreShown = false } = Astro.props;
-const years =
-  about.from === null ? null : about.to === null ? (about.ended ? String(about.from) : `${about.from}–now`) : about.from === about.to ? String(about.from) : `${about.from}–${about.to}`;
-// The song count leads to every one of them, rated or not.
-const facts: (string | { text: string; href: string })[] = [
-  years,
-  { text: `${about.songs} ${about.songs === 1 ? 'song' : 'songs'}`, href: `/artist/${groupId}/tracks?set=together` },
-  !scoreShown && about.rated > 0 && about.average !== null ? `${about.rated} rated, averaging ${Math.round(about.average)}` : null,
-  about.plays > 0 ? `${about.plays.toLocaleString('en-GB')} ${about.plays === 1 ? 'play' : 'plays'}` : null,
-].filter((f): f is string | { text: string; href: string } => Boolean(f));
+const { about, groupId } = Astro.props;
 ---
 
-<section class="collective" aria-labelledby="collective-heading">
-  <h2 id="collective-heading">Together</h2>
-  <p class="facts tabular">
-    {
-      facts.map((f, i) => (
-        <>
-          {i > 0 && ' · '}
-          {typeof f === 'string' ? f : <a href={f.href}>{f.text}</a>}
-        </>
-      ))
-    }
-  </p>
+{
+  about.regulars.length > 0 && (
+    <section class="collective" aria-labelledby="regulars-heading">
+      <h2 id="regulars-heading">Often with them</h2>
+      <PeoplePills
+        label="Often with them"
+        people={about.regulars.map((r) => ({
+          name: r.name,
+          href: `/artist/${groupId}/with/${r.id}`,
+          note: `${r.songs} ${r.songs === 1 ? 'song' : 'songs'}`,
+          title: r.role || undefined,
+        }))}
+      />
+    </section>
+  )
+}
 
-  <dl class="pairs members">
-    {
-      about.members.map((m) => (
-        <div>
-          <dt>
-            <a href={`/artist/${m.id}`}>{m.name}</a>
-          </dt>
-          <dd>{m.roles.length ? m.roles.join(', ') : '—'}</dd>
-        </div>
-      ))
-    }
-  </dl>
-
-  {
-    about.regulars.length > 0 && (
-      <>
-        <h3 id="regulars-heading">Often with them</h3>
-        <PeoplePills
-          label="Often with them"
-          people={about.regulars.map((r) => ({
-            name: r.name,
-            href: `/artist/${groupId}/with/${r.id}`,
-            note: `${r.songs} ${r.songs === 1 ? 'song' : 'songs'}`,
-            title: r.role || undefined,
-          }))}
-        />
-      </>
-    )
-  }
-
-  {
-    about.albums.length > 0 && (
-      <>
-        <h3>On these albums</h3>
-        <Shelf label="albums">
-          <ul role="list">
-            {about.albums.map((album) => (
-              <li>
-                <AlbumCard album={album} level={3} />
-              </li>
-            ))}
-          </ul>
-        </Shelf>
-      </>
-    )
-  }
-</section>
+{
+  about.albums.length > 0 && (
+    <section class="collective" aria-labelledby="together-albums-heading">
+      <h2 id="together-albums-heading">Their songs together are on</h2>
+      <Shelf label="albums">
+        <ul role="list">
+          {about.albums.map((album) => (
+            <li>
+              <AlbumCard album={album} level={3} />
+            </li>
+          ))}
+        </ul>
+      </Shelf>
+    </section>
+  )
+}
 
 <style>
   /* One column no wider than the page: left to size itself, it took the
@@ -97,31 +60,5 @@ const facts: (string | { text: string; href: string })[] = [
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
-  }
-
-  /* Each part of it has room above, so the three read as parts, not one block. */
-  h3 {
-    margin-block: var(--space-5) 0;
-    font-size: var(--step-0, 1rem);
-  }
-
-  .facts {
-    margin: 0;
-    color: var(--text-muted);
-  }
-
-  /* Each member and what they did, names lined up in one column. */
-  dt a {
-    font-weight: 650;
-    text-decoration: none;
-  }
-
-  dt a:hover {
-    text-decoration: underline;
-  }
-
-  dd {
-    margin: 0;
-    color: var(--text-muted);
   }
 </style>
