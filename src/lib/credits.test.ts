@@ -99,6 +99,36 @@ describe('merging artists', () => {
     expect(db.prepare(`SELECT new_id FROM entity_redirect WHERE old_id = 'jl-spotify'`).get()).toEqual({ new_id: 'jl-mb' });
     expect(db.prepare(`SELECT count(*) AS n FROM anomaly WHERE kind = 'duplicate_artist_name' AND status = 'open'`).get()).toEqual({ n: 0 });
   });
+
+  it('keeps the old name on the credits when it was another name of the same person', async () => {
+    insert(db, 'artist', [
+      { id: 'logic', name: 'Logic', sort_name: 'Logic', mbid: 'mb-logic', source: 'musicbrainz' },
+      { id: 'sir', name: 'Sir Robert Bryson Hall II', sort_name: 'Hall, Robert', mbid: 'mb-sir', source: 'musicbrainz' },
+    ]);
+    insert(db, 'artist_link', [{ artist_id: 'sir', other_id: 'logic', kind: 'same_person', source: 'musicbrainz' }]);
+    insert(db, 'artist_credit', [{ id: 's1', entity_type: 'recording', entity_id: 'a3', artist_id: 'sir', role: 'writer', position: 1, join_phrase: '' }]);
+    await mergeArtists('logic', 'sir');
+    expect(db.prepare(`SELECT artist_id, credited_as FROM artist_credit WHERE id = 's1'`).get()).toEqual({ artist_id: 'logic', credited_as: 'Sir Robert Bryson Hall II' });
+    expect(db.prepare(`SELECT snapshot_json ->> '$.mbid' AS mbid FROM entity_redirect WHERE old_id = 'sir'`).get()).toEqual({ mbid: 'mb-sir' });
+  });
+
+  it('keeps the old name when asked, as for a group credited by its initials', async () => {
+    insert(db, 'artist', [
+      { id: 'gsp-group', name: 'Glory Sound Prep', sort_name: 'Glory Sound Prep', source: 'manual' },
+      { id: 'gsp', name: 'GSP', sort_name: 'GSP', source: 'musicbrainz' },
+      { id: 'dup', name: 'glory sound prep', sort_name: 'glory sound prep', source: 'spotify' },
+    ]);
+    insert(db, 'artist_credit', [
+      { id: 'p1', entity_type: 'recording', entity_id: 'a3', artist_id: 'gsp', role: 'producer', position: 1, join_phrase: '' },
+      { id: 'p2', entity_type: 'recording', entity_id: 'b1', artist_id: 'dup', role: 'producer', position: 1, join_phrase: '' },
+    ]);
+    await mergeArtists('gsp-group', 'gsp', { keepName: true });
+    await mergeArtists('gsp-group', 'dup');
+    expect(db.prepare(`SELECT id, credited_as FROM artist_credit WHERE id IN ('p1', 'p2') ORDER BY id`).all()).toEqual([
+      { id: 'p1', credited_as: 'GSP' },
+      { id: 'p2', credited_as: null },
+    ]);
+  });
 });
 
 describe('folding one album into another', () => {

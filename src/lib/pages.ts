@@ -128,10 +128,10 @@ export interface TrackCredit {
   key_order: number | null;
 }
 
-/** Everyone credited on the recording beyond its artist line, in role order. */
+/** Everyone credited on the recording beyond its artist line, in role order, by the name the credit gives (GSP, linked to Glory Sound Prep). */
 export async function trackCredits(id: string): Promise<TrackCredit[]> {
   const { results } = await env.DB.prepare(
-    `SELECT a.id AS artist_id, a.name, c.role, r.label AS role_label, r.family, r.key_order
+    `SELECT a.id AS artist_id, coalesce(c.credited_as, a.name) AS name, c.role, r.label AS role_label, r.family, r.key_order
      FROM artist_credit c JOIN artist a ON a.id = c.artist_id JOIN credit_role r ON r.id = c.role
      WHERE c.entity_type = 'recording' AND c.entity_id = ? AND c.role NOT IN ('primary', 'featured')
      ORDER BY r.key_order IS NULL, r.key_order, r.position, r.label, c.position, a.sort_name`,

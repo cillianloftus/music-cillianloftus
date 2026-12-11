@@ -120,6 +120,17 @@ describe('writePlan', () => {
     expect(count('artist')).toBe(2);
   });
 
+  it('credits an artist merged into another to that one, under its own name', async () => {
+    db.prepare(`INSERT INTO artist (id, name, sort_name, mbid, source) VALUES ('logic', 'Logic', 'Logic', 'mb-logic', 'musicbrainz')`).run();
+    db.prepare(
+      `INSERT INTO entity_redirect (entity_type, old_id, new_id, snapshot_json, merged_at)
+       VALUES ('artist', 'sir', 'logic', '{"name":"Sir Robert Bryson Hall II","mbid":"m-artist"}', '2026-12-11')`,
+    ).run();
+    await writePlan(plan({ artists: [{ key: 'm-artist', mbid: 'm-artist', name: 'Sir Robert Bryson Hall II', sort_name: 'Hall', disambiguation: 'rapper' }] }));
+    expect(db.prepare(`SELECT id, name, mbid, disambiguation FROM artist`).all()).toEqual([{ id: 'logic', name: 'Logic', mbid: 'mb-logic', disambiguation: null }]);
+    expect(db.prepare(`SELECT DISTINCT artist_id, credited_as FROM artist_credit`).all()).toEqual([{ artist_id: 'logic', credited_as: 'Sir Robert Bryson Hall II' }]);
+  });
+
   it('keeps the credits of a track edited by hand exactly as they are', async () => {
     await writePlan(plan());
     const rec = db.prepare(`SELECT id FROM recording WHERE mbid = 'm-rec2'`).get()!.id as string;

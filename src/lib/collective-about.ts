@@ -41,6 +41,9 @@ export interface CollectiveAbout {
   members: CollectiveMember[];
   regulars: CollectiveRegular[];
   albums: ReleaseGroupSummary[];
+  /** The songs together, and what keys them (members and years): for readings over them, such as genres. */
+  songIds: string[];
+  key: string;
 }
 
 /** Writing credits read as one: a member who wrote words and music is a writer. */
@@ -51,6 +54,26 @@ export function roleName(role: string): string {
   if (role === 'artist') return 'Artist';
   const plain = role.replace(/_/g, ' ');
   return roleLabel(role, 1, plain.charAt(0).toUpperCase() + plain.slice(1));
+}
+
+/**
+ * How much a role says about someone's part in a song, most first: the
+ * artist, featured, writing, production, performing, then engineering;
+ * within a family, the role's place in it (lead vocals before tambourine).
+ */
+const FAMILY_ORDER = ['artist', 'writing', 'production', 'performance', 'engineering'];
+export interface RoleRank { family: string | null; position: number | null }
+export function importance(role: string, rank: RoleRank | undefined): [number, number] {
+  if (role === 'artist') return [-1, 0];
+  const family = FAMILY_ORDER.indexOf(rank?.family ?? '');
+  return [family < 0 ? FAMILY_ORDER.length : family, rank?.position ?? 999];
+}
+/** Roles, most important first; ties to the more often. */
+export function byImportance(roles: Iterable<[string, number]>, ranks: Map<string, RoleRank>): string[] {
+  return [...roles]
+    .map(([role, n]) => ({ role, n, rank: importance(role, ranks.get(role)) }))
+    .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || b.n - a.n || a.role.localeCompare(b.role))
+    .map((r) => r.role);
 }
 
 /** Who else is on at least this share of the songs (and on three at the least) counts as a regular. */
@@ -69,7 +92,7 @@ interface Credits {
 
 /** What the credits say: kept per library state (an import can add a credit), keyed by members and years. */
 async function credits(groupId: string, key: string): Promise<Credits | null> {
-  return byLibrary(`collective-about:v2:${groupId}:${key}`, null, async () => {
+  return byLibrary(`collective-about:v3:${groupId}:${key}`, null, async () => {
     const ids = await collectiveSongIds(groupId);
     if (ids.length === 0) return null;
     const list = JSON.stringify(ids);
@@ -86,8 +109,9 @@ async function credits(groupId: string, key: string): Promise<Credits | null> {
                FROM json_each(?1) j2 JOIN recording r2 ON r2.id = j2.value) d ON d.id = r.id`,
       ).bind(list),
       env.DB.prepare(
-        `SELECT c.artist_id, c.role, count(DISTINCT c.entity_id) AS n
+        `SELECT c.artist_id, c.role, count(DISTINCT c.entity_id) AS n, cr.family, cr.position
          FROM json_each(?1) j JOIN artist_credit c ON c.entity_type = 'recording' AND c.entity_id = j.value
+         LEFT JOIN credit_role cr ON cr.id = c.role
          GROUP BY c.artist_id, c.role`,
       ).bind(list),
       env.DB.prepare(
@@ -112,9 +136,10 @@ async function credits(groupId: string, key: string): Promise<Credits | null> {
     const total = (songs!.results[0] as { n: number; first: number | null; last: number | null }) ?? { n: 0, first: null, last: null };
     const memberRows = group!.results as { id: string; name: string }[];
     const memberIds = new Set(memberRows.map((m) => m.id));
-    const roleRows = roles!.results as { artist_id: string; role: string; n: number }[];
+    const roleRows = roles!.results as ({ artist_id: string; role: string; n: number } & RoleRank)[];
+    const ranks = new Map(roleRows.map((r) => [SAME_AS[r.role] ?? r.role, { family: r.family, position: r.position }]));
 
-    // Each person's roles, the same kinds folded together, most often first.
+    // Each person's roles, the same kinds folded together, most important first.
     const rolesOf = new Map<string, Map<string, number>>();
     for (const r of roleRows) {
       const role = SAME_AS[r.role] ?? r.role;
@@ -122,7 +147,7 @@ async function credits(groupId: string, key: string): Promise<Credits | null> {
       theirs.set(role, Math.max(theirs.get(role) ?? 0, r.n));
       rolesOf.set(r.artist_id, theirs);
     }
-    const ordered = (id: string) => [...(rolesOf.get(id) ?? new Map()).entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([role]) => roleName(role));
+    const ordered = (id: string) => byImportance(rolesOf.get(id) ?? new Map(), ranks).map(roleName);
 
     const needed = Math.max(3, Math.ceil(ids.length * REGULAR_SHARE));
     const regulars = (people!.results as { id: string; name: string; n: number }[])
@@ -171,6 +196,8 @@ export async function collectiveAbout(groupId: string, viewerId: string | null):
     members: found.members,
     regulars: found.regulars,
     albums: [...albums].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)),
+    songIds: found.ids,
+    key: `${groupId}:${key}`,
   };
 }
 
@@ -223,12 +250,19 @@ export async function collectiveSongsWith(groupId: string, otherId: string, view
     else had.roleSet = roleSet;
   }
   const list = [...songs.values()].sort((a, b) => (a.released ?? '9999').localeCompare(b.released ?? '9999') || a.title.localeCompare(b.title));
-  const places = await trackPlaces(list.map((s) => s.id));
+  const used = [...new Set(results.flatMap((r) => r.roles.split(',')))];
+  const [places, { results: rankRows }] = await Promise.all([
+    trackPlaces(list.map((s) => s.id)),
+    env.DB.prepare(`SELECT id, family, position FROM credit_role WHERE id IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(used))
+      .all<RoleRank & { id: string }>(),
+  ]);
+  const ranks = new Map(rankRows.map((r) => [SAME_AS[r.id] ?? r.id, r]));
   return list.map((s) => ({
     id: s.id,
     title: s.title,
     year: yearOf(s.released),
-    roles: [...s.roleSet].map(roleName),
+    roles: byImportance([...s.roleSet].map((r) => [r, 0] as [string, number]), ranks).map(roleName),
     album_title: places[s.id]?.album_title ?? null,
     art_key: places[s.id]?.art_key ?? null,
     quality_score: scores.get(s.id)?.quality_score ?? null,

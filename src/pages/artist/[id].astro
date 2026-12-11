@@ -37,7 +37,7 @@ import { kinOf } from '../../lib/kin';
 import Findings from '../../components/Findings.astro';
 import CareerArc from '../../components/CareerArc.astro';
 import { hasArc, type ArcRelease } from '../../lib/arc';
-import { ageOf, artistAbout, artistGenres, lifeWords } from '../../lib/artists';
+import { ageOf, artistAbout, artistGenres, lifeWords, songsGenres } from '../../lib/artists';
 import { groupCredits } from '../../lib/credits';
 import { formatPartialDate, yearOf } from '../../lib/dates';
 
@@ -50,7 +50,7 @@ if (!artist) {
 }
 
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
-const [albums, appearances, { tracks: ownTracks, total: ownTotal }, collaborators, about, images, genres, breakdown, kin, sampling, features, { tracks: togetherTracks, total: togetherTotal }, collective] = await Promise.all([
+const [albums, appearances, { tracks: ownTracks, total: ownTotal }, collaborators, about, images, ownGenres, breakdown, kin, sampling, features, { tracks: togetherTracks, total: togetherTotal }, collective] = await Promise.all([
   artistReleaseGroups(artist.id, viewerId),
   artistAppearances(artist.id),
   artistTracks(artist.id, viewerId, 0, TRACKS_PER_PAGE),
@@ -65,6 +65,8 @@ const [albums, appearances, { tracks: ownTracks, total: ownTotal }, collaborator
   artistTracks(id, viewerId, 0, TRACKS_PER_PAGE, 'together'),
   collectiveAbout(id, viewerId),
 ]);
+// A collective with no genres of its own has those of its songs together.
+const genres = ownGenres.length === 0 && collective ? await songsGenres(collective.key, collective.songIds) : ownGenres;
 // A collective's songs (collective.ts): its favourites when it has no songs of its own
 // (Glory Sound Prep), else a list of their own beside them, the same in every way.
 const memberCount = togetherTotal ? ((await env.DB.prepare(`SELECT count(*) AS n FROM artist_link WHERE other_id = ? AND kind = 'member_of'`).bind(id).first<number>('n')) ?? 0) : 0;
@@ -175,7 +177,11 @@ const captionOf = (img: (typeof images)[number]) =>
 const rated = albums.filter((a) => a.quality_score != null).sort((a, b) => b.quality_score! - a.quality_score!);
 const backdrop = (rated[0] ?? albums[0])?.art_key ?? null;
 const scores = rated.map((a) => a.quality_score!);
-const average = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
+const releaseAverage = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
+// A collective with no rated releases of its own (Glory Sound Prep) is
+// judged by its rated songs together.
+const songsAverage = releaseAverage === null && collective?.average != null ? Math.round(collective.average) : null;
+const average = releaseAverage ?? songsAverage;
 const years = albums.map((a) => yearOf(a.first_release_date)).filter((y): y is string => y !== null).sort();
 // Still going (something out in the last two years, not split or died):
 // "9 releases since 2019". Otherwise the closed span: "12 releases · 1975–1987".
@@ -414,7 +420,8 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
                 </span>
               )}
               <span class="verdict-facts">
-                {average !== null && <span>Average of {rated.length} rated {rated.length === 1 ? 'release' : 'releases'}</span>}
+                {releaseAverage !== null && <span>Average of {rated.length} rated {rated.length === 1 ? 'release' : 'releases'}</span>}
+                {songsAverage !== null && <span>Average of {collective!.rated} rated {collective!.rated === 1 ? 'song' : 'songs'} together</span>}
                 {count && <span class="muted">{[active ? `${count} ${span}` : count, active ? null : span].filter(Boolean).join(' · ')}</span>}
               </span>
             </div>
@@ -422,6 +429,8 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
         </div>
       </div>
     </header>
+
+    {collective && <CollectiveAbout about={collective} groupId={id} scoreShown={songsAverage !== null} />}
 
     {/* Their music first: it is what the page is for. Then favourites, credits and the breakdown. */}
     {
@@ -576,7 +585,6 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
     }
 
     {/* A collective: its years, who did what, its regulars and its albums. */}
-    {collective && <CollectiveAbout about={collective} groupId={id} />}
 
     {/* After their own favourites: songs they are a guest on come second. */}
     {
@@ -770,7 +778,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
               </div>
             )}
             {(about.occupations.length > 0 || about.instruments.length > 0 || factRows.length > 0 || about.influenced.length > 0) && (
-              <dl class="does">
+              <dl class="pairs does">
                 {about.occupations.length > 0 && (
                   <div>
                     <dt>Does</dt>
@@ -1365,22 +1373,23 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
     margin: 0;
   }
 
-  /* Each kind of credit is one wrapped run of roles, so the panel stays
-     about as tall as the best tracks beside it. */
+  /* Each kind of credit is a run of roles in even columns, as many as fit. */
   .credits-panel ul {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-4);
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+    gap: var(--space-1) var(--space-5);
     margin: 0;
     padding: 0;
     list-style: none;
   }
 
+  /* Role on the left, its count against the right edge, so counts line up. */
   .credits-panel li {
-    display: inline-flex;
+    display: flex;
     align-items: baseline;
-    gap: 0.35em;
-    white-space: nowrap;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-width: 0;
   }
 
   .credits-panel li .tabular {
@@ -1643,23 +1652,6 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
     line-height: 1.65;
   }
 
-  .does {
-    display: grid;
-    gap: var(--space-4);
-    margin: 0;
-  }
-
-  .does dt {
-    color: var(--text-muted);
-    font-size: var(--step--1);
-    font-weight: 650;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-
-  .does dd {
-    margin: 2px 0 0;
-  }
 
   .years {
     color: var(--text-muted);

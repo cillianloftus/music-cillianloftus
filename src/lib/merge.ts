@@ -57,7 +57,13 @@ function redirect(type: string, goneId: string, keepId: string, row: Record<stri
 
 const FILLABLE = ['mbid', 'spotify_id', 'wikidata_id', 'disambiguation', 'kind', 'area', 'enriched_at'] as const;
 
-export async function mergeArtists(keepId: string, goneId: string): Promise<void> {
+/**
+ * keepName: the songs credited to the merged artist go on showing its name
+ * (GSP on Fall in Line, now Glory Sound Prep's). Without it, they do when
+ * the two are linked as one person under two names; a duplicate's
+ * spelling does not.
+ */
+export async function mergeArtists(keepId: string, goneId: string, { keepName }: { keepName?: boolean } = {}): Promise<void> {
   if (keepId === goneId) throw new ReviewError('An artist cannot be merged with itself.');
   const [keep, gone] = await Promise.all(
     [keepId, goneId].map((id) => env.DB.prepare(`SELECT * FROM artist WHERE id = ?`).bind(id).first<Record<string, string | null>>()),
@@ -81,6 +87,14 @@ export async function mergeArtists(keepId: string, goneId: string): Promise<void
     .bind(keepId, goneId)
     .all<{ entity_type: string; entity_id: string }>();
 
+  const keepsName = keepName || (await db
+    .prepare(
+      `SELECT 1 AS yes FROM artist_link WHERE kind = 'same_person'
+       AND ((artist_id = ?1 AND other_id = ?2) OR (artist_id = ?2 AND other_id = ?1))`,
+    )
+    .bind(keepId, goneId)
+    .first()) !== null;
+
   const fills = FILLABLE.filter((c) => keep[c] == null && gone[c] != null);
   const dateFills = (['begin', 'end'] as const).filter((p) => keep[`${p}_date`] == null && gone[`${p}_date`] != null);
 
@@ -92,6 +106,9 @@ export async function mergeArtists(keepId: string, goneId: string): Promise<void
       db.prepare(`UPDATE artist SET ${p}_date = ?, ${p}_precision = ? WHERE id = ?`).bind(gone[`${p}_date`], gone[`${p}_precision`], keepId),
     ),
 
+    ...(keepsName && gone.name !== keep.name
+      ? [db.prepare(`UPDATE artist_credit SET credited_as = ?1 WHERE artist_id = ?2 AND credited_as IS NULL`).bind(gone.name, goneId)]
+      : []),
     ...move('artist_credit', 'artist_id'),
     ...move('artist_alias', 'artist_id'),
     ...move('artist_image', 'artist_id'),

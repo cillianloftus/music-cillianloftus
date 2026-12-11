@@ -31,8 +31,12 @@ export interface WriteResult {
 
 type Table = 'artist' | 'work' | 'recording' | 'release_group' | 'release';
 
-/** plan key -> existing local id, for every entity that matches one. */
-async function resolveExisting(plan: ImportPlan): Promise<Record<Table, Map<string, string>>> {
+/**
+ * plan key -> existing local id, for every entity that matches one; and,
+ * for artists found through a merge (Sir Robert Bryson Hall II is Logic),
+ * the name their credits keep.
+ */
+async function resolveExisting(plan: ImportPlan): Promise<Record<Table, Map<string, string>> & { mergedNames: Map<string, string> }> {
   type Keyed = { key: string; mbid: string | null; spotify_id?: string | null };
   const all: [Table, Keyed[]][] = [
     ['artist', plan.artists],
@@ -77,6 +81,11 @@ async function resolveExisting(plan: ImportPlan): Promise<Record<Table, Map<stri
              SELECT al.artist_id AS id, al.name FROM json_each(?1) j JOIN artist_alias al ON al.name = j.value) n
        JOIN artist a ON a.id = n.id`,
     ).bind(JSON.stringify(artistNames)),
+    // Artists merged away keep their MusicBrainz id only in the redirect.
+    env.DB.prepare(
+      `SELECT new_id AS id, snapshot_json ->> '$.mbid' AS ext, snapshot_json ->> '$.name' AS name FROM entity_redirect
+       WHERE entity_type = 'artist' AND snapshot_json ->> '$.mbid' IN (SELECT value FROM json_each(?))`,
+    ).bind(JSON.stringify(plan.artists.filter((a) => a.mbid).map((a) => a.mbid))),
   ]);
 
   const resolved = Object.fromEntries(all.map(([table]) => [table, new Map<string, string>()])) as Record<Table, Map<string, string>>;
@@ -107,7 +116,15 @@ async function resolveExisting(plan: ImportPlan): Promise<Record<Table, Map<stri
   // brings, and gains the id; two artists that both have MusicBrainz ids
   // are never joined on a name.
   const byName = new Map<string, { id: string; mbid: string | null; spotify_id: string | null }[]>();
-  for (const row of results[i]!.results) byName.set(row.name, [...(byName.get(row.name) ?? []), row]);
+  for (const row of results[i++]!.results) byName.set(row.name, [...(byName.get(row.name) ?? []), row]);
+  const merged = new Map(results[i]!.results.map((row) => [row.ext, row]));
+  const mergedNames = new Map<string, string>();
+  for (const artist of plan.artists) {
+    const m = artist.mbid ? merged.get(artist.mbid) : undefined;
+    if (!m || resolved.artist.has(artist.key)) continue;
+    resolved.artist.set(artist.key, m.id);
+    mergedNames.set(artist.key, artist.name);
+  }
   for (const artist of plan.artists) {
     if (resolved.artist.has(artist.key)) continue;
     const candidates = byName.get(artist.name.toLowerCase()) ?? [];
@@ -117,7 +134,7 @@ async function resolveExisting(plan: ImportPlan): Promise<Record<Table, Map<stri
     const spotifyFits = !c.spotify_id || !artist.spotify_id || c.spotify_id === artist.spotify_id;
     if (mbidFits && spotifyFits) resolved.artist.set(artist.key, c.id);
   }
-  return resolved;
+  return Object.assign(resolved, { mergedNames });
 }
 
 export interface WriteOptions {
@@ -136,7 +153,7 @@ export async function writePlan(plan: ImportPlan, options: WriteOptions = {}): P
   }
 
   const ids = {} as Record<Table, Map<string, string>>;
-  for (const table of Object.keys(existing) as Table[]) {
+  for (const table of ['artist', 'work', 'recording', 'release_group', 'release'] as Table[]) {
     ids[table] = new Map(existing[table]);
   }
   const idFor = (table: Table, key: string): string => {
@@ -152,7 +169,13 @@ export async function writePlan(plan: ImportPlan, options: WriteOptions = {}): P
   const releaseGroupId = idFor('release_group', plan.releaseGroup.key);
   const releaseId = idFor('release', plan.release.key);
 
-  const artists = plan.artists.map((a) => ({ ...a, id: idFor('artist', a.key), source }));
+  const artists = plan.artists.map((a) => ({
+    ...a,
+    id: idFor('artist', a.key),
+    source,
+    // A name merged into another artist lends that artist none of its own details.
+    ...(existing.mergedNames.has(a.key) ? { disambiguation: null, mbid: null, spotify_id: null } : {}),
+  }));
   const works = plan.works.map((w) => ({ ...w, id: idFor('work', w.key), source }));
   // The title as the release prints it, when it differs only in capitals:
   // "born yesterday" on the album beats MusicBrainz's "Born Yesterday".
@@ -186,6 +209,8 @@ export async function writePlan(plan: ImportPlan, options: WriteOptions = {}): P
           ? releaseId
           : idFor('recording', c.entity_key),
     artist_id: idFor('artist', c.artist_key),
+    // Credited under the name of an artist since merged into another.
+    credited_as: c.credited_as ?? existing.mergedNames.get(c.artist_key) ?? null,
   }));
 
   const json = (rows: unknown) => JSON.stringify(rows);

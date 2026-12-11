@@ -44,7 +44,7 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
           .all<{ id: string; name: string }>();
         if (results.length === 0) return back({ error: `No other artist is called “${name}”.` });
         if (results.length > 1) return back({ error: `More than one other artist is called “${name}”. Merge from one of their pages instead.` });
-        await mergeArtists(id, results[0]!.id);
+        await mergeArtists(id, results[0]!.id, { keepName: form.keep_name === 'on' });
         return back({ done: `Merged “${results[0]!.name}” into this artist.` });
       }
       case 'image_order': {

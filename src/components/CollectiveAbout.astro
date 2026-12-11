@@ -1,6 +1,6 @@
 ---
 /**
- * More about a collective (collective-about.ts), under its songs: one line
+ * More about a collective (collective-about.ts), under its header: one line
  * of how they stand, what each member did, who else keeps turning up, and
  * the albums the songs are on. Every collective's page shows it the same way.
  */
@@ -13,24 +13,36 @@ interface Props {
   about: CollectiveAbout;
   /** The collective's id: each regular leads to the songs they are on with it. */
   groupId: string;
+  /** The header already shows the songs' average (no rated releases of its own): not said twice. */
+  scoreShown?: boolean;
 }
 
-const { about, groupId } = Astro.props;
+const { about, groupId, scoreShown = false } = Astro.props;
 const years =
   about.from === null ? null : about.to === null ? (about.ended ? String(about.from) : `${about.from}–now`) : about.from === about.to ? String(about.from) : `${about.from}–${about.to}`;
-const facts = [
+// The song count leads to every one of them, rated or not.
+const facts: (string | { text: string; href: string })[] = [
   years,
-  `${about.songs} ${about.songs === 1 ? 'song' : 'songs'}`,
-  about.rated > 0 && about.average !== null ? `${about.rated} rated, averaging ${Math.round(about.average)}` : null,
+  { text: `${about.songs} ${about.songs === 1 ? 'song' : 'songs'}`, href: `/artist/${groupId}/tracks?set=together` },
+  !scoreShown && about.rated > 0 && about.average !== null ? `${about.rated} rated, averaging ${Math.round(about.average)}` : null,
   about.plays > 0 ? `${about.plays.toLocaleString('en-GB')} ${about.plays === 1 ? 'play' : 'plays'}` : null,
-].filter(Boolean);
+].filter((f): f is string | { text: string; href: string } => Boolean(f));
 ---
 
 <section class="collective" aria-labelledby="collective-heading">
   <h2 id="collective-heading">Together</h2>
-  <p class="facts tabular">{facts.join(' · ')}</p>
+  <p class="facts tabular">
+    {
+      facts.map((f, i) => (
+        <>
+          {i > 0 && ' · '}
+          {typeof f === 'string' ? f : <a href={f.href}>{f.text}</a>}
+        </>
+      ))
+    }
+  </p>
 
-  <dl class="members">
+  <dl class="pairs members">
     {
       about.members.map((m) => (
         <div>
@@ -99,17 +111,6 @@ const facts = [
   }
 
   /* Each member and what they did, names lined up in one column. */
-  .members {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: var(--space-3) var(--space-5);
-    margin: 0;
-  }
-
-  .members > div {
-    display: contents;
-  }
-
   dt a {
     font-weight: 650;
     text-decoration: none;

@@ -192,6 +192,10 @@ const links = [
         <label for="merge-other" class="visually-hidden">The duplicate</label>
         <input class="input" id="merge-other" name="other" list="artist-names" placeholder="The duplicate" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" />
         <button class="button" type="submit">Merge into {artist.name}</button>
+        <label class="keep-name">
+          <input type="checkbox" name="keep_name" />
+          <span>Its credits keep its name (GSP, Sir Robert Bryson Hall II), linked here</span>
+        </label>
       </form>
     </section>
 
@@ -397,6 +401,15 @@ const links = [
   .inline .input {
     flex: 1 1 12rem;
     width: auto;
+  }
+
+  .keep-name {
+    display: flex;
+    flex-basis: 100%;
+    align-items: baseline;
+    gap: var(--space-2);
+    color: var(--text-muted);
+    font-size: var(--step--1);
   }
 
   .pictures {

@@ -275,6 +275,31 @@ h1 {
   z-index: 1;
 }
 
+/*
+ * Label | value pairs (a member and what they did, "Citizen of" and where):
+ * a <dl class="pairs"> of <div><dt/><dd/></div>, every value starting on
+ * one line however long the labels. A long label wraps rather than
+ * squeezing the values.
+ */
+.pairs {
+  display: grid;
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
+  gap: var(--space-3) var(--space-5);
+  margin: 0;
+}
+
+.pairs > div {
+  display: contents;
+}
+
+.pairs dt {
+  color: var(--text-muted);
+}
+
+.pairs dd {
+  margin: 0;
+}
+
 .visually-hidden {
   position: absolute !important;
   width: 1px;

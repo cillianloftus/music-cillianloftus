@@ -436,30 +436,45 @@ export async function artistGenres(artistId: string, limit = 6): Promise<ArtistG
   return byLibrary(`artist-genres:v1:${artistId}:${limit}`, null, () => findArtistGenres(artistId, limit));
 }
 
+/**
+ * The genres of a collective's songs together (Glory Sound Prep has none
+ * under its own name), by the same rule as an artist's.
+ */
+export async function songsGenres(key: string, ids: string[], limit = 6): Promise<ArtistGenre[]> {
+  if (ids.length === 0) return [];
+  return byLibrary(`songs-genres:v1:${key}:${limit}`, null, () =>
+    countGenres(`SELECT value AS entity_id FROM json_each(?1)`, JSON.stringify(ids), limit),
+  );
+}
+
 async function findArtistGenres(artistId: string, limit: number): Promise<ArtistGenre[]> {
-  // v_recording_genre's rule, driven from this artist's credits and counted
-  // here: a track's own tags (manual ones winning) if it has any, otherwise
-  // its albums'. Through the view it was 158,000 rows read for an artist
-  // with 2,000 tracks; as two plain reads, about 27,000.
+  return countGenres(
+    `SELECT entity_id FROM artist_credit WHERE artist_id = ?1 AND entity_type = 'recording' AND role = 'primary'`,
+    artistId,
+    limit,
+  );
+}
+
+/** Genres over a set of songs (songs: a SELECT of entity_id, bound to ?1). */
+async function countGenres(songs: string, bound: string, limit: number): Promise<ArtistGenre[]> {
+  // v_recording_genre's rule, driven from the songs and counted here: a
+  // track's own tags (manual ones winning) if it has any, otherwise its
+  // albums'. Through the view it was 158,000 rows read for an artist with
+  // 2,000 tracks; as two plain reads, about 27,000.
   const [count, own, inherited] = await env.DB.batch([
-    env.DB.prepare(
-      `SELECT count(DISTINCT entity_id) AS n FROM artist_credit
-       WHERE artist_id = ?1 AND entity_type = 'recording' AND role = 'primary'`,
-    ).bind(artistId),
+    env.DB.prepare(`SELECT count(DISTINCT entity_id) AS n FROM (${songs})`).bind(bound),
     env.DB.prepare(
       `SELECT DISTINCT t.entity_id AS recording_id, t.genre_id, t.source = 'manual' AS manual
-       FROM artist_credit c
-       JOIN genre_tag t ON t.entity_type = 'recording' AND t.entity_id = c.entity_id
-       WHERE c.artist_id = ?1 AND c.entity_type = 'recording' AND c.role = 'primary'`,
-    ).bind(artistId),
+       FROM (${songs}) c
+       JOIN genre_tag t ON t.entity_type = 'recording' AND t.entity_id = c.entity_id`,
+    ).bind(bound),
     env.DB.prepare(
       `SELECT DISTINCT tr.recording_id, rg.genre_id
-       FROM artist_credit c
+       FROM (${songs}) c
        JOIN track tr ON tr.recording_id = c.entity_id
        JOIN release r ON r.id = tr.release_id
-       JOIN v_release_group_genre rg ON rg.release_group_id = r.release_group_id
-       WHERE c.artist_id = ?1 AND c.entity_type = 'recording' AND c.role = 'primary'`,
-    ).bind(artistId),
+       JOIN v_release_group_genre rg ON rg.release_group_id = r.release_group_id`,
+    ).bind(bound),
   ]);
   const total = (count?.results[0] as { n: number } | undefined)?.n ?? 0;
   const ownRows = (own?.results ?? []) as { recording_id: string; genre_id: string; manual: number }[];

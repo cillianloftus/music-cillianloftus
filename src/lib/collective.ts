@@ -51,7 +51,9 @@ export async function collectiveSongIds(groupId: string): Promise<string[]> {
               coalesce(r.first_release_date,
                        (SELECT min(x.date) FROM track t JOIN release x ON x.id = t.release_id WHERE t.recording_id = r.id)) AS released
        FROM everyone e JOIN recording r ON r.id = e.id
-       WHERE NOT EXISTS (SELECT 1 FROM artist_credit g WHERE g.entity_type = 'recording' AND g.entity_id = r.id AND g.artist_id = ?1)
+       -- Songs under the group's own name are its own; a credit in some
+       -- other role (GSP producing Fall in Line) leaves them together songs.
+       WHERE NOT EXISTS (SELECT 1 FROM artist_credit g WHERE g.entity_type = 'recording' AND g.entity_id = r.id AND g.artist_id = ?1 AND g.role = 'primary')
      )
      SELECT d.id FROM dated d, span s
      WHERE (SELECT count(*) FROM members) >= 2
