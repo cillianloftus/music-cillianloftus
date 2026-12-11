@@ -88,9 +88,9 @@ if (typeof window !== 'undefined') window.__makeUploads = uploads;
  * handed up when this page is in the shell's frame, or here, this page
  * becoming the shell.
  */
-export function uploadInBackground(files: LocalAudio[], label: string): void {
+export async function uploadInBackground(files: LocalAudio[], label: string): Promise<void> {
   const top = shellAbove() as (Window & typeof globalThis) | null;
-  const there = top?.__makeUploads?.();
+  const there = top ? (top.__makeUploads?.() ?? (await loadInto(top))) : null;
   if (top && there) {
     // Made the shell's own: this page (and its files) go when the frame moves on.
     const own = files.map((f) => ({ ...f, file: new top.File([f.file], f.file.name, { type: f.file.type, lastModified: f.file.lastModified }) }));
@@ -99,6 +99,26 @@ export function uploadInBackground(files: LocalAudio[], label: string): void {
   }
   uploads().start(files, label);
   becomeShell();
+}
+
+/**
+ * A shell opened before this code existed (the player's, from an older
+ * visit) has no uploader: this module is loaded into it, so the upload
+ * still runs there. Without that it ran in the frame, and leaving the page
+ * stopped it (11 Dec). Answers the shell's uploader, or null.
+ */
+async function loadInto(top: Window & typeof globalThis): Promise<Uploads | null> {
+  try {
+    const script = top.document.createElement('script');
+    script.type = 'module';
+    // Its own copy, run afresh even where a copy was loaded before and lost.
+    script.src = `${import.meta.url}${import.meta.url.includes('?') ? '&' : '?'}into-shell=${Date.now()}`;
+    top.document.head.appendChild(script);
+    for (let i = 0; i < 50 && !top.__makeUploads; i++) await new Promise((r) => setTimeout(r, 100));
+    return top.__makeUploads?.() ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** What is uploading now, wherever it runs (for a page opened mid-upload). */

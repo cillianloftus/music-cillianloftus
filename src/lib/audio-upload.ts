@@ -3,7 +3,9 @@
  * matched to its song (POST /api/write/audio/match, by checksum first, so
  * a file just catalogued is found at once), then those not yet uploaded
  * are sent to the private store (PUT /api/write/audio/upload), two at a
- * time. Browser-only; nothing here touches the database directly.
+ * time; one over 100 MB, a Worker's limit for one request, in 50 MB parts
+ * (/api/write/audio/parts). Browser-only; nothing here touches the
+ * database directly.
  */
 
 import { MAX_AUDIO_BYTES } from './audio-limits';
@@ -36,6 +38,42 @@ export interface UploadReport {
 }
 
 type Match = { path: string; recordingId: string | null; uploaded: boolean; measured?: boolean };
+
+/** Larger than this is left on the device: 2 GB, far past any song or set. */
+const MAX_PARTED_BYTES = 2 * 1024 ** 3;
+
+/**
+ * A file over 100 MB, in parts: started, sent 50 MB at a time (each part
+ * tried twice), joined. A part that will not go gives the upload up, its
+ * parts thrown away, so the next try starts clean.
+ */
+async function uploadInParts(file: File, params: URLSearchParams, lufs: number | null): Promise<boolean> {
+  const start = await fetch(`/api/write/audio/parts?step=start&${params}`, { method: 'POST' }).catch(() => null);
+  if (!start?.ok) return false;
+  const { fileId, key, uploadId, partBytes } = (await start.json()) as { fileId: string; key: string; uploadId: string; partBytes: number };
+  const parts: { partNumber: number; etag: string }[] = [];
+  const at = new URLSearchParams({ step: 'part', key, uploadId });
+  for (let offset = 0, partNumber = 1; offset < file.size; offset += partBytes, partNumber++) {
+    const chunk = file.slice(offset, Math.min(file.size, offset + partBytes));
+    at.set('part', String(partNumber));
+    let etag: string | null = null;
+    for (let attempt = 0; attempt < 2 && !etag; attempt++) {
+      const res = await fetch(`/api/write/audio/parts?${at}`, { method: 'PUT', body: chunk }).catch(() => null);
+      if (res?.ok) etag = ((await res.json()) as { etag: string }).etag;
+    }
+    if (!etag) {
+      await fetch('/api/write/audio/parts?step=abort', { method: 'POST', body: JSON.stringify({ key, uploadId }) }).catch(() => null);
+      return false;
+    }
+    parts.push({ partNumber, etag });
+  }
+  const done = await fetch('/api/write/audio/parts?step=finish', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ fileId, key, uploadId, size: file.size, parts, lufs: lufs ?? undefined }),
+  }).catch(() => null);
+  return Boolean(done?.ok);
+}
 
 export async function uploadAudio(files: LocalAudio[], progress: (done: number, total: number) => void): Promise<UploadReport> {
   const report: UploadReport = { uploaded: 0, already: 0, failed: 0, tooBig: 0, unmatched: [] };
@@ -75,7 +113,7 @@ export async function uploadAudio(files: LocalAudio[], progress: (done: number, 
       report.already++;
       if (!m.measured) unmeasured.push(local);
     }
-    else if (local.file.size > MAX_AUDIO_BYTES) report.tooBig++;
+    else if (local.file.size > MAX_PARTED_BYTES) report.tooBig++;
     else queue.push({ local, recordingId: m.recordingId });
   }
 
@@ -89,8 +127,11 @@ export async function uploadAudio(files: LocalAudio[], progress: (done: number, 
       // How loud it is, so the player can level it with Spotify's songs.
       const lufs = await measureLoudness(local.file);
       if (lufs !== null) params.set('lufs', String(lufs));
-      const res = await fetch(`/api/write/audio/upload?${params}`, { method: 'PUT', body: local.file }).catch(() => null);
-      if (res?.ok) report.uploaded++;
+      const ok =
+        local.file.size > MAX_AUDIO_BYTES
+          ? await uploadInParts(local.file, params, lufs)
+          : Boolean((await fetch(`/api/write/audio/upload?${params}`, { method: 'PUT', body: local.file }).catch(() => null))?.ok);
+      if (ok) report.uploaded++;
       else report.failed++;
       progress(++done, total);
     }
@@ -122,7 +163,7 @@ export function describeUpload(r: UploadReport): string {
     r.uploaded ? `${r.uploaded} ${r.uploaded === 1 ? 'file' : 'files'} uploaded` : '',
     r.already ? `${r.already} already uploaded` : '',
     r.failed ? `${r.failed} failed (import the folder again to retry them)` : '',
-    r.tooBig ? `${r.tooBig} over 100 MB left on this device` : '',
+    r.tooBig ? `${r.tooBig} over 2 GB left on this device` : '',
     r.unmatched.length ? `${r.unmatched.length} not uploaded yet: their album is still importing, so import the folder again once it is done` : '',
   ].filter(Boolean);
   if (parts.length === 0) return 'No audio to upload.';

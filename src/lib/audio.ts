@@ -216,6 +216,54 @@ export async function storeAudio(input: {
   return id;
 }
 
+/**
+ * A file over a Worker's 100 MB request limit goes up in parts (R2's
+ * multipart upload): started here (its catalogue row, as storeAudio makes),
+ * each part sent on its own (PART_BYTES, the last smaller), then joined.
+ * Cove City's 142 MB Adult Swim could not be uploaded before (11 Dec).
+ */
+export const PART_BYTES = 50 * 1024 * 1024;
+
+export async function startAudioParts(input: { recordingId: string; path: string; format: AudioFormat; checksum: string | null }): Promise<{ fileId: string; key: string; uploadId: string }> {
+  const row = await env.DB.prepare(
+    `INSERT INTO file (id, recording_id, path, format, checksum) VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT (path) DO UPDATE SET recording_id = excluded.recording_id, format = excluded.format, checksum = excluded.checksum
+     RETURNING id`,
+  )
+    .bind(crypto.randomUUID(), input.recordingId, input.path, input.format, input.checksum)
+    .first<{ id: string }>();
+  const fileId = row!.id;
+  const key = `audio/${fileId}.${input.format}`;
+  const upload = await env.AUDIO_STORE.createMultipartUpload(key, { httpMetadata: { contentType: AUDIO_FORMATS[input.format] } });
+  return { fileId, key, uploadId: upload.uploadId };
+}
+
+/** One part (numbered from 1), its bytes streamed through: answers its etag for the join. */
+export async function putAudioPart(key: string, uploadId: string, part: number, size: number, body: ReadableStream): Promise<string> {
+  const upload = env.AUDIO_STORE.resumeMultipartUpload(key, uploadId);
+  if (typeof FixedLengthStream === 'undefined') return (await upload.uploadPart(part, body)).etag;
+  const sized = new FixedLengthStream(size);
+  const piping = body.pipeTo(sized.writable);
+  const uploaded = await upload.uploadPart(part, sized.readable);
+  await piping;
+  return uploaded.etag;
+}
+
+/** The parts joined into the file, and its row marked uploaded. */
+export async function finishAudioParts(input: { fileId: string; key: string; uploadId: string; size: number; parts: { partNumber: number; etag: string }[] }): Promise<void> {
+  const known = await env.DB.prepare(`SELECT 1 AS yes FROM file WHERE id = ? AND ? = 'audio/' || id || '.' || format`).bind(input.fileId, input.key).first();
+  if (!known) throw new Error('That upload is not one of these files.');
+  await env.AUDIO_STORE.resumeMultipartUpload(input.key, input.uploadId).complete(input.parts);
+  await env.DB.prepare(`UPDATE file SET audio_key = ?1, audio_bytes = ?2, uploaded_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?3`)
+    .bind(input.key, input.size, input.fileId)
+    .run();
+}
+
+/** A parted upload given up on: its parts go. */
+export async function abortAudioParts(key: string, uploadId: string): Promise<void> {
+  await env.AUDIO_STORE.resumeMultipartUpload(key, uploadId).abort();
+}
+
 export interface PlayableTrack {
   /** Your uploaded file, which plays in the browser; or, with none, */
   fileId: string | null;
