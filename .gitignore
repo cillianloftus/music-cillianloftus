@@ -28,3 +28,4 @@ pnpm-debug.log*
 
 *.md
 scripts/.mb-genre-relations.progress.json
+.claude/worktrees/
