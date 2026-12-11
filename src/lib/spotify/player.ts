@@ -136,22 +136,34 @@ export type Origin = 'phone' | 'computer';
 
 const KIND: Record<Origin, string> = { phone: 'Smartphone', computer: 'Computer' };
 
-type Device = { id: string | null; type: string; is_active: boolean; is_restricted: boolean };
+export type Device = { id: string | null; type: string; is_active: boolean; is_restricted: boolean };
+
+/** Devices for one person: a phone, a computer, a tablet. Never chosen for you: a TV, a speaker, a car. */
+const PERSONAL = new Set(['Smartphone', 'Computer', 'Tablet']);
 
 /**
  * The device to play on: one like the one the command came from (a tap on
- * the phone plays on the phone), else the active one, else a phone, else
- * whatever Spotify lists first.
+ * the phone plays on the phone), else a phone, computer or tablet of yours
+ * (the active one first). Never the living room TV or a speaker unless you
+ * are already playing there (target leaves music playing where it is):
+ * Spotify lists those all day, and starting on them unasked woke the TV
+ * (11 Dec). With no device of your own open, it says to open Spotify.
  */
-async function someDevice(client: SpotifyClient, from?: Origin): Promise<string> {
-  const { devices } = await client.get<{ devices: Device[] }>('/me/player/devices');
-  const usable = devices.filter((d) => d.id && !d.is_restricted);
-  console.log('Spotify devices', JSON.stringify(devices.map((d) => ({ type: d.type, active: d.is_active, restricted: d.is_restricted }))));
-  const pick =
+export function pickDevice(devices: Device[], from?: Origin): Device | null {
+  const usable = devices.filter((d) => d.id && !d.is_restricted && PERSONAL.has(d.type));
+  return (
     (from && usable.find((d) => d.type === KIND[from])) ??
     usable.find((d) => d.is_active) ??
     usable.find((d) => d.type === 'Smartphone') ??
-    usable[0];
+    usable[0] ??
+    null
+  );
+}
+
+async function someDevice(client: SpotifyClient, from?: Origin): Promise<string> {
+  const { devices } = await client.get<{ devices: Device[] }>('/me/player/devices');
+  console.log('Spotify devices', JSON.stringify(devices.map((d) => ({ type: d.type, active: d.is_active, restricted: d.is_restricted }))));
+  const pick = pickDevice(devices, from);
   if (!pick) throw new PlayerError('Open Spotify on your phone or computer first, so there is somewhere to play.', 'no-device');
   return pick.id!;
 }

@@ -1094,7 +1094,8 @@ export class LocalPlayer {
   }
 }
 
-const HABITS = 'local-player:spotify';
+// v2: a device remembered by v1 may be the living room TV (11 Dec), so v1's is forgotten.
+const HABITS = 'local-player:spotify:v2';
 
 /** What this device has learnt about Spotify: how long a start takes to be heard, and where it plays. */
 function spotifyHabits(): { latency: Record<string, number>; device: string | null } {

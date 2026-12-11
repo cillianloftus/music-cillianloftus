@@ -132,3 +132,14 @@ describe('now playing', () => {
     await expect(control(fakeClient(new SpotifyError('no device', 404), []).client, { action: 'play' })).rejects.toBeInstanceOf(PlayerError);
   });
 });
+
+describe('the device a start goes to', () => {
+  const d = (type: string, is_active = false) => ({ id: `${type}-1`, type, is_active, is_restricted: false });
+  it('is never the TV or a speaker on its own (11 Dec)', async () => {
+    const { pickDevice } = await import('./player');
+    expect(pickDevice([d('TV', true), d('Speaker')], 'phone')).toBeNull();
+    expect(pickDevice([d('TV', true), d('Smartphone')], 'computer')?.type).toBe('Smartphone');
+    expect(pickDevice([d('Computer'), d('Smartphone')], 'phone')?.type).toBe('Smartphone');
+    expect(pickDevice([d('TV', true), d('Computer', true), d('Smartphone')], 'computer')?.type).toBe('Computer');
+  });
+});
