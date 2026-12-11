@@ -97,6 +97,32 @@ function listParam(values: unknown[], p: Params): string {
 function creditCondition(spec: EntitySpec, field: Field, op: Condition['op'], value: unknown, p: Params): string {
   const scope = field.credit!.deep ? spec.deepCredit : spec.ownCredit;
   const roles = field.credit!.roles.map((role) => `'${role}'`).join(', ');
+  const role = roles ? ` AND c.role IN (${roles})` : '';
+  const credited = (match: string) => `EXISTS (
+    SELECT 1 FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+    WHERE ${scope}${role} AND ${match})`;
+  // From the artists' side where the entity can (fields.ts creditedIds).
+  if (spec.creditedIds) {
+    const among = (match: () => string) => `e.id IN (${spec.creditedIds!(() => `${match()}${role}`, field.credit!.deep)})`;
+    const named = (name: unknown) => () => `a.name = ${p.add(name)} COLLATE NOCASE`;
+    const anyOf = () => `lower(a.name) IN (SELECT lower(value) FROM json_each(${p.add(JSON.stringify(value))}))`;
+    switch (op) {
+      case 'all':
+        return `(${(value as string[]).map((name) => among(named(name))).join(' AND ')})`;
+      case 'eq':
+        return among(named(value));
+      case 'contains':
+        return among(() => `instr(lower(a.name), lower(${p.add(value)})) > 0`);
+      case 'in':
+        return among(anyOf);
+      default: // not_in
+        return `NOT ${among(anyOf)}`;
+    }
+  }
+  // Every name credited: one test a name, all of them true.
+  if (op === 'all') {
+    return `(${(value as string[]).map((name) => credited(`a.name = ${p.add(name)} COLLATE NOCASE`)).join(' AND ')})`;
+  }
   let match: string;
   switch (op) {
     case 'eq':
@@ -108,9 +134,7 @@ function creditCondition(spec: EntitySpec, field: Field, op: Condition['op'], va
     default: // in, not_in
       match = `lower(a.name) IN (SELECT lower(value) FROM json_each(${p.add(JSON.stringify(value))}))`;
   }
-  const exists = `EXISTS (
-    SELECT 1 FROM artist_credit c JOIN artist a ON a.id = c.artist_id
-    WHERE ${scope} AND c.role IN (${roles}) AND ${match})`;
+  const exists = credited(match);
   return op === 'not_in' ? `NOT ${exists}` : exists;
 }
 

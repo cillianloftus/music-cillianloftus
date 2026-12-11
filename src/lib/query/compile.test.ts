@@ -132,6 +132,12 @@ describe('credits', () => {
     const ids = run(tracks({ field: 'artist', op: 'not_in', value: ['Xavier'] }));
     expect(ids).toEqual(['c1']);
   });
+
+  it('credited "all" wants every name, in any role (one the artist, one the producer)', () => {
+    expect(run(tracks({ field: 'credited', op: 'all', value: ['Xavier', 'pat producer'] }))).toEqual(['b2']);
+    expect(run(tracks({ field: 'credited', op: 'all', value: ['Xavier', 'Yolanda'] }))).toEqual([]);
+    expect(run({ entity: 'release_group', where: { field: 'credited', op: 'all', value: ['Xavier', 'Pat Producer'] } })).toEqual(['rg-b']);
+  });
 });
 
 describe('grouping', () => {

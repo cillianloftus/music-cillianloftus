@@ -78,7 +78,7 @@ function checkValue(field: Field, op: Op, value: unknown): string | null {
     if (!Array.isArray(value) || value.length !== 2) return 'between takes [low, high]';
     return one(value[0]) ?? one(value[1]);
   }
-  if (op === 'in' || op === 'not_in') {
+  if (op === 'in' || op === 'not_in' || op === 'all') {
     if (!Array.isArray(value) || value.length === 0 || value.length > 50) return `${op} takes a list of 1 to 50 values`;
     for (const v of value) {
       const error = one(v);

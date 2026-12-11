@@ -18,7 +18,7 @@ import { env } from 'cloudflare:workers';
 import { normaliseName } from '../text';
 import { ENTITIES, OPS_BY_TYPE, type Entity } from './fields';
 import { LIMIT_MAX, LIMIT_PER_GROUP_MAX, definitionSchema, describeIssues, type Definition, type Where } from './schema';
-import { artistNames, genreNames } from './vocabulary';
+import { artistNames, genreNames, knownArtistNames } from './vocabulary';
 
 export interface Message {
   role: 'system' | 'user' | 'assistant';
@@ -81,7 +81,7 @@ Shape:
  "group"?: {"by": string, "limit_per_group": 1-${LIMIT_PER_GROUP_MAX}, "sort"?: [...]},
  "collapse_by_work"?: boolean,
  "limit"?: 1-${LIMIT_MAX}}
-Condition: {"field": string, "op": string, "value"?: ...}. "between" takes [low, high]; "in"/"not_in" take a list; is_null/is_not_null take no value.
+Condition: {"field": string, "op": string, "value"?: ...}. "between" takes [low, high]; "in"/"not_in"/"all" take a list; is_null/is_not_null take no value.
 
 Fields:
 ${schemaGuide()}
@@ -94,7 +94,8 @@ Rules:
 - "top 5 tracks from each of my top 10 artists" uses group {"by": "artist", "limit_per_group": 5}.
 - Dates are "YYYY", "YYYY-MM" or "YYYY-MM-DD". "the 90s" is between ["1990", "1999"]. "since 2015" is gte "2015". Today is ${today}.
 - For a genre use op "in_tree" so subgenres count.
-- artist, producer, writer, featured, remixer, engineer, performer take artist names.
+- artist, producer, writer, featured, remixer, engineer, performer, credited take artist names.
+- "credited" is any role at all. Songs or albums several people all worked on, made together, or are all on use credited with op "all" and every name: "every song Jon Bellion, Mark Williams and Raul Cubina worked on" is {"entity": "recording", "where": {"field": "credited", "op": "all", "value": ["Jon Bellion", "Mark Williams", "Raul Cubina"]}}. "in" means any one of them.
 - Set collapse_by_work false only when asked for versions, remixes or covers of songs.
 - Use only names below for artists and genres, choosing the closest when the request misspells one (it may be a voice transcript).
 - When a current definition is given and the request amends it ("make it thirty", "only albums before 2015", "drop the genre"), change only that and keep everything else. When the request is plainly a new question, answer it from scratch.
@@ -164,6 +165,20 @@ export function snapNames(definition: Definition, vocabulary: Vocabulary): { def
   return { definition: definition.where ? { ...definition, where: walk(definition.where) } : definition, snaps };
 }
 
+/** Every artist name a definition's credit conditions give. */
+export function creditNames(definition: Definition): string[] {
+  const fields = ENTITIES[definition.entity].fields;
+  const names: string[] = [];
+  const walk = (node: Where) => {
+    if ('and' in node) return node.and.forEach(walk);
+    if ('or' in node) return node.or.forEach(walk);
+    if (fields[node.field]?.type !== 'credit') return;
+    for (const v of Array.isArray(node.value) ? node.value : [node.value]) if (typeof v === 'string') names.push(v);
+  };
+  if (definition.where) walk(definition.where);
+  return names;
+}
+
 export class InterpretError extends Error {
   constructor(
     message: string,
@@ -208,6 +223,25 @@ function parseJson(text: string): unknown {
   }
 }
 
+/** Keys that hold one value, never a list (a condition's value may be either). */
+const SCALAR_KEYS = new Set(['entity', 'field', 'op', 'dir', 'by', 'limit', 'limit_per_group', 'collapse_by_work']);
+
+/**
+ * A one-item list where one value belongs, unwrapped: in JSON mode the
+ * model took to writing {"entity": ["release_group"]} (11 Dec), and every
+ * question failed. Everything else is left for the schema to judge.
+ */
+export function unwrapScalars(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(unwrapScalars);
+  if (!node || typeof node !== 'object') return node;
+  return Object.fromEntries(
+    Object.entries(node).map(([key, value]) => [
+      key,
+      SCALAR_KEYS.has(key) && Array.isArray(value) && value.length === 1 ? unwrapScalars(value[0]) : unwrapScalars(value),
+    ]),
+  );
+}
+
 export async function interpret(
   utterance: string,
   current: Definition | null,
@@ -234,20 +268,25 @@ export async function interpret(
   ];
 
   let errors: string[] = [];
+  let lastReply = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     const reply = await interpreter.complete(messages);
-    const candidate = parseJson(reply);
+    const candidate = unwrapScalars(parseJson(reply));
     const parsed = definitionSchema.safeParse(candidate);
     if (parsed.success) {
-      const result = snapNames(parsed.data, vocabulary);
+      // A name the library has exactly stays as it is, offered to the model or not.
+      const known = options.vocabulary ? [] : await knownArtistNames(creditNames(parsed.data));
+      const result = snapNames(parsed.data, known.length ? { ...vocabulary, artists: [...vocabulary.artists, ...known] } : vocabulary);
       await env.CACHE.put(key, JSON.stringify(result), { expirationTtl: CACHE_TTL });
       return { ...result, cached: false };
     }
     errors = candidate === undefined ? ['The reply was not JSON.'] : describeIssues(parsed.error);
+    lastReply = reply;
     messages.push(
       { role: 'assistant', content: reply },
       { role: 'user', content: `That is not valid:\n${errors.join('\n')}\nReply with the corrected JSON object only.` },
     );
   }
-  throw new InterpretError('That could not be turned into a query. Try rephrasing, or build it with the filters below.', errors);
+  // The model's last reply goes with the reasons, for the server log (api/query.ts).
+  throw new InterpretError('That could not be turned into a query. Try rephrasing, or build it with the filters below.', [...errors, `reply: ${lastReply.slice(0, 400)}`]);
 }

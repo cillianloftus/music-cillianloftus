@@ -36,6 +36,7 @@ export const POST: APIRoute = async ({ request, redirect }) => {
   } catch (error) {
     const message = error instanceof InterpretError ? error.message : 'The interpreter is unavailable right now. The filters still work.';
     if (!(error instanceof InterpretError)) console.error('Interpretation failed', error);
+    else console.warn('Not interpreted', JSON.stringify({ utterance: utterance.slice(0, 200), why: error.details }));
     return back({ ...(encoded ? { d: encoded } : {}), ask_error: message });
   }
 };

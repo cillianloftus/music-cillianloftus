@@ -26,6 +26,8 @@ export type Op =
   | 'lte'
   | 'in'
   | 'not_in'
+  /** Credits only: every one of the names is credited (a song all three worked on). */
+  | 'all'
   | 'contains'
   | 'in_tree'
   | 'is_null'
@@ -39,7 +41,7 @@ export const OPS_BY_TYPE: Record<FieldType, readonly Op[]> = {
   enum: ['eq', 'neq', 'in', 'not_in', 'is_null', 'is_not_null'],
   boolean: ['eq'],
   genre: ['in_tree', 'eq', 'in'],
-  credit: ['eq', 'contains', 'in', 'not_in'],
+  credit: ['eq', 'contains', 'in', 'all', 'not_in'],
 };
 
 export interface Field {
@@ -49,7 +51,7 @@ export interface Field {
   sql?: string;
   sortable: boolean;
   values?: readonly string[];
-  /** For credit fields: which roles, and whether to look through to tracks. */
+  /** For credit fields: which roles (none: any role at all), and whether to look through to tracks. */
   credit?: { roles: readonly CreditRole[]; deep: boolean };
   description?: string;
 }
@@ -75,6 +77,15 @@ export interface EntitySpec {
   ownCredit?: string;
   /** As ownCredit, but also its editions and the recordings on its standard edition. */
   deepCredit?: string;
+  /**
+   * The ids of this entity credited to the matching artists (`a`, credits `c`
+   * already narrowed by role; built afresh at each use, adding its
+   * parameters in place), found from the artists' side: one artist's
+   * credits through the artist index, not every row's credits per row. With
+   * deep, as deepCredit: editions and standard-edition tracks count too.
+   * 11 Dec: "albums Logic and 6ix made together" reset D1 on CPU time the other way.
+   */
+  creditedIds?: (where: () => string, deep: boolean) => string;
   /**
    * Predicate matching this entity to a set of genres. `genres()` returns
    * SQL for the genre ids, adding its parameters each time it is called, so
@@ -127,6 +138,15 @@ const CREDIT_FIELDS: Record<string, Field> = {
   remixer: { label: 'Remixer', type: 'credit', sortable: false, credit: { roles: ['remixer'], deep: true } },
   engineer: { label: 'Engineer', type: 'credit', sortable: false, credit: { roles: ['engineer', 'mixer'], deep: true } },
   performer: { label: 'Performer', type: 'credit', sortable: false, credit: { roles: ['performer'], deep: true } },
+  // Any credit at all: artist, writer, producer, player, engineer (11 Dec: "every song
+  // Jon Bellion, Mark Williams and Raul Cubina worked on" is credited, all, those three).
+  credited: {
+    label: 'Anyone credited',
+    type: 'credit',
+    sortable: false,
+    credit: { roles: [], deep: true },
+    description: 'any role at all: artist, featured, writer, producer, player, engineer',
+  },
 };
 
 const RELEASE_GROUP_TYPES = ['album', 'ep', 'single', 'compilation', 'mixtape', 'soundtrack', 'live'] as const;
@@ -150,6 +170,7 @@ export const ENTITIES: Record<Entity, EntitySpec> = {
     },
     ownCredit: `c.entity_type = 'recording' AND c.entity_id = e.id`,
     deepCredit: `c.entity_type = 'recording' AND c.entity_id = e.id`,
+    creditedIds: (where) => `SELECT c.entity_id FROM artist a JOIN artist_credit c ON c.artist_id = a.id WHERE c.entity_type = 'recording' AND ${where()}`,
     // The genre's tracks once, not the genre view per track (see recordingsInGenres).
     genre: (genres) => `e.id IN (${recordingsInGenres(genres)})`,
     work: 'e.work_id',
@@ -223,6 +244,17 @@ export const ENTITIES: Record<Entity, EntitySpec> = {
       FROM rel_all s
       JOIN release_group e ON e.id = s.release_group_id`,
     ownCredit: `c.entity_type = 'release_group' AND c.entity_id = e.id`,
+    creditedIds: (where, deep) => {
+      const own = `SELECT c.entity_id FROM artist a JOIN artist_credit c ON c.artist_id = a.id WHERE c.entity_type = 'release_group' AND ${where()}`;
+      if (!deep) return own;
+      return `${own}
+        UNION SELECT x.release_group_id FROM artist a JOIN artist_credit c ON c.artist_id = a.id JOIN release x ON x.id = c.entity_id
+              WHERE c.entity_type = 'release' AND ${where()}
+        UNION SELECT cc.release_group_id FROM artist a JOIN artist_credit c ON c.artist_id = a.id
+              JOIN track t ON t.recording_id = c.entity_id
+              JOIN v_release_group_canonical cc ON cc.release_id = t.release_id
+              WHERE c.entity_type = 'recording' AND ${where()}`;
+    },
     deepCredit: `(
       (c.entity_type = 'release_group' AND c.entity_id = e.id)
       OR (c.entity_type = 'release' AND c.entity_id IN (SELECT id FROM release WHERE release_group_id = e.id))

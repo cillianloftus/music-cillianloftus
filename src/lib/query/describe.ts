@@ -40,6 +40,7 @@ export function describeCondition(entity: Entity, c: Condition): string {
     case 'between': return `${name} ${(v as unknown[])[0]}–${(v as unknown[])[1]}`;
     case 'in': return `${name}: ${list(v as unknown[])}`;
     case 'not_in': return `${name} not ${list(v as unknown[])}`;
+    case 'all': return `${name}: all of ${list(v as unknown[])}`;
     case 'contains': return `${name} contains “${v}”`;
     case 'is_null': return `No ${name.toLowerCase()}`;
     case 'is_not_null': return `Has ${name.toLowerCase()}`;

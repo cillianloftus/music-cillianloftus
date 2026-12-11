@@ -104,6 +104,7 @@ export const OP_LABELS: Record<Op, string> = {
   between: 'between',
   in: 'is any of',
   not_in: 'is none of',
+  all: 'includes all of',
   contains: 'contains',
   in_tree: 'is or is under',
   is_null: 'is empty',
@@ -160,7 +161,7 @@ export function conditionFromForm(
 
   let parsed: unknown;
   if (typedOp === 'between') parsed = [convert(value), convert(valueTo)];
-  else if (typedOp === 'in' || typedOp === 'not_in') parsed = list(value).map(convert);
+  else if (typedOp === 'in' || typedOp === 'not_in' || typedOp === 'all') parsed = list(value).map(convert);
   else parsed = convert(value);
 
   const empty = (v: unknown) => v === '' || (typeof v === 'number' && Number.isNaN(v));
