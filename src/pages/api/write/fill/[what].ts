@@ -8,6 +8,7 @@ import { fillArtistsFromWiki } from '../../../../lib/sources/wikipedia';
 import { lookForImages } from '../../../../lib/release-images';
 import { deriveAlbumGenres } from '../../../../lib/genres';
 import { foldStrandedSongs } from '../../../../lib/editions';
+import { removeCleanEditions } from '../../../../lib/clean';
 import { fillDescriptorsLibrary } from '../../../../lib/descriptor-sources';
 
 /**
@@ -34,6 +35,8 @@ const FILLS: Record<string, () => Promise<{ left: number }>> = {
   'album-genres': async () => ({ derived: await deriveAlbumGenres(), left: 0 }),
   // Songs left on no album by a removed edition, folded into their twin on one.
   stranded: () => foldStrandedSongs(),
+  // Clean editions swapped for the edition as released (clean.ts).
+  clean: () => removeCleanEditions(),
   // Type and Mood for albums already here, rated ones first.
   descriptors: () => fillDescriptorsLibrary({ budgetMs: 25_000 }),
 };

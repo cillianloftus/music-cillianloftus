@@ -39,6 +39,8 @@ export interface SpotifyTrackFound {
   id: string;
   name: string;
   artists: { name: string }[];
+  /** Spotify marks the explicit track; its clean twin on a clean edition is false. */
+  explicit?: boolean;
   album: { id: string; name: string; album_type: string; release_date?: string; artists: { name: string }[] };
 }
 
@@ -46,7 +48,8 @@ export interface SpotifyTrackFound {
  * The album to import for a listened track, from Spotify's candidates: the
  * same title (with or without "feat."), by the same artist, on a release of
  * that artist's own (never a various-artists compilation), an album before
- * a single, the earliest of those (the original, not a reissue).
+ * a single, the explicit before a clean edition (clean.ts), the earliest
+ * of those (the original, not a reissue).
  */
 export function pickAlbum(want: { artist_key: string; title_key: string }, items: SpotifyTrackFound[]): SpotifyTrackFound['album'] | null {
   const byArtist = (names: { name: string }[]) => names.some((a) => normaliseName(a.name) === want.artist_key || artistKey(a.name) === want.artist_key);
@@ -54,7 +57,7 @@ export function pickAlbum(want: { artist_key: string; title_key: string }, items
     (t) => t.album && t.album.album_type !== 'compilation' && titleKey(t.name) === want.title_key && byArtist(t.artists) && byArtist(t.album.artists ?? []),
   );
   const rank = (t: SpotifyTrackFound) => (t.album.album_type === 'album' ? 0 : 1);
-  fits.sort((a, b) => rank(a) - rank(b) || (a.album.release_date ?? '9999').localeCompare(b.album.release_date ?? '9999'));
+  fits.sort((a, b) => rank(a) - rank(b) || Number(b.explicit ?? false) - Number(a.explicit ?? false) || (a.album.release_date ?? '9999').localeCompare(b.album.release_date ?? '9999'));
   return fits[0]?.album ?? null;
 }
 

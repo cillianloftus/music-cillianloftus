@@ -72,3 +72,11 @@ describe('matchTrack and soundtrack titles', () => {
     expect(withoutSource('Message From the Stars - Remix')).toBe('Message From the Stars - Remix');
   });
 });
+
+describe('a played song on a clean and an explicit edition', () => {
+  it('imports the explicit edition (clean.ts)', () => {
+    const clean = { ...track('HUMBLE.', 'Kendrick Lamar', { id: 'damn-clean', release_date: '2017-04-14' }), explicit: false };
+    const explicit = { ...track('HUMBLE.', 'Kendrick Lamar', { id: 'damn', release_date: '2017-04-14' }), explicit: true };
+    expect(pickAlbum({ artist_key: 'kendrick lamar', title_key: 'humble' }, [clean, explicit])?.id).toBe('damn');
+  });
+});

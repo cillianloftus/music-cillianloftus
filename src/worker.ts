@@ -29,6 +29,7 @@ import { rebuildAllInheritedScores } from './lib/inherited';
 import { lookForNewReleases } from './lib/new-releases';
 import { artistSuggestions } from './lib/artist-suggestions';
 import { fillDescriptorsLibrary } from './lib/descriptor-sources';
+import { removeCleanEditions } from './lib/clean';
 
 /**
  * Checks the library against MusicBrainz's official releases a little at a
@@ -129,6 +130,7 @@ export default {
             // Worked out now, so the first page of the day does not wait on Last.fm.
             ['Artists to bring in', () => artistSuggestions(12)],
             ['Type and Mood from MusicBrainz and Wikidata', () => fillDescriptorsLibrary({ budgetMs: 60_000 })],
+            ['Clean editions swapped for the explicit', () => removeCleanEditions({ budgetMs: 60_000 })],
             // Listens of tracks imported since they were heard join their recordings.
             ['Listens matched to the catalogue', async () => rematchListens(await catalogueIndex())],
             // Planner statistics kept current as the library grows. Without

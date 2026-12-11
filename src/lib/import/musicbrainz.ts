@@ -2,6 +2,7 @@
  * Builds an ImportPlan from MusicBrainz.
  */
 
+import { isCleanRelease } from '../clean';
 import { isEditionTitle } from '../editions';
 import { parsePartialDate } from '../dates';
 import { browseReleases, getRelease, getReleaseGroup } from '../musicbrainz/client';
@@ -33,8 +34,13 @@ import type {
 /** Fetch whatever the target names and turn it into a plan. */
 export async function planFromMusicBrainz(target: MbTarget): Promise<ImportPlan> {
   if (target.entity === 'release') {
-    const release = await getRelease(target.mbid);
+    let release = await getRelease(target.mbid);
     const group = await getReleaseGroup(release['release-group'].id);
+    // A clean edition asked for by name: the album's edition as released in its place, when there is one.
+    if (isCleanRelease(release)) {
+      const chosen = chooseRelease(await browseReleases(group.id));
+      if (chosen && !isCleanRelease(chosen)) release = await getRelease(chosen.id);
+    }
     return buildPlan(release, group);
   }
 
@@ -63,7 +69,8 @@ export function trackCount(release: MbReleaseSummary): number {
  * Which edition to import when given only the album: the standard original.
  * Other editions can be imported later and attach to the same group.
  *
- *   1. official releases first
+ *   1. official releases first, and never a clean edition while another
+ *      will do (clean.ts: Cillian keeps none)
  *   2. a plainly titled edition before a "Deluxe" or "Special Edition"
  *      (src/lib/editions.ts, as v_release_group_canonical does)
  *   3. earliest date
@@ -77,6 +84,7 @@ export function chooseRelease(releases: MbReleaseSummary[]): MbReleaseSummary | 
   const ranked = [...releases].sort(
     (a, b) =>
       Number(b.status === 'Official') - Number(a.status === 'Official') ||
+      Number(isCleanRelease(a)) - Number(isCleanRelease(b)) ||
       Number(isEditionTitle(a.title)) - Number(isEditionTitle(b.title)) ||
       rankDate(a.date).localeCompare(rankDate(b.date)) ||
       (trackCount(a) || Infinity) - (trackCount(b) || Infinity) ||
