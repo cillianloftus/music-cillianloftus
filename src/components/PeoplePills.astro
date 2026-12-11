@@ -25,15 +25,15 @@ const { people, label } = Astro.props;
 <ul class="people" role="list" aria-label={label}>
   {
     people.map((p) => (
-      <li title={p.title}>
+      <li class:list={[{ 'link-host': Boolean(p.href) }]} title={p.title}>
         {p.href ? (
           p.external ? (
-            <a href={p.href} rel="external noopener" target="_blank">
+            <a class="link-whole" href={p.href} rel="external noopener" target="_blank">
               {p.name}
               <span class="visually-hidden"> (opens in a new tab)</span>
             </a>
           ) : (
-            <a href={p.href}>{p.name}</a>
+            <a class="link-whole" href={p.href}>{p.name}</a>
           )
         ) : (
           <span class="name">{p.name}</span>
@@ -55,6 +55,7 @@ const { people, label } = Astro.props;
   }
 
   li {
+    --link-radius: 999px;
     display: inline-flex;
     max-width: 100%;
     align-items: baseline;

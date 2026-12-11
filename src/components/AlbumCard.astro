@@ -17,7 +17,7 @@ const Heading = level === 2 ? 'h2' : 'h3';
 const year = yearOf(album.first_release_date);
 ---
 
-<article class="card album-card">
+<article class="card album-card link-host">
   <CoverArt
     artKey={album.art_key}
     title={album.title}
@@ -26,7 +26,7 @@ const year = yearOf(album.first_release_date);
     tag={(album.type as string) === 'demo' ? 'Demo' : null}
   />
   <div class="meta">
-    <Heading class="title"><a href={`/album/${album.id}`}>{album.title}</a></Heading>
+    <Heading class="title"><a class="link-whole" href={`/album/${album.id}`}>{album.title}</a></Heading>
     <p class="artist"><CreditLine credits={album.credits} /></p>
     <p class="detail">
       {year && <span>{year}</span>}
@@ -85,21 +85,9 @@ const year = yearOf(album.first_release_date);
     text-decoration: none;
   }
 
-  /* The whole card is the link target; the heading carries the name. */
-  .title a::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: var(--radius-m);
-  }
-
-  .title a:focus-visible {
-    outline: none;
-  }
-
-  .title a:focus-visible::after {
-    outline: 3px solid var(--focus);
-    outline-offset: 4px;
+  /* The whole card is the link (global .link-host), its focus ring rounded to the card. */
+  .card {
+    --link-radius: var(--radius-m);
   }
 
   .card:hover .title a {

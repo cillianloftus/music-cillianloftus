@@ -240,6 +240,41 @@ h1 {
   }
 }
 
+/*
+ * The whole of a card, row or pill is its link, not only its words:
+ * .link-host on the thing, .link-whole on its one main link, whose
+ * ::after stretches over all of it. Other links and buttons inside stay
+ * on top and keep working. --link-radius rounds the focus ring to the shape.
+ */
+.link-host {
+  position: relative;
+}
+
+.link-whole::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--link-radius, 0);
+}
+
+.link-whole:focus-visible {
+  outline: none;
+}
+
+.link-whole:focus-visible::after {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.link-host:hover .link-whole {
+  text-decoration: underline;
+}
+
+.link-host :is(a, button, input, select, summary, label):not(.link-whole) {
+  position: relative;
+  z-index: 1;
+}
+
 .visually-hidden {
   position: absolute !important;
   width: 1px;

@@ -30,7 +30,7 @@ interface Props {
 const { href, title, hiddenTitle, artKey = null, artTitle, rank, score = null, ranked = false, scoreSize = 'm' } = Astro.props;
 ---
 
-<li class:list={['media-row', { 'has-rank': rank !== undefined, 'has-aside': Astro.slots.has('aside') }]}>
+<li class:list={['media-row', 'link-host', { 'has-rank': rank !== undefined, 'has-aside': Astro.slots.has('aside') }]}>
   {
     rank !== undefined && (
       <span class="rank tabular" aria-hidden="true">
@@ -42,7 +42,7 @@ const { href, title, hiddenTitle, artKey = null, artTitle, rank, score = null, r
     <CoverArt artKey={artKey} title={artTitle ?? title} sizes="3rem" />
   </span>
   <span class="row-text">
-    <a class="row-title" href={href}>
+    <a class="row-title link-whole" href={href}>
       {title}
       {hiddenTitle && <span class="visually-hidden">{hiddenTitle}</span>}
     </a>
@@ -128,6 +128,8 @@ const { href, title, hiddenTitle, artKey = null, artTitle, rank, score = null, r
     text-decoration: none;
   }
 
+  /* Anywhere on the row is its link (global .link-host). */
+  .media-row:hover .row-title,
   .row-title:hover {
     text-decoration: underline;
   }
