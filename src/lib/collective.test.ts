@@ -1,0 +1,47 @@
+import { env } from 'cloudflare:workers';
+import type { DatabaseSync } from 'node:sqlite';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { d1 } from '../test/d1';
+import { migratedDb, seedLibrary } from '../test/db';
+import { collectiveSongs, togetherHeading } from './collective';
+
+let db: DatabaseSync;
+
+beforeEach(() => {
+  db = migratedDb();
+  seedLibrary(db);
+  (env as { DB: D1Database }).DB = d1(db);
+  // A collective of Xavier and Pat, credited on nothing itself, active 2015 to 2016.
+  db.prepare(`INSERT INTO artist (id, name, sort_name, source, kind, begin_date, begin_precision, end_date, end_precision) VALUES ('gsp', 'The Prep', 'Prep, The', 'manual', 'group', '2015', 'year', '2016', 'year')`).run();
+  db.prepare(`INSERT INTO artist_link (artist_id, other_id, kind, source) VALUES ('art-x', 'gsp', 'member_of', 'manual'), ('art-p', 'gsp', 'member_of', 'manual')`).run();
+  // Pat produced a1 (Album A, 2015) and b1 (Album B, 2020); Xavier is the artist on both.
+  db.prepare(`INSERT INTO artist_credit (id, entity_type, entity_id, artist_id, role, position) VALUES ('cp1', 'recording', 'a1', 'art-p', 'producer', 1), ('cp2', 'recording', 'b1', 'art-p', 'producer', 1)`).run();
+  db.prepare(`UPDATE recording SET first_release_date = '2015-03-02', date_precision = 'day' WHERE id = 'a1'`).run();
+  db.prepare(`UPDATE recording SET first_release_date = '2020', date_precision = 'year' WHERE id = 'b1'`).run();
+});
+
+const songs = async () => (await collectiveSongs('gsp', 'u-owner')).map((t) => t.id);
+
+describe('a collective’s songs', () => {
+  it('are those every member is credited on, any role, while it was active', async () => {
+    expect(await songs()).toEqual(['a1']);
+  });
+
+  it('follow its dates when they change', async () => {
+    db.prepare(`UPDATE artist SET end_date = NULL, end_precision = 'unknown' WHERE id = 'gsp'`).run();
+    // b2 (Album B, 2020) was produced by Pat already (the seed), and comes in with b1.
+    expect(await songs()).toEqual(['a1', 'b1', 'b2']);
+    db.prepare(`UPDATE artist SET begin_date = '2016' WHERE id = 'gsp'`).run();
+    expect(await songs()).toEqual(['b1', 'b2']);
+  });
+
+  it('leave out what is credited to the group itself', async () => {
+    db.prepare(`INSERT INTO artist_credit (id, entity_type, entity_id, artist_id, role, position) VALUES ('cg', 'recording', 'a1', 'gsp', 'primary', 2)`).run();
+    expect(await songs()).toEqual([]);
+  });
+
+  it('are headed for how many made them', () => {
+    expect(togetherHeading(3)).toBe('Songs by all three');
+    expect(togetherHeading(2)).toBe('Songs by both');
+  });
+});
