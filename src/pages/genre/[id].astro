@@ -80,6 +80,19 @@ const list = (items: string[]) =>
       <p class="facts">
         {genre.tracks} {genre.tracks === 1 ? 'track' : 'tracks'} · {genre.albums} {genre.albums === 1 ? 'album' : 'albums'}
       </p>
+      {/* What the genre is, from Wikipedia (genre-about.ts), credited and linked. */}
+      {
+        genre.description && (
+          <div class="about">
+            <p>{genre.description}</p>
+            {genre.descriptionUrl && (
+              <p class="source">
+                <a href={genre.descriptionUrl} rel="noopener" target="_blank">From Wikipedia</a>
+              </p>
+            )}
+          </div>
+        )
+      }
       {
         Astro.locals.user && (
           <details class="rename">
@@ -447,6 +460,22 @@ const list = (items: string[]) =>
   .rename .hint {
     margin-top: var(--space-1);
     color: var(--text-muted);
+    font-size: var(--step--1);
+  }
+
+  .about {
+    max-width: 62ch;
+    margin-block: var(--space-3) var(--space-2);
+  }
+
+  .about p {
+    margin: 0;
+    color: var(--text-muted);
+    line-height: 1.6;
+  }
+
+  .about .source {
+    margin-top: var(--space-1);
     font-size: var(--step--1);
   }
 </style>

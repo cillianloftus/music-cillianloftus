@@ -31,6 +31,7 @@ import { artistSuggestions } from './lib/artist-suggestions';
 import { fillDescriptorsLibrary } from './lib/descriptor-sources';
 import { removeCleanEditions } from './lib/clean';
 import { fillStandInArt } from './lib/stand-in-art';
+import { fillGenreAbout } from './lib/genre-about';
 
 /**
  * Checks the library against MusicBrainz's official releases a little at a
@@ -133,6 +134,7 @@ export default {
             ['Type and Mood from MusicBrainz and Wikidata', () => fillDescriptorsLibrary({ budgetMs: 60_000 })],
             ['Clean editions swapped for the explicit', () => removeCleanEditions({ budgetMs: 60_000 })],
             ['Stand-in covers for what has none', () => fillStandInArt({ budgetMs: 60_000 })],
+            ['Genre descriptions from Wikipedia', () => fillGenreAbout({ budgetMs: 60_000 })],
             // Listens of tracks imported since they were heard join their recordings.
             ['Listens matched to the catalogue', async () => rematchListens(await catalogueIndex())],
             // Planner statistics kept current as the library grows. Without

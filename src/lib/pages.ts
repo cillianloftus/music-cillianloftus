@@ -190,6 +190,9 @@ export interface GenreDetail {
   tracksBeneath: number;
   /** Tagged with this genre itself, not one beneath it. */
   tracksDirect: number;
+  /** What it is, from Wikipedia (genre-about.ts), and the article. */
+  description: string | null;
+  descriptionUrl: string | null;
 }
 
 /**
@@ -202,7 +205,9 @@ const treeOf = (deep: boolean) =>
     : `WITH tree(id) AS (SELECT ?1)`;
 
 export async function genreDetail(id: string, deep = false): Promise<GenreDetail | null> {
-  const genre = await env.DB.prepare(`SELECT id, name FROM genre WHERE id = ?`).bind(id).first<{ id: string; name: string }>();
+  const genre = await env.DB.prepare(`SELECT id, name, description, description_url FROM genre WHERE id = ?`)
+    .bind(id)
+    .first<{ id: string; name: string; description: string | null; description_url: string | null }>();
   if (!genre) return null;
   const [ancestors, children, parents] = await env.DB.batch([
     env.DB.prepare(
@@ -235,7 +240,10 @@ export async function genreDetail(id: string, deep = false): Promise<GenreDetail
     .map((c) => ({ ...c, tracks: trackCounts[c.id] ?? 0 }))
     .sort((a, b) => b.tracks - a.tracks || a.name.localeCompare(b.name));
   return {
-    ...genre,
+    id: genre.id,
+    name: genre.name,
+    description: genre.description,
+    descriptionUrl: genre.description_url,
     ancestors: ancestors!.results as { id: string; name: string }[],
     children: childRows,
     parents: (parents!.results as { id: string; name: string; primary: number }[]).map((p) => ({ ...p, primary: p.primary === 1 })),
