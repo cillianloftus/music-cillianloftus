@@ -206,6 +206,14 @@ describe('albums already in the library', () => {
 });
 
 describe('importing', () => {
+  it('shelves a folder tagged as demos as Demos', async () => {
+    const demos = tape.map((f) => ({ ...f, releaseType: 'demo', path: f.path.replace('Tape', 'Demos') }));
+    const [outcome] = await importFiles({ root: '', files: demos });
+    const id = outcome!.href!.replace('/album/', '');
+    const { releaseGroup } = await import('../catalogue');
+    expect((await releaseGroup(id, null))!.type).toBe('demo');
+  });
+
   it('writes the album, credits and a file row per track', async () => {
     const [outcome] = await importFiles({ root: 'D:\\Music\\', files: tape });
     expect(outcome).toMatchObject({ status: 'added', title: 'Tape', tracks: 2 });

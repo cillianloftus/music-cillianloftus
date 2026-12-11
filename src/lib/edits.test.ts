@@ -50,6 +50,15 @@ describe('editAlbum', () => {
     expect((await releaseGroup('rg-a', 'u-owner'))!.type).toBe('album');
   });
 
+  it('makes an album demos, and from holiday to demos, one at a time', async () => {
+    const { releaseGroup } = await import('./catalogue');
+    await editAlbum('u-owner', 'rg-a', album({ type: 'holiday' }));
+    await editAlbum('u-owner', 'rg-a', album({ type: 'demo' }));
+    expect((await releaseGroup('rg-a', 'u-owner'))!.type).toBe('demo');
+    expect(db.prepare(`SELECT count(*) AS n FROM album_holiday`).get()).toEqual({ n: 0 });
+    expect(db.prepare(`SELECT type FROM release_group WHERE id = 'rg-a'`).get()).toEqual({ type: 'album' });
+  });
+
   it('only accepts one of the album’s own editions as its standard', async () => {
     await expect(editAlbum('u-owner', 'rg-a', album({ preferred_release_id: 'r-b' }))).rejects.toBeInstanceOf(EditError);
     await editAlbum('u-owner', 'rg-a', album({ preferred_release_id: 'r-a-deluxe' }));

@@ -28,6 +28,7 @@ const TYPE_LABELS: Record<string, string> = {
   soundtrack: 'Soundtrack',
   live: 'Live album',
   holiday: 'Holiday',
+  demo: 'Demos',
 };
 
 export function typeLabel(type: string): string {

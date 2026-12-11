@@ -438,6 +438,8 @@ export async function importFiles(input: z.input<typeof filesPayload>): Promise<
     }
 
     const written = await writePlan(buildFilesPlan(album));
+    // Tagged as demos (RELEASETYPE=demo): an album underneath, shelved as Demos (0091).
+    if (/\bdemos?\b/.test(album.releaseType ?? '')) await env.DB.prepare(`INSERT INTO album_demo (release_group_id) VALUES (?) ON CONFLICT DO NOTHING`).bind(written.releaseGroupId).run();
     await attachFiles(written.releaseId, files);
     outcomes.push({ ...base, status: 'added', href: `/album/${written.releaseGroupId}`, note: album.notes.join(' ') || null });
   }

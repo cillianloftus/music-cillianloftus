@@ -22,7 +22,7 @@ const partialDate = z
 export const albumEdit = z.object({
   title: z.string().trim().min(1, 'An album needs a title.').max(300),
   /** 'holiday' is an album listed in album_holiday (0086), not a type of its own in the table. */
-  type: z.enum(['album', 'ep', 'single', 'compilation', 'mixtape', 'soundtrack', 'live', 'holiday']),
+  type: z.enum(['album', 'ep', 'single', 'compilation', 'mixtape', 'soundtrack', 'live', 'holiday', 'demo']),
   status: z.enum(['announced', 'released', 'cancelled']),
   date: partialDate,
   availability: z.enum(['', 'for_sale', 'unpurchasable', 'unreleased']),
@@ -100,13 +100,16 @@ export async function editAlbum(userId: string, id: string, input: z.infer<typeo
     );
 
   if (input.title !== current.title) set('title', input.title);
-  const type = input.type === 'holiday' ? 'album' : input.type;
+  // Holiday (0086) and demos (0091): albums underneath, each listed in its own table.
+  const type = input.type === 'holiday' || input.type === 'demo' ? 'album' : input.type;
   if (type !== current.type) set('type', type);
-  statements.push(
-    input.type === 'holiday'
-      ? db.prepare(`INSERT INTO album_holiday (release_group_id) VALUES (?) ON CONFLICT DO NOTHING`).bind(id)
-      : db.prepare(`DELETE FROM album_holiday WHERE release_group_id = ?`).bind(id),
-  );
+  for (const [kind, table] of [['holiday', 'album_holiday'], ['demo', 'album_demo']] as const) {
+    statements.push(
+      input.type === kind
+        ? db.prepare(`INSERT INTO ${table} (release_group_id) VALUES (?) ON CONFLICT DO NOTHING`).bind(id)
+        : db.prepare(`DELETE FROM ${table} WHERE release_group_id = ?`).bind(id),
+    );
+  }
   if (input.status !== current.status) set('status', input.status);
   const availability = input.availability || null;
   if (availability !== current.availability) set('availability', availability);
