@@ -61,11 +61,14 @@ export async function albumScores(userId: string | null): Promise<AlbumScores> {
   if (!userId) return {};
   // (Not 'album-scores': standing.ts keeps its own list under that name.)
   // By the scores stamp, not the library's: an import changes no score.
-  return byScores('album-score-map:v6', userId, async () => {
+  return byScores('album-score-map:v7', userId, async () => {
     const [{ results }, { results: detailed }] = await Promise.all([
       env.DB.prepare(
         `SELECT s.release_group_id AS id, s.quality_score AS quality, s.personal_score AS personal,
-                s.rated_track_count AS rated, s.track_count AS tracks, g.type, g.first_release_date AS released
+                s.rated_track_count AS rated, s.track_count AS tracks, g.first_release_date AS released,
+                -- Holiday and Demo albums (0086, 0091) rank on their own, not among albums.
+                CASE WHEN EXISTS (SELECT 1 FROM album_holiday h WHERE h.release_group_id = g.id) THEN 'holiday'
+                     WHEN EXISTS (SELECT 1 FROM album_demo d WHERE d.release_group_id = g.id) THEN 'demo' ELSE g.type END AS type
          FROM v_release_score s JOIN release_group g ON g.id = s.release_group_id
          WHERE s.user_id = ?1`,
       )

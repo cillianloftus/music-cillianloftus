@@ -699,6 +699,8 @@ export async function shelfOfKind(viewerId: string | null, kind: ShelfKind, sort
      FROM release_group g ${SUMMARY_JOINS}
      WHERE g.type IN (SELECT value FROM json_each(?2))
        AND (coalesce(g.official, 1) = 1 OR g.keep_unofficial = 1)
+       -- Holiday and Demo albums are albums underneath, but not on the albums shelf.
+       AND NOT EXISTS (SELECT 1 FROM album_holiday h WHERE h.release_group_id = g.id) AND NOT EXISTS (SELECT 1 FROM album_demo d WHERE d.release_group_id = g.id)
      ORDER BY ${SHELF_ORDER[sort]}`,
   )
     .bind(viewerId, json(SHELF_TYPES[kind]))

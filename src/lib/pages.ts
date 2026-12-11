@@ -259,6 +259,7 @@ export async function genreAlbums(id: string, viewerId: string | null, limit = 2
        FROM v_release_group_genre vg
        JOIN release_group g ON g.id = vg.release_group_id
        WHERE vg.genre_id IN (SELECT id FROM tree) AND g.type IN ('album', 'mixtape', 'ep')
+         AND NOT EXISTS (SELECT 1 FROM album_holiday h WHERE h.release_group_id = g.id) AND NOT EXISTS (SELECT 1 FROM album_demo d WHERE d.release_group_id = g.id)
        ORDER BY g.first_release_date DESC`,
     )
       .bind(id)

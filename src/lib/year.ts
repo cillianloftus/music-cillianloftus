@@ -66,7 +66,9 @@ export async function yearInReview(userId: string, year: number): Promise<YearRe
     env.DB.prepare(
       // The year's albums; their scores come from albumScores, below.
       `SELECT g.id FROM release_group g
-       WHERE g.first_release_date >= ?1 AND g.first_release_date < ?2 AND g.type IN ('album', 'mixtape', 'ep')`,
+       WHERE g.first_release_date >= ?1 AND g.first_release_date < ?2 AND g.type IN ('album', 'mixtape', 'ep')
+         AND NOT EXISTS (SELECT 1 FROM album_holiday h WHERE h.release_group_id = g.id)
+         AND NOT EXISTS (SELECT 1 FROM album_demo d WHERE d.release_group_id = g.id)`,
     ).bind(from, to),
     env.DB.prepare(
       `WITH firsts AS (
