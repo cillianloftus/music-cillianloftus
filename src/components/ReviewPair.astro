@@ -101,7 +101,7 @@ const sides = [
 ];
 ---
 
-<li class="item pair" id={`a-${a.id}`} data-pair data-title={c.a.title} data-verdict={c.verdict} data-sure={c.sure && suggested ? suggested : undefined}>
+<li class="item pair" id={`a-${a.id}`} data-pair data-entity={a.entity_type} data-title={c.a.title} data-verdict={c.verdict} data-sure={c.sure && suggested ? suggested : undefined}>
   <header class="top">
     <p class="question">
       {question}
@@ -136,7 +136,7 @@ const sides = [
   <div class="sides">
     {
       sides.map(({ s, letter, other }) => (
-        <section class="side" aria-label={`${letter}: ${s.title}`}>
+        <section class="side" aria-label={`${letter}: ${s.title}`} data-side data-title={s.title} data-artist={s.artist ?? undefined} data-ms={s.lengthMs ?? undefined}>
           <a class="art" href={s.href} tabindex="-1" aria-hidden="true">
             {picture(s) ? <img src={picture(s)!} alt="" width="96" height="96" loading="lazy" /> : <CoverArt artKey={s.art} title={s.title} sizes="6rem" />}
             <span class="letter">{letter}</span>
@@ -157,6 +157,16 @@ const sides = [
       ))
     }
   </div>
+
+  {
+    a.entity_type === 'recording' && (
+      <div class="lyrics" data-lyrics hidden>
+        <p class="lyrics-label">First lines</p>
+        <p class="lyrics-side" data-lyrics-side />
+        <p class="lyrics-side" data-lyrics-side />
+      </div>
+    )
+  }
 
   <form method="post" action="/api/write/review" class="actions" data-row>
     <input type="hidden" name="id" value={a.id} />
@@ -489,6 +499,28 @@ const sides = [
   .tracks-head {
     font-size: var(--step--1);
     font-weight: 600;
+  }
+
+  .lyrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1) var(--space-3);
+    font-size: var(--step--1);
+  }
+
+  .lyrics-label {
+    grid-column: 1 / -1;
+    color: var(--text-muted);
+  }
+
+  .lyrics-side {
+    font-style: italic;
+    white-space: pre-line;
+  }
+
+  .play:global(.on) {
+    border-color: var(--accent);
+    color: var(--accent);
   }
 
   /* The answers, straight under the two: the facts below are there to look closer. */

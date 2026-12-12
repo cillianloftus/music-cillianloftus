@@ -258,7 +258,8 @@ const SOURCES: Record<string, string> = {
               <span class="bar" aria-hidden="true">
                 <span data-progress-bar></span>
               </span>
-              <p class="keys muted small">Keys: 1, 2, 3 answer · S skips · A and B play</p>
+              <p class="keys muted small">Keys: 1, 2, 3 answer · S skips · U undoes · A and B play</p>
+              <p class="swipe-hint muted small">Swipe a card right for one, left for different.</p>
               <p class="sure-all" data-sure-all hidden>
                 <button class="button button--primary" type="button">Answer the <span data-sure-n class="tabular"></span> sure ones</button>
                 <span class="muted small">Each takes its suggestion: one barcode, one ISRC, or nothing in common. Look over the rest yourself.</span>
@@ -410,6 +411,12 @@ const SOURCES: Record<string, string> = {
               {(queue?.matched ?? 0) - items.length} more after these. The next ones load as you clear this page.
             </p>
           )}
+          <details class="today" data-today hidden>
+            <summary>
+              Today: <span data-today-n class="tabular">0</span> answered
+            </summary>
+            <ol role="list"></ol>
+          </details>
           <p class="toast" data-toast role="status" aria-live="polite"></p>
         </section>
       )
@@ -446,193 +453,9 @@ const SOURCES: Record<string, string> = {
 </Base>
 
 <script>
-  type Reply = { ok: boolean; error?: string; merged?: string; left?: string };
-  const post = async (form: HTMLFormElement, intent: string): Promise<Reply> => {
-    const body = new FormData(form);
-    body.set('intent', intent);
-    const response = await fetch(form.action, { method: 'POST', body, headers: { Accept: 'application/json' } });
-    return (await response.json()) as Reply;
-  };
+  import { postForm as post, wireReview } from '../../lib/client/review';
 
-  const list = document.querySelector<HTMLElement>('[data-items]');
-  const toast = document.querySelector<HTMLElement>('[data-toast]');
-  const progress = document.querySelector<HTMLElement>('[data-progress]');
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  // What each answer did, said briefly as the card goes.
-  const SAID: Record<string, string> = {
-    same: 'Merged',
-    same_identical: 'Made one',
-    link_work: 'Linked as versions',
-    dismiss: 'Kept apart',
-    skip: 'Skipped',
-    refetch_art: 'Looked again',
-  };
-  // A word now and then, as the count goes up.
-  const CHEERS: Record<number, string> = {
-    5: 'Five down.',
-    10: 'Ten. Nicely done.',
-    25: 'Twenty-five today.',
-    50: 'Fifty. The library thanks you.',
-    100: 'A hundred today!',
-  };
-
-  let toastTimer = 0;
-  const say = (text: string, tone: 'ok' | 'error' = 'ok') => {
-    if (!toast) return;
-    toast.textContent = text;
-    toast.dataset.tone = tone;
-    toast.classList.add('shown');
-    clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => toast.classList.remove('shown'), tone === 'error' ? 6000 : 2200);
-  };
-
-  // Today's count, kept on this device.
-  const dayKey = `review-done:${new Date().toISOString().slice(0, 10)}`;
-  let doneToday = Number(localStorage.getItem(dayKey) ?? 0);
-  let left = Number(progress?.dataset.left ?? 0);
-  const startLeft = left + doneToday;
-  const showProgress = () => {
-    if (!progress) return;
-    progress.querySelector('[data-progress-left]')!.textContent = left.toLocaleString('en-GB');
-    const done = progress.querySelector<HTMLElement>('[data-progress-done]')!;
-    done.hidden = doneToday === 0;
-    progress.querySelector('[data-progress-done-n]')!.textContent = doneToday.toLocaleString('en-GB');
-    const bar = progress.querySelector<HTMLElement>('[data-progress-bar]')!;
-    bar.style.width = `${startLeft ? Math.min(100, (doneToday / startLeft) * 100) : 0}%`;
-  };
-  showProgress();
-
-  const tab = document.querySelector<HTMLElement>('.kinds a[aria-current="page"] .n');
-  const answered = new Set<string>();
-  const current = () => list?.firstElementChild as HTMLElement | null;
-  const markCurrent = () => {
-    for (const card of list?.children ?? []) card.classList.toggle('current', card === list!.firstElementChild);
-  };
-  markCurrent();
-
-  // More cards in place of a reload: the page again, less what is already here or answered.
-  let loading: Promise<void> | null = null;
-  const loadMore = () =>
-    (loading ??= (async () => {
-      try {
-        const html = await (await fetch(location.href, { headers: { accept: 'text/html' } })).text();
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        const here = new Set([...(list?.children ?? [])].map((c) => c.id));
-        for (const card of doc.querySelectorAll<HTMLElement>('[data-items] > li')) {
-          if (here.has(card.id) || answered.has(card.id)) continue;
-          list?.appendChild(document.importNode(card, true));
-        }
-        markCurrent();
-      } finally {
-        loading = null;
-      }
-    })());
-
-  const answer = async (form: HTMLFormElement, intent: string) => {
-    const card = form.closest('li')!;
-    const buttons = [...form.querySelectorAll('button')];
-    for (const b of buttons) b.disabled = true;
-    let result: Reply;
-    try {
-      result = await post(form, intent);
-    } catch {
-      result = { ok: false, error: 'Could not reach the site. Try again.' };
-    }
-    if (!result.ok) {
-      say(result.error ?? 'That did not work.', 'error');
-      for (const b of buttons) b.disabled = false;
-      return;
-    }
-    answered.add(card.id);
-    const title = card.dataset.title;
-    if (intent !== 'skip') {
-      doneToday += 1;
-      left = Math.max(0, left - 1);
-      localStorage.setItem(dayKey, String(doneToday));
-      if (tab) tab.textContent = String(Math.max(0, Number(tab.textContent) - 1));
-    }
-    showProgress();
-    const cheer = intent !== 'skip' ? CHEERS[doneToday] : undefined;
-    say(cheer ?? `${SAID[intent] ?? 'Done'}${title ? `: ${title}` : ''}.`);
-
-    // Away it goes: kept together up, kept apart aside, skipped down.
-    if (!reduced) {
-      card.classList.add('leaving', `leaving--${intent === 'dismiss' ? 'apart' : intent === 'skip' ? 'skip' : 'one'}`);
-      await new Promise((r) => setTimeout(r, 220));
-    }
-    card.remove();
-    markCurrent();
-    const next = current();
-    if (next) {
-      next.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' });
-      next.querySelector<HTMLButtonElement>('.button--primary, button')?.focus({ preventScroll: true });
-    }
-    if ((list?.children.length ?? 0) <= 3) {
-      await loadMore();
-      if (list && list.children.length === 0) location.reload();
-    }
-  };
-
-  // Every sure card on the page answered with its suggestion, one after another, as if by hand.
-  const sureAll = document.querySelector<HTMLElement>('[data-sure-all]');
-  const sureCards = () => [...(list?.querySelectorAll<HTMLElement>(':scope > li[data-sure]') ?? [])];
-  const showSure = () => {
-    if (!sureAll) return;
-    const n = sureCards().length;
-    sureAll.hidden = n === 0;
-    sureAll.querySelector('[data-sure-n]')!.textContent = String(n);
-  };
-  showSure();
-  let answering = false;
-  sureAll?.querySelector('button')?.addEventListener('click', async () => {
-    if (answering) return;
-    answering = true;
-    const button = sureAll.querySelector('button')!;
-    button.disabled = true;
-    for (const card of sureCards()) {
-      const form = card.querySelector<HTMLFormElement>('[data-row]');
-      if (form && card.isConnected) await answer(form, card.dataset.sure!);
-    }
-    button.disabled = false;
-    answering = false;
-    showSure();
-  });
-  new MutationObserver(showSure).observe(list ?? document.body, { childList: true });
-
-  // One listener for every card, those loaded later too.
-  list?.addEventListener('submit', (event) => {
-    const form = event.target as HTMLFormElement;
-    if (!form.matches('[data-row]')) return;
-    event.preventDefault();
-    void answer(form, (event.submitter as HTMLButtonElement | null)?.value ?? 'skip');
-  });
-
-  // Keys answer the card at the top: 1, 2, 3 (as the buttons read), S to skip, A and B to play.
-  document.addEventListener('keydown', (event) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
-    const target = event.target as HTMLElement;
-    if (target.closest('input, textarea, select, [contenteditable]')) return;
-    const card = current();
-    const form = card?.querySelector<HTMLFormElement>('[data-row]');
-    if (!card || !form) return;
-    const key = event.key.toLowerCase();
-    if (key === 'a' || key === 'b') {
-      const play = card.querySelector<HTMLAnchorElement>(`[data-play-side="${key}"]`);
-      if (play) {
-        event.preventDefault();
-        play.click();
-      }
-      return;
-    }
-    const choices = [...form.querySelectorAll<HTMLButtonElement>('button:not([value="skip"]), a.button')];
-    const button =
-      key === 's' ? form.querySelector<HTMLButtonElement>('button[value="skip"]') : /^[1-9]$/.test(key) ? choices[Number(key) - 1] : undefined;
-    if (!button || (button as HTMLButtonElement).disabled) return;
-    event.preventDefault();
-    if (button instanceof HTMLAnchorElement) button.click();
-    else void answer(form, button.value);
-  });
+  wireReview();
 
   // Merge every matching pair, a batch at a time, then a fresh page.
   const bulk = document.querySelector<HTMLFormElement>('[data-bulk]');
@@ -915,6 +738,16 @@ const SOURCES: Record<string, string> = {
     display: none;
   }
 
+  .swipe-hint {
+    display: none;
+  }
+
+  @media (pointer: coarse) {
+    .swipe-hint {
+      display: block;
+    }
+  }
+
   .sure-all {
     display: flex;
     flex-wrap: wrap;
@@ -975,6 +808,129 @@ const SOURCES: Record<string, string> = {
       opacity 180ms ease,
       transform 180ms ease;
     pointer-events: none;
+  }
+
+  .toast :global(.toast-undo) {
+    margin-left: var(--space-2);
+    padding: 0 var(--space-2);
+    border: 0;
+    border-radius: 999px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    pointer-events: auto;
+  }
+
+  .toast:global(.shown) {
+    pointer-events: auto;
+  }
+
+  /* A card under the thumb: it leans, and says what letting go will do. */
+  .items > :global(li.pair) {
+    touch-action: pan-y;
+  }
+
+  .items > :global(li.dragging) {
+    position: relative;
+    transition: none;
+  }
+
+  .items > :global(li[data-swipe='one']),
+  .items > :global(li[data-swipe='apart']) {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--swipe-colour) calc(var(--swipe, 0) * 100%), transparent);
+  }
+
+  .items > :global(li[data-swipe='one']) {
+    --swipe-colour: var(--score-high, #4caf50);
+  }
+
+  .items > :global(li[data-swipe='apart']) {
+    --swipe-colour: var(--danger);
+  }
+
+  .items > :global(li[data-swipe-label]:not([data-swipe-label='']).dragging)::after {
+    content: attr(data-swipe-label);
+    position: absolute;
+    top: var(--space-4);
+    right: var(--space-4);
+    padding: var(--space-1) var(--space-3);
+    border-radius: 999px;
+    background: var(--swipe-colour, var(--text));
+    color: var(--bg);
+    font-weight: 800;
+    opacity: var(--swipe, 0);
+  }
+
+  .items > :global(li.finish) {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-6) var(--space-4);
+    border-radius: var(--radius-m);
+    background: color-mix(in srgb, var(--score-high, #4caf50) 12%, var(--surface-1));
+    text-align: center;
+    animation: finish-in 400ms ease;
+  }
+
+  .items :global(.finish-head) {
+    font-size: var(--step-2);
+    font-weight: 800;
+  }
+
+  .items :global(.finish-next) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-2);
+  }
+
+  @keyframes finish-in {
+    from {
+      transform: scale(0.94);
+      opacity: 0;
+    }
+  }
+
+  .today summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .today ol {
+    display: grid;
+    gap: var(--space-1);
+    max-height: 18rem;
+    margin-top: var(--space-2);
+    overflow-y: auto;
+    font-size: var(--step--1);
+  }
+
+  .today :global(li) {
+    display: grid;
+    grid-template-columns: 8.5rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .today :global(.said) {
+    font-weight: 600;
+  }
+
+  .today :global(.said--same),
+  .today :global(.said--same_identical),
+  .today :global(.said--link_work) {
+    color: var(--score-high, #4caf50);
+  }
+
+  .today :global(.said--dismiss) {
+    color: var(--danger);
+  }
+
+  .today :global(.what) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .toast:empty {

@@ -44,6 +44,9 @@ export interface Side {
   artKind: 'cover' | 'picture' | null;
   source: string;
   mbid: string | null;
+  /** For two songs: who it is by and how long, to find its words. */
+  artist?: string | null;
+  lengthMs?: number | null;
 }
 
 export interface TrackRow {
@@ -473,8 +476,8 @@ export async function compareAll(anomalies: Anomaly[]): Promise<Map<string, Comp
         verdict,
         sure,
         reasons,
-        a: side(ra, `/track/${idA}`, cover(idA), 'cover'),
-        b: side(rb, `/track/${idB}`, cover(idB), 'cover'),
+        a: { ...side(ra, `/track/${idA}`, cover(idA), 'cover'), artist: list(ra.artists)[0] ?? null, lengthMs: (ra.length_ms as number | null) ?? null },
+        b: { ...side(rb, `/track/${idB}`, cover(idB), 'cover'), artist: list(rb.artists)[0] ?? null, lengthMs: (rb.length_ms as number | null) ?? null },
         rows: [
           { label: 'By', a: list(ra.artists).join(', '), b: list(rb.artists).join(', ') },
           { label: 'Featuring', a: list(ra.featured).join(', '), b: list(rb.featured).join(', ') },
