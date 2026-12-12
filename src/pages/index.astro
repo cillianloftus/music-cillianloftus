@@ -23,7 +23,7 @@ import { topByType } from '../lib/home';
 import { homeParts } from '../lib/home-parts';
 import { ratingPulse } from '../lib/home-pulse';
 import { hueOf } from '../lib/art/playlist';
-import { byLibrary } from '../lib/library-cache';
+import { byLibrary, byScores } from '../lib/library-cache';
 import { libraryStats, recentRatings } from '../lib/overview';
 import { encodeDefinition } from '../lib/query/builder';
 import { recapFor } from '../lib/recap/load';
@@ -35,17 +35,30 @@ const isOwner = Boolean(Astro.locals.user);
 const today = todayIn();
 // Only what the first screen shows, each kept until the library (or, for
 // the picks, the day) changes. The rest comes as the scroll nears it.
-const [ratings, topAlbum, stats, picksAll, facts, week, setApart] = await Promise.all([
+// Picks, the top album and the library's size move with ratings and the day
+// or hour, not with each album imported: kept by scores (library-cache.ts),
+// so a discography import does not make the top work them out again.
+const hour = new Date().toISOString().slice(0, 13);
+const [ratings, topAlbum, stats, picked, facts, week, setApart] = await Promise.all([
   // Shared with the Recently rated section (HomeSection), which reads the same.
   byLibrary('home:recent-ratings:v1', viewerId, () => recentRatings(viewerId, 30)),
-  byLibrary('home:top-album:v1', viewerId, () => topByType(viewerId, ['album'], 1)),
-  byLibrary('home:stats:v1', viewerId, () => libraryStats(viewerId)),
-  byLibrary(`home:picks:v1:${today}:${isOwner ? 'owner' : 'public'}`, viewerId, () => todayPicks(viewerId, { includeUnrated: isOwner })),
+  byScores('home:top-album:v2', viewerId, () => topByType(viewerId, ['album'], 1)),
+  byScores(`home:stats:v2:${hour}`, viewerId, () => libraryStats(viewerId)),
+  byScores(`home:picks:v2:${today}:${isOwner ? 'owner' : 'public'}`, viewerId, async () => {
+    const all = await todayPicks(viewerId, { includeUnrated: isOwner });
+    // Each pick's artists, so each links to their page.
+    const albumIds = all.filter((p) => ['anniversary', 'unrated', 'month', 'revisit'].includes(p.kind)).map((p) => p.id);
+    const trackIds = all.filter((p) => p.kind === 'favourite').map((p) => p.id);
+    const [albumLines, trackLines] = await Promise.all([artistLines('release_group', albumIds), artistLines('recording', trackIds)]);
+    return { all, lines: [...albumLines, ...trackLines] };
+  }),
   viewerId ? libraryFacts(viewerId) : Promise.resolve([]),
   // The week's listening is yours alone (kept by the recap, recap/load.ts).
   isOwner ? recapFor(Astro.locals.user!.id, 'last-7-days').catch(() => null) : Promise.resolve(null),
   apart(),
 ]);
+const picksAll = picked.all;
+const pickLines = new Map(picked.lines);
 
 // A friend set apart (apart.ts) is never placed beside others: not among today's picks.
 const picks = picksAll.filter((p) =>
@@ -89,11 +102,7 @@ const listening: Listening | null = week
     })()
   : null;
 
-// Artist lines for the picks, so each artist links to their page.
-const pickAlbums = picks.filter((p) => ['anniversary', 'unrated', 'month', 'revisit'].includes(p.kind)).map((p) => p.id);
-const pickTracks = picks.filter((p) => p.kind === 'favourite').map((p) => p.id);
-const [albumLines, trackLines] = await Promise.all([artistLines('release_group', pickAlbums), artistLines('recording', pickTracks)]);
-const pickCredits = (p: Pick) => (p.kind === 'favourite' ? trackLines.get(p.id) : albumLines.get(p.id)) ?? null;
+const pickCredits = (p: Pick) => pickLines.get(p.id) ?? null;
 const todayLabel = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Dublin' }).format(new Date());
 
 /** What a pick is marking, in a few words. */

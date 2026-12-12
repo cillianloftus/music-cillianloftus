@@ -6,7 +6,7 @@
 
 import { env } from 'cloudflare:workers';
 import { albumScores } from './album-scores';
-import { byLibrary } from './library-cache';
+import { byStamp } from './library-cache';
 import { artistLines, type CreditPart } from './catalogue';
 
 export interface LibraryStats {
@@ -18,11 +18,13 @@ export interface LibraryStats {
 }
 
 export async function libraryStats(userId: string | null): Promise<LibraryStats> {
-  // The library's size moves with imports, not ratings: kept for no one.
+  // The library's size moves with imports, not ratings: kept for no one,
+  // and counted at most once an hour (about 200,000 rows a count), where
+  // following the library stamp counted it again after every album imported.
   // Rated albums are the user's album scores. Together these read 45,000
   // rows on every home page after a rating.
   const [size, scores, ratings] = await Promise.all([
-    byLibrary('library-size:v1', null, async () =>
+    byStamp('library-size:v1', new Date().toISOString().slice(0, 13), async () =>
       (await env.DB.prepare(
         `SELECT (SELECT count(*) FROM release_group) AS albums,
                 (SELECT count(*) FROM recording) AS tracks,
