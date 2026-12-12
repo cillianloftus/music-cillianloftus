@@ -54,11 +54,15 @@ const { people, label } = Astro.props;
     list-style: none;
   }
 
+  /* Name and count share a baseline; the line sits in the middle of the
+     pill's tap height (a flex row on baselines sat at the top of it). */
   li {
     --link-radius: 999px;
-    display: inline-flex;
+    display: inline-grid;
+    grid-auto-flow: column;
     max-width: 100%;
     align-items: baseline;
+    align-content: center;
     gap: var(--space-2);
     min-height: var(--target);
     padding: var(--space-2) var(--space-4);
