@@ -79,9 +79,12 @@ const more = findings.slice(show);
 
 <script>
   import { draw } from '../lib/client/rotate';
+  import { onContent } from '../lib/client/on-content';
   // Each visit, a fresh few: weighted to the stronger findings, and away
   // from any shown here in the last fortnight, remembered on this device.
-  for (const box of document.querySelectorAll<HTMLElement>('.findings-box[data-rotate]')) {
+  onContent(() => {
+  for (const box of document.querySelectorAll<HTMLElement>('.findings-box[data-rotate]:not([data-drawn])')) {
+    box.dataset.drawn = '';
     const show = Number(box.dataset.show);
     const first = box.querySelector<HTMLElement>('[data-first]');
     const more = box.querySelector<HTMLElement>('[data-more]');
@@ -102,6 +105,7 @@ const more = findings.slice(show);
     const count = box.querySelector('[data-more-count]');
     if (count) count.textContent = `${rest.length} more`;
   }
+  });
 </script>
 
 <style>

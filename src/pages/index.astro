@@ -1,44 +1,34 @@
 ---
 /**
- * The front page, built to be taken in at a glance and then scrolled for
- * as long as you like. In order: one album up front beside the week's
- * pulse (rated, listened, on repeat, the best new rating); For today; what
- * is waiting to be rated; new music and artists to bring in; what the
- * ratings show; the charts, side by side; the latest ratings by sitting;
- * genres; recently added; and then an endless feed from the library
- * (home-feed.ts), a page at a time as the end comes near.
+ * The front page, opened with the top alone and the rest fetched as the
+ * scroll comes near: one album up front beside the week's pulse (rated,
+ * listened, on repeat, the best new rating) and For today, drawn here;
+ * then each section below (home-parts.ts, /home/<part>) and after them an
+ * endless feed from the library (home-feed.ts, /home-feed), a page at a
+ * time. Opening it works out only what the first screen shows.
  */
 import Base from '../layouts/Base.astro';
 import ActionRow from '../components/ActionRow.astro';
-import AlbumCard from '../components/AlbumCard.astro';
-import ArtistSuggestions from '../components/ArtistSuggestions.astro';
 import Backdrop from '../components/Backdrop.astro';
-import ChartColumn from '../components/ChartColumn.astro';
 import CoverArt from '../components/CoverArt.astro';
 import CreditLine from '../components/CreditLine.astro';
-import EmptyState from '../components/EmptyState.astro';
 import FeedItem from '../components/FeedItem.astro';
-import Findings from '../components/Findings.astro';
-import MediaRow from '../components/MediaRow.astro';
-import NewReleases from '../components/NewReleases.astro';
-import RatingSessions from '../components/RatingSessions.astro';
+import HomeSection from '../components/HomeSection.astro';
 import RowColumns from '../components/RowColumns.astro';
 import Score from '../components/Score.astro';
-import Shelf from '../components/Shelf.astro';
+import SectionHead from '../components/SectionHead.astro';
 import WeekPulse, { type Listening } from '../components/WeekPulse.astro';
 import { apart } from '../lib/apart';
-import { artistSuggestions } from '../lib/artist-suggestions';
 import { ownerId } from '../lib/auth/user';
-import { artistLines, recentReleaseGroups, releaseGroupsByIds, type CreditPart, type ReleaseGroupSummary } from '../lib/catalogue';
+import { artistLines, releaseGroupsByIds, type ReleaseGroupSummary } from '../lib/catalogue';
 import { yearOf } from '../lib/dates';
-import { discover, libraryFacts, mean } from '../lib/discover';
+import { libraryFacts } from '../lib/discover';
 import { formatRelative, typeLabel } from '../lib/format';
-import { inProgress, lovedArtists, lovedGenres, playedNotRated, topByType, topTracks, worthRatingInFull } from '../lib/home';
-import { feedPage } from '../lib/home-feed';
-import { ratingPulse, ratingSessions } from '../lib/home-pulse';
+import { topByType } from '../lib/home';
+import { homeParts } from '../lib/home-parts';
+import { ratingPulse } from '../lib/home-pulse';
 import { hueOf } from '../lib/art/playlist';
 import { byLibrary } from '../lib/library-cache';
-import { waitingReleases } from '../lib/new-releases';
 import { libraryStats, recentRatings } from '../lib/overview';
 import { encodeDefinition } from '../lib/query/builder';
 import { recapFor } from '../lib/recap/load';
@@ -48,49 +38,24 @@ import { ordinal, todayIn, todayPicks, whenText, type Pick } from '../lib/today'
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
 const isOwner = Boolean(Astro.locals.user);
 const today = todayIn();
-// Everything here changes only when the library does (or, for the picks, the
-// day), so it is worked out once per change and kept: a dozen queries that
-// D1 runs one after another, about 0.7s, become one cache read.
-const [[recentAll, top, ratings, stats, picksAll, topSingles, topEps, topMixtapes, favourites, started, artistsLoved, genresLoved, unplayed, inFull], facts, week] = await Promise.all([
-  byLibrary(`home:v4:${today}:${isOwner ? 'owner' : 'public'}`, viewerId, () =>
-    Promise.all([
-      // A few spare, for any set apart (apart.ts) taken out below.
-      recentReleaseGroups(viewerId, 24),
-      topByType(viewerId, ['album'], 10),
-      // Enough to gather into a few sittings (ratingSessions).
-      recentRatings(viewerId, 30),
-      libraryStats(viewerId),
-      todayPicks(viewerId, { includeUnrated: isOwner }),
-      topByType(viewerId, ['single'], 5),
-      topByType(viewerId, ['ep'], 5),
-      topByType(viewerId, ['mixtape'], 5),
-      topTracks(viewerId, 5),
-      isOwner && viewerId ? inProgress(viewerId, 8) : Promise.resolve([]),
-      lovedArtists(viewerId, 5),
-      lovedGenres(viewerId, 12),
-      isOwner && viewerId ? playedNotRated(viewerId, 8) : Promise.resolve([]),
-      isOwner && viewerId ? worthRatingInFull(viewerId, 8) : Promise.resolve([]),
-    ]),
-  ),
+// Only what the first screen shows, each kept until the library (or, for
+// the picks, the day) changes. The rest comes as the scroll nears it.
+const [ratings, topAlbum, stats, picksAll, facts, week, setApart] = await Promise.all([
+  // Shared with the Recently rated section (HomeSection), which reads the same.
+  byLibrary('home:recent-ratings:v1', viewerId, () => recentRatings(viewerId, 30)),
+  byLibrary('home:top-album:v1', viewerId, () => topByType(viewerId, ['album'], 1)),
+  byLibrary('home:stats:v1', viewerId, () => libraryStats(viewerId)),
+  byLibrary(`home:picks:v1:${today}:${isOwner ? 'owner' : 'public'}`, viewerId, () => todayPicks(viewerId, { includeUnrated: isOwner })),
   viewerId ? libraryFacts(viewerId) : Promise.resolve([]),
   // The week's listening is yours alone (kept by the recap, recap/load.ts).
   isOwner ? recapFor(Astro.locals.user!.id, 'last-7-days').catch(() => null) : Promise.resolve(null),
+  apart(),
 ]);
 
-// A friend set apart (apart.ts) is never placed beside others: not in
-// Recently added, not among today's picks.
-const setApart = await apart();
-const recent = recentAll.filter((r) => !setApart.albums.has(r.id)).slice(0, 12);
+// A friend set apart (apart.ts) is never placed beside others: not among today's picks.
 const picks = picksAll.filter((p) =>
   p.kind === 'birthday' || p.kind === 'formed' || p.kind === 'artist' ? !setApart.artists.has(p.id) : p.kind === 'favourite' ? !setApart.recordings.has(p.id) : !setApart.albums.has(p.id),
 );
-
-// Not kept with the rest: a look tonight or a tap on Import changes them, not the library.
-const [newReleases, suggestions] = isOwner ? await Promise.all([waitingReleases(), artistSuggestions(8)]) : [[], []];
-
-// Things the ratings show: the strongest fifteen sent, three shown, a fresh
-// three on every visit (Findings turns them over in the browser).
-const noticed = discover(facts, { limit: 15 });
 
 // The week: from the facts above, and the recap's listening.
 const pulse = ratingPulse(facts);
@@ -110,7 +75,6 @@ const listening: Listening | null = week
       };
     })()
   : null;
-const sessions = ratingSessions(ratings, 4);
 
 // Artist lines for the picks, so each artist links to their page.
 const pickAlbums = picks.filter((p) => ['anniversary', 'unrated', 'month', 'revisit'].includes(p.kind)).map((p) => p.id);
@@ -166,43 +130,9 @@ function pickAction(p: Pick): Action | null {
   return { label: p.spotifyId ? 'Listen on Spotify' : 'Find on Spotify', icon: 'spotify', href: spotifyLink('album', p.spotifyId, `${p.by ?? ''} ${p.title}`), external: true };
 }
 
-/** What is waiting to be rated, as one list: albums half done, songs rated by gut, songs played a lot. */
-const toRate = [
-  ...started.map((s) => ({
-    key: `a${s.album.id}`,
-    href: `/album/${s.album.id}`,
-    title: s.album.title,
-    credits: s.album.credits,
-    artKey: s.album.art_key,
-    line: `${s.rated} of ${s.total} rated`,
-    progress: s.rated / s.total,
-    action: s.nextId ? ({ label: 'Rate the next', icon: 'rate', href: `/edit/rate/recording/${s.nextId}?return_to=/` } as Action) : null,
-  })),
-  ...unplayed.map((t) => ({
-    key: `p${t.id}`,
-    href: `/track/${t.id}`,
-    title: t.title,
-    credits: t.credits,
-    artKey: t.art_key,
-    line: `${t.plays} plays, never rated`,
-    progress: null,
-    action: { label: 'Rate it', icon: 'rate', href: `/edit/rate/recording/${t.id}?return_to=/` } as Action,
-  })),
-  ...inFull.map((t) => ({
-    key: `g${t.id}`,
-    href: `/track/${t.id}`,
-    title: t.title,
-    credits: t.credits,
-    artKey: t.art_key,
-    line: `Gut ${t.gut}${t.plays ? ` · ${t.plays} plays` : ''}: rate in full`,
-    progress: null,
-    action: { label: 'Rate in full', icon: 'rate', href: `/edit/rate/recording/${t.id}?return_to=/` } as Action,
-  })),
-];
-
 // Up front: the album most recently rated 80 or more, else the best there is.
 const lovedRating = ratings.find((r) => r.entity_type === 'release_group' && (r.quality_score ?? 0) >= 80);
-let featured: ReleaseGroupSummary | undefined = top[0];
+let featured: ReleaseGroupSummary | undefined = topAlbum[0];
 let featuredNote: string | null = null;
 let featuredWhen: string | null = null;
 if (lovedRating) {
@@ -211,26 +141,6 @@ if (lovedRating) {
   featuredWhen = lovedRating.rated_at;
 }
 
-const names = (credits: CreditPart[]) =>
-  credits
-    .filter((c) => c.role === 'primary')
-    .map((c) => c.name)
-    .join(', ');
-
-/** The charts, side by side: each kind's top five (shown with two or more). */
-const releaseCharts = [
-  { key: 'singles', heading: 'Singles', items: topSingles },
-  { key: 'eps', heading: 'EPs', items: topEps },
-  { key: 'mixtapes', heading: 'Mixtapes', items: topMixtapes },
-].filter((c) => c.items.length > 1);
-
-// The first page of the endless feed, drawn here so it is there at once
-// (and its cards' styles come with the page); the rest come as asked for.
-const feedSeed = today;
-const feed = feedPage(facts, feedSeed, 0);
-const feedAlbumIds = [...new Set(feed.flatMap((i) => (i.kind === 'album' ? [i.albumId] : i.kind === 'song' && i.fact.albumId ? [i.fact.albumId] : [])))];
-const feedAlbums = new Map((await releaseGroupsByIds(feedAlbumIds, viewerId)).map((a) => [a.id, a]));
-const overall = facts.length ? mean(facts.map((f) => f.score)) : 0;
 const statLine = [
   `${stats.albums.toLocaleString('en-GB')} albums`,
   `${stats.tracks.toLocaleString('en-GB')} tracks`,
@@ -290,10 +200,9 @@ const statLine = [
     {
       picks.length > 0 && (
         <section aria-labelledby="today-heading">
-          <div class="section-head">
-            <h2 id="today-heading">For today</h2>
-            <span class="muted date">{todayLabel}</span>
-          </div>
+          <SectionHead id="today-heading" heading="For today">
+            <span>{todayLabel}</span>
+          </SectionHead>
           <RowColumns label="Today’s picks, scrolling sideways">
             {picks.map((p) => (
               <ActionRow
@@ -315,234 +224,92 @@ const statLine = [
       )
     }
 
-    {
-      toRate.length > 0 && (
-        <section aria-labelledby="to-rate-heading">
-          <div class="section-head">
-            <h2 id="to-rate-heading">To rate</h2>
-            <a href="/queue">The queue</a>
-          </div>
-          <RowColumns label="Waiting to be rated, scrolling sideways">
-            {toRate.map((t) => (
-              <ActionRow href={t.href} title={t.title} line={t.line} credits={t.credits} artKey={t.artKey} progress={t.progress} action={t.action} />
-            ))}
-          </RowColumns>
-        </section>
-      )
-    }
-
-    {/* New music from your artists, and artists worth bringing in: yours alone, signed in. */}
-    {isOwner && <NewReleases releases={newReleases} />}
-    {isOwner && <ArtistSuggestions suggestions={suggestions} />}
-
-    {
-      noticed.length > 0 && (
-        <section aria-labelledby="noticed-heading">
-          <div class="section-head">
-            <h2 id="noticed-heading">You might not have noticed</h2>
-            <a href="/insights#patterns-heading">More</a>
-          </div>
-          <Findings findings={noticed} show={3} rotate="home" moreList={false} />
-        </section>
-      )
-    }
-
-    {
-      (top.length > 1 || favourites.length > 1) && (
-        <section aria-labelledby="charts-heading">
-          <div class="section-head">
-            <h2 id="charts-heading">Charts</h2>
-            <a href="/albums">All albums</a>
-          </div>
-          <Shelf label="charts" item="min(21rem, calc(100vw - 4rem))">
-            <ul role="list" class="charts">
-              {top.length > 1 && (
-                <li>
-                  <ChartColumn heading="Albums" key="albums" href="/albums">
-                    {top.slice(0, 5).map((a, i) => (
-                      <MediaRow href={`/album/${a.id}`} title={a.title} artKey={a.art_key} rank={i + 1} score={{ quality: a.quality_score, personal: a.personal_score, completeness: a.completeness }} ranked scoreSize="s">
-                        <span>{[names(a.credits), yearOf(a.first_release_date)].filter(Boolean).join(' · ')}</span>
-                      </MediaRow>
-                    ))}
-                  </ChartColumn>
-                </li>
-              )}
-              {favourites.length > 1 && (
-                <li>
-                  <ChartColumn heading="Songs" key="songs" href="/playlists" linkLabel="Playlists">
-                    {favourites.map((t, i) => (
-                      <MediaRow href={`/track/${t.id}`} title={t.title} artKey={t.art_key} artTitle={t.album_title ?? t.title} rank={i + 1} score={{ quality: t.quality_score, personal: t.personal_score }} ranked scoreSize="s">
-                        <span>{names(t.credits)}</span>
-                      </MediaRow>
-                    ))}
-                  </ChartColumn>
-                </li>
-              )}
-              {artistsLoved.length > 1 && (
-                <li>
-                  <ChartColumn heading="Artists" key="artists" href="/artists">
-                    {artistsLoved.map((a, i) => (
-                      <MediaRow href={`/artist/${a.id}`} title={a.name} artKey={a.art_key} picture={a.image_key} rank={i + 1} score={{ quality: a.average, personal: null }} scoreSize="s">
-                        <span>{a.tracks} songs rated</span>
-                      </MediaRow>
-                    ))}
-                  </ChartColumn>
-                </li>
-              )}
-              {releaseCharts.map((c) => (
-                <li>
-                  <ChartColumn heading={c.heading} key={c.key}>
-                    {c.items.map((a, i) => (
-                      <MediaRow href={`/album/${a.id}`} title={a.title} artKey={a.art_key} rank={i + 1} score={{ quality: a.quality_score, personal: a.personal_score, completeness: a.completeness }} ranked scoreSize="s">
-                        <span>{[names(a.credits), yearOf(a.first_release_date)].filter(Boolean).join(' · ')}</span>
-                      </MediaRow>
-                    ))}
-                  </ChartColumn>
-                </li>
-              ))}
-            </ul>
-          </Shelf>
-        </section>
-      )
-    }
-
-    {
-      sessions.length > 0 && (
-        <section aria-labelledby="ratings-heading">
-          <div class="section-head">
-            <h2 id="ratings-heading">Recently rated</h2>
-            <a href="/diary">The whole diary</a>
-          </div>
-          <RatingSessions sessions={sessions} />
-        </section>
-      )
-    }
-
-    {
-      genresLoved.length > 2 && (
-        <section aria-labelledby="genres-heading">
-          <div class="section-head">
-            <h2 id="genres-heading">Genres you love</h2>
-            <a href="/genres">All genres</a>
-          </div>
-          <ul role="list" class="genre-chips">
-            {genresLoved.map((g) => (
-              <li>
-                <a href={`/genre/${g.id}`} style={`--h: ${hueOf(g.name)}`}>
-                  {g.name}
-                  <span class="tabular">{Math.round(g.average)}</span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )
-    }
-
-    <section aria-labelledby="recent-heading">
-      <div class="section-head">
-        <h2 id="recent-heading">Recently added</h2>
-        <a href="/search">Search</a>
-      </div>
-      {
-        recent.length === 0 ? (
-          <EmptyState>
-            <p>Nothing in the catalogue yet.</p>
-            {Astro.locals.user && (
-              <a class="button button--primary" href="/manage/import">
-                Import an album
-              </a>
-            )}
-          </EmptyState>
-        ) : (
-          <Shelf label="recently added">
-            <ul role="list">
-              {recent.map((album) => (
-                <li>
-                  <AlbumCard album={album} />
-                </li>
-              ))}
-            </ul>
-          </Shelf>
-        )
-      }
+    {/* The rest, a section at a time as the scroll comes near, then the endless feed. */}
+    <div class="more" data-more data-parts={homeParts(isOwner).join(' ')} data-seed={today} aria-live="polite"></div>
+    <section aria-labelledby="feed-heading" class="feed-section" data-feed-section hidden>
+      <SectionHead id="feed-heading" heading="Keep going">
+        <span>From your library</span>
+      </SectionHead>
+      <div class="feed" data-feed role="feed" aria-busy="false" aria-labelledby="feed-heading"></div>
     </section>
+    <p class="loader" data-feed-end>
+      <span class="spinner" aria-hidden="true"></span>
+      <button type="button" class="button" data-feed-more hidden>Try again</button>
+      <noscript>
+        <a href="/albums">All albums</a> · <a href="/diary">The diary</a> · <a href="/insights">Insights</a>
+      </noscript>
+    </p>
 
-    {
-      feed.length > 0 && (
-        <section aria-labelledby="feed-heading" class="feed-section">
-          <div class="section-head">
-            <h2 id="feed-heading">Keep going</h2>
-            <span class="muted date">From your library</span>
-          </div>
-          <div class="feed" data-feed data-seed={feedSeed} role="feed" aria-busy="false" aria-labelledby="feed-heading">
-            <div class="feed-page">
-              {feed.map((item) => (
-                <FeedItem item={item} albums={feedAlbums} overall={overall} canPlay={isOwner} />
-              ))}
-            </div>
-          </div>
-          <p class="feed-end" data-feed-end>
-            <button type="button" class="button" data-feed-more>
-              More
-            </button>
-          </p>
-        </section>
-      )
-    }
+    {/* Never drawn: here so the sections' and feed's styles come with the page (they arrive as bare HTML). */}
+    {false && <HomeSection part="charts" viewerId={null} isOwner={false} />}
+    {false && <FeedItem item={{ kind: 'finding', finding: { key: '', kind: '', headline: '', detail: '', strength: 0, tracks: 0, tone: 'neutral' } }} albums={new Map()} overall={0} canPlay={false} />}
   </div>
 </Base>
 
 <script>
-  // The endless feed: when its end comes within a couple of screens, the
-  // next page is fetched (/home-feed) and added, laid out in columns of its
-  // own (masonry, without the earlier cards reflowing). Each visit deals its own
-  // order (a seed of its own after the first page, which the cached page
-  // shares); "More" is there too, for when the automatic one fails.
+  import { addContent } from '../lib/client/on-content';
+
+  // The page opens with its top alone. As the end comes within a couple of
+  // screens, the next section is fetched (/home/<part>) and added; once
+  // they are all in, the endless feed (/home-feed) carries on a page at a
+  // time, each page its own block of columns so nothing already there
+  // moves. Each visit deals the feed its own order.
+  const more = document.querySelector<HTMLElement>('[data-more]');
+  const feedSection = document.querySelector<HTMLElement>('[data-feed-section]');
   const feed = document.querySelector<HTMLElement>('[data-feed]');
   const end = document.querySelector<HTMLElement>('[data-feed-end]');
-  const more = document.querySelector<HTMLButtonElement>('[data-feed-more]');
-  if (feed && end && more) {
+  const retry = document.querySelector<HTMLButtonElement>('[data-feed-more]');
+  if (more && feedSection && feed && end && retry) {
+    const parts = (more.dataset.parts ?? '').split(' ').filter(Boolean);
     const seed = Math.random().toString(36).slice(2, 10);
-    let page = 1;
+    let page = 0;
     let busy = false;
     let failures = 0;
+    let done = false;
+
+    const next = (): { url: string; into: HTMLElement; part: boolean } =>
+      parts.length ? { url: `/home/${parts[0]}`, into: more, part: true } : { url: `/home-feed?seed=${seed}&page=${page}`, into: feed, part: false };
+
+    const near = () => end.getBoundingClientRect().top < innerHeight * 2.5;
+
     const load = async () => {
-      if (busy) return;
+      if (busy || done) return;
       busy = true;
-      feed.setAttribute('aria-busy', 'true');
-      more.disabled = true;
-      more.textContent = 'Loading…';
+      retry.hidden = true;
+      const step = next();
+      if (!step.part) feed.setAttribute('aria-busy', 'true');
       try {
-        const res = await fetch(`/home-feed?seed=${seed}&page=${page}`, { credentials: 'same-origin' });
+        const res = await fetch(step.url, { credentials: 'same-origin' });
         if (!res.ok) throw new Error(String(res.status));
         const html = (await res.text()).trim();
-        if (!html) {
-          observer.disconnect();
+        if (step.part) {
+          parts.shift();
+          if (html) addContent(more, html);
+        } else if (!html) {
+          done = true;
           end.hidden = true;
-          return;
+        } else {
+          feedSection.hidden = false;
+          const block = document.createElement('div');
+          block.className = 'feed-page';
+          feed.appendChild(block);
+          addContent(block, html);
+          page += 1;
         }
-        // Each page its own block of columns: what is already there never moves.
-        const block = document.createElement('div');
-        block.className = 'feed-page';
-        block.innerHTML = html;
-        feed.appendChild(block);
-        page += 1;
         failures = 0;
       } catch {
         failures += 1;
+        if (failures >= 3) retry.hidden = false;
       } finally {
         busy = false;
         feed.setAttribute('aria-busy', 'false');
-        more.disabled = false;
-        more.textContent = failures ? 'Try again' : 'More';
       }
-      // Still in view (a tall screen, or a fast flick): keep going.
-      if (!failures && end.getBoundingClientRect().top < innerHeight * 2) void load();
+      // Still near the end (a tall screen, a fast flick, an empty section): keep going.
+      if (failures < 3 && near()) void load();
     };
-    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && failures < 3 && void load(), { rootMargin: '0px 0px 1600px 0px' });
-    observer.observe(end);
-    more.addEventListener('click', () => {
+
+    new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && failures < 3 && void load(), { rootMargin: '0px 0px 1800px 0px' }).observe(end);
+    retry.addEventListener('click', () => {
       failures = 0;
       void load();
     });
@@ -694,71 +461,6 @@ const statLine = [
     font-weight: 600;
   }
 
-  /* Sections */
-  .section-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-4);
-    margin-bottom: var(--space-4);
-  }
-
-  .section-head h2 {
-    font-size: var(--step-2);
-    letter-spacing: -0.02em;
-  }
-
-  .section-head a {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--target);
-    color: var(--text-muted);
-    font-size: var(--step--1);
-    font-weight: 600;
-  }
-
-  .date {
-    font-size: var(--step--1);
-  }
-
-  /* The charts: columns as tall as the tallest. */
-  .charts > li {
-    display: grid;
-  }
-
-  /* Genres you love, each in its family's colour with its average. */
-  .genre-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .genre-chips a {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: var(--target);
-    padding: 0 var(--space-4);
-    border: 1px solid color-mix(in oklch, oklch(0.6 0.12 var(--h)) 45%, var(--border));
-    border-radius: 999px;
-    background: color-mix(in oklch, oklch(0.75 0.1 var(--h)) 16%, var(--surface-1));
-    font-weight: 650;
-    text-decoration: none;
-  }
-
-  .genre-chips a:hover {
-    border-color: oklch(0.6 0.12 var(--h));
-  }
-
-  .genre-chips .tabular {
-    color: var(--text-muted);
-    font-size: var(--step--1);
-    font-weight: 700;
-  }
-
   /* The feed: one column on a phone, more where there is room, each card
      its own height. */
   .feed {
@@ -775,10 +477,47 @@ const statLine = [
     margin-bottom: var(--space-4);
   }
 
-  .feed-end {
+  /* The sections, as they arrive, spaced as the rest of the page. */
+  .more {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-7);
+  }
+
+  .more:empty {
+    display: none;
+  }
+
+  /* At the foot, while more is on its way. */
+  .loader {
     display: flex;
     justify-content: center;
-    padding-block: var(--space-4) var(--space-8, 4rem);
+    padding-block: var(--space-4) 6rem;
+  }
+
+  .spinner {
+    width: 1.75rem;
+    height: 1.75rem;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  .loader:has([data-feed-more]:not([hidden])) .spinner {
+    display: none;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation-duration: 2.4s;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

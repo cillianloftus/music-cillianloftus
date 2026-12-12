@@ -1,0 +1,48 @@
+---
+/**
+ * A section's heading with, at the end of the line, a link to the whole of
+ * it or a quiet note (the slot). The front page's sections all open so.
+ */
+interface Props {
+  id: string;
+  heading: string;
+  href?: string | undefined;
+  linkLabel?: string | undefined;
+}
+
+const { id, heading, href, linkLabel } = Astro.props;
+---
+
+<div class="section-head">
+  <h2 id={id}>{heading}</h2>
+  {href && linkLabel ? <a href={href}>{linkLabel}</a> : <slot />}
+</div>
+
+<style>
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-4);
+    margin-bottom: var(--space-4);
+  }
+
+  h2 {
+    font-size: var(--step-2);
+    letter-spacing: -0.02em;
+  }
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target);
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 600;
+  }
+
+  .section-head > :global(:not(h2):not(a)) {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+  }
+</style>

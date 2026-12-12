@@ -1,0 +1,307 @@
+---
+/**
+ * One of the front page's sections below the top, worked out and drawn on
+ * its own, so the page can open with the top alone and fetch each section
+ * (/home/<part>) as the scroll comes near it. Each keeps its own answers
+ * (byLibrary), and the edge keeps each section's page (page-cache.ts).
+ */
+import ActionRow from './ActionRow.astro';
+import AlbumCard from './AlbumCard.astro';
+import ArtistSuggestions from './ArtistSuggestions.astro';
+import ChartColumn from './ChartColumn.astro';
+import EmptyState from './EmptyState.astro';
+import Findings from './Findings.astro';
+import MediaRow from './MediaRow.astro';
+import NewReleases from './NewReleases.astro';
+import RatingSessions from './RatingSessions.astro';
+import RowColumns from './RowColumns.astro';
+import SectionHead from './SectionHead.astro';
+import Shelf from './Shelf.astro';
+import { apart } from '../lib/apart';
+import { hueOf } from '../lib/art/playlist';
+import { artistSuggestions } from '../lib/artist-suggestions';
+import { recentReleaseGroups, type CreditPart } from '../lib/catalogue';
+import { yearOf } from '../lib/dates';
+import { discover, libraryFacts } from '../lib/discover';
+import { inProgress, lovedArtists, lovedGenres, playedNotRated, topByType, topTracks, worthRatingInFull } from '../lib/home';
+import { ratingSessions } from '../lib/home-pulse';
+import { HOME_PARTS, type HomePart } from '../lib/home-parts';
+import { byLibrary } from '../lib/library-cache';
+import { waitingReleases } from '../lib/new-releases';
+import { recentRatings } from '../lib/overview';
+
+interface Props {
+  part: HomePart;
+  viewerId: string | null;
+  isOwner: boolean;
+}
+
+const { part, viewerId, isOwner } = Astro.props;
+const names = (credits: CreditPart[]) =>
+  credits
+    .filter((c) => c.role === 'primary')
+    .map((c) => c.name)
+    .join(', ');
+type Action = { label: string; href: string; icon: 'rate' };
+const rate = (label: string, href: string): Action => ({ label, href, icon: 'rate' });
+
+// Only the part asked for is worked out.
+const toRate =
+  part === 'to-rate' && isOwner && viewerId
+    ? await byLibrary('home:to-rate:v1', viewerId, async () => {
+        const [started, unplayed, inFull] = await Promise.all([inProgress(viewerId, 8), playedNotRated(viewerId, 8), worthRatingInFull(viewerId, 8)]);
+        return [
+          ...started.map((s) => ({
+            href: `/album/${s.album.id}`,
+            title: s.album.title,
+            credits: s.album.credits,
+            artKey: s.album.art_key,
+            line: `${s.rated} of ${s.total} rated`,
+            progress: s.rated / s.total,
+            action: s.nextId ? rate('Rate the next', `/edit/rate/recording/${s.nextId}?return_to=/`) : null,
+          })),
+          ...unplayed.map((t) => ({
+            href: `/track/${t.id}`,
+            title: t.title,
+            credits: t.credits,
+            artKey: t.art_key,
+            line: `${t.plays} plays, never rated`,
+            progress: null,
+            action: rate('Rate it', `/edit/rate/recording/${t.id}?return_to=/`),
+          })),
+          ...inFull.map((t) => ({
+            href: `/track/${t.id}`,
+            title: t.title,
+            credits: t.credits,
+            artKey: t.art_key,
+            line: `Gut ${t.gut}${t.plays ? ` · ${t.plays} plays` : ''}: rate in full`,
+            progress: null,
+            action: rate('Rate in full', `/edit/rate/recording/${t.id}?return_to=/`),
+          })),
+        ];
+      })
+    : [];
+
+// Not kept: a look tonight or a tap on Import changes them, not the library.
+const [newReleases, suggestions] = part === 'new' && isOwner ? await Promise.all([waitingReleases(), artistSuggestions(8)]) : [[], []];
+
+const noticed = part === 'noticed' && viewerId ? discover(await libraryFacts(viewerId), { limit: 15 }) : [];
+
+const charts =
+  part === 'charts'
+    ? await byLibrary('home:charts:v1', viewerId, () =>
+        Promise.all([
+          topByType(viewerId, ['album'], 5),
+          topTracks(viewerId, 5),
+          lovedArtists(viewerId, 5),
+          topByType(viewerId, ['single'], 5),
+          topByType(viewerId, ['ep'], 5),
+          topByType(viewerId, ['mixtape'], 5),
+        ]),
+      )
+    : null;
+const releaseCharts = charts
+  ? [
+      { key: 'singles', heading: 'Singles', items: charts[3] },
+      { key: 'eps', heading: 'EPs', items: charts[4] },
+      { key: 'mixtapes', heading: 'Mixtapes', items: charts[5] },
+    ].filter((c) => c.items.length > 1)
+  : [];
+
+// Shared with the top of the page, which reads the same for its album.
+const sessions = part === 'rated' ? ratingSessions(await byLibrary('home:recent-ratings:v1', viewerId, () => recentRatings(viewerId, 30)), 4) : [];
+
+const genres = part === 'genres' ? await byLibrary('home:genres:v1', viewerId, () => lovedGenres(viewerId, 12)) : [];
+
+const recent =
+  part === 'added'
+    ? await (async () => {
+        const [all, setApart] = await Promise.all([byLibrary('home:added:v1', viewerId, () => recentReleaseGroups(viewerId, 24)), apart()]);
+        // A friend set apart (apart.ts) is never placed beside others.
+        return all.filter((r) => !setApart.albums.has(r.id)).slice(0, 12);
+      })()
+    : [];
+const known = HOME_PARTS.includes(part);
+---
+
+{
+  known && part === 'to-rate' && toRate.length > 0 && (
+    <section aria-labelledby="to-rate-heading">
+      <SectionHead id="to-rate-heading" heading="To rate" href="/queue" linkLabel="The queue" />
+      <RowColumns label="Waiting to be rated, scrolling sideways">
+        {toRate.map((t) => (
+          <ActionRow href={t.href} title={t.title} line={t.line} credits={t.credits} artKey={t.artKey} progress={t.progress} action={t.action} />
+        ))}
+      </RowColumns>
+    </section>
+  )
+}
+
+{
+  part === 'new' && isOwner && (
+    <>
+      <NewReleases releases={newReleases} />
+      <ArtistSuggestions suggestions={suggestions} />
+    </>
+  )
+}
+
+{
+  part === 'noticed' && noticed.length > 0 && (
+    <section aria-labelledby="noticed-heading">
+      <SectionHead id="noticed-heading" heading="You might not have noticed" href="/insights#patterns-heading" linkLabel="More" />
+      <Findings findings={noticed} show={3} rotate="home" moreList={false} />
+    </section>
+  )
+}
+
+{
+  charts && (charts[0].length > 1 || charts[1].length > 1) && (
+    <section aria-labelledby="charts-heading">
+      <SectionHead id="charts-heading" heading="Charts" href="/albums" linkLabel="All albums" />
+      <Shelf label="charts" item="min(21rem, calc(100vw - 4rem))">
+        <ul role="list" class="charts">
+          {charts[0].length > 1 && (
+            <li>
+              <ChartColumn heading="Albums" key="albums" href="/albums">
+                {charts[0].map((a, i) => (
+                  <MediaRow href={`/album/${a.id}`} title={a.title} artKey={a.art_key} rank={i + 1} score={{ quality: a.quality_score, personal: a.personal_score, completeness: a.completeness }} ranked scoreSize="s">
+                    <span>{[names(a.credits), yearOf(a.first_release_date)].filter(Boolean).join(' · ')}</span>
+                  </MediaRow>
+                ))}
+              </ChartColumn>
+            </li>
+          )}
+          {charts[1].length > 1 && (
+            <li>
+              <ChartColumn heading="Songs" key="songs" href="/playlists" linkLabel="Playlists">
+                {charts[1].map((t, i) => (
+                  <MediaRow href={`/track/${t.id}`} title={t.title} artKey={t.art_key} artTitle={t.album_title ?? t.title} rank={i + 1} score={{ quality: t.quality_score, personal: t.personal_score }} ranked scoreSize="s">
+                    <span>{names(t.credits)}</span>
+                  </MediaRow>
+                ))}
+              </ChartColumn>
+            </li>
+          )}
+          {charts[2].length > 1 && (
+            <li>
+              <ChartColumn heading="Artists" key="artists" href="/artists">
+                {charts[2].map((a, i) => (
+                  <MediaRow href={`/artist/${a.id}`} title={a.name} artKey={a.art_key} picture={a.image_key} rank={i + 1} score={{ quality: a.average, personal: null }} scoreSize="s">
+                    <span>{a.tracks} songs rated</span>
+                  </MediaRow>
+                ))}
+              </ChartColumn>
+            </li>
+          )}
+          {releaseCharts.map((c) => (
+            <li>
+              <ChartColumn heading={c.heading} key={c.key}>
+                {c.items.map((a, i) => (
+                  <MediaRow href={`/album/${a.id}`} title={a.title} artKey={a.art_key} rank={i + 1} score={{ quality: a.quality_score, personal: a.personal_score, completeness: a.completeness }} ranked scoreSize="s">
+                    <span>{[names(a.credits), yearOf(a.first_release_date)].filter(Boolean).join(' · ')}</span>
+                  </MediaRow>
+                ))}
+              </ChartColumn>
+            </li>
+          ))}
+        </ul>
+      </Shelf>
+    </section>
+  )
+}
+
+{
+  sessions.length > 0 && (
+    <section aria-labelledby="ratings-heading">
+      <SectionHead id="ratings-heading" heading="Recently rated" href="/diary" linkLabel="The whole diary" />
+      <RatingSessions sessions={sessions} />
+    </section>
+  )
+}
+
+{
+  genres.length > 2 && (
+    <section aria-labelledby="genres-heading">
+      <SectionHead id="genres-heading" heading="Genres you love" href="/genres" linkLabel="All genres" />
+      <ul role="list" class="genre-chips">
+        {genres.map((g) => (
+          <li>
+            <a href={`/genre/${g.id}`} style={`--h: ${hueOf(g.name)}`}>
+              {g.name}
+              <span class="tabular">{Math.round(g.average)}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+{
+  part === 'added' && (
+    <section aria-labelledby="recent-heading">
+      <SectionHead id="recent-heading" heading="Recently added" href="/search" linkLabel="Search" />
+      {recent.length === 0 ? (
+        <EmptyState>
+          <p>Nothing in the catalogue yet.</p>
+          {isOwner && (
+            <a class="button button--primary" href="/manage/import">
+              Import an album
+            </a>
+          )}
+        </EmptyState>
+      ) : (
+        <Shelf label="recently added">
+          <ul role="list">
+            {recent.map((album) => (
+              <li>
+                <AlbumCard album={album} />
+              </li>
+            ))}
+          </ul>
+        </Shelf>
+      )}
+    </section>
+  )
+}
+
+<style>
+  /* The charts: columns as tall as the tallest. */
+  .charts > li {
+    display: grid;
+  }
+
+  /* Genres you love, each in its family's colour with its average. */
+  .genre-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .genre-chips a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--target);
+    padding: 0 var(--space-4);
+    border: 1px solid color-mix(in oklch, oklch(0.6 0.12 var(--h)) 45%, var(--border));
+    border-radius: 999px;
+    background: color-mix(in oklch, oklch(0.75 0.1 var(--h)) 16%, var(--surface-1));
+    font-weight: 650;
+    text-decoration: none;
+  }
+
+  .genre-chips a:hover {
+    border-color: oklch(0.6 0.12 var(--h));
+  }
+
+  .genre-chips .tabular {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 700;
+  }
+</style>

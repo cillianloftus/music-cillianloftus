@@ -31,9 +31,12 @@ const { label, item = 'min(11rem, 42vw)' } = Astro.props;
 </div>
 
 <script>
+  import { onContent } from '../lib/client/on-content';
   const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
-  for (const shelf of document.querySelectorAll<HTMLElement>('[data-shelf]')) {
+  onContent(() => {
+  for (const shelf of document.querySelectorAll<HTMLElement>('[data-shelf]:not([data-wired])')) {
+    shelf.dataset.wired = '';
     const track = shelf.querySelector<HTMLElement>('[data-track]')!;
     const prev = shelf.querySelector<HTMLButtonElement>('.prev')!;
     const next = shelf.querySelector<HTMLButtonElement>('.next')!;
@@ -59,6 +62,7 @@ const { label, item = 'min(11rem, 42vw)' } = Astro.props;
     new ResizeObserver(update).observe(track);
     update();
   }
+  });
 </script>
 
 <style>

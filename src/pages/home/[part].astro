@@ -1,0 +1,18 @@
+---
+/**
+ * One section of the front page (HomeSection), as bare HTML for the page
+ * to add as the scroll comes near it. Kept at the edge like a page
+ * (page-cache.ts), one copy for you signed in and one for everyone else.
+ */
+import HomeSection from '../../components/HomeSection.astro';
+import { ownerId } from '../../lib/auth/user';
+import { isHomePart } from '../../lib/home-parts';
+
+export const partial = true;
+
+const { part } = Astro.params;
+if (!isHomePart(part)) return new Response(null, { status: 404 });
+const viewerId = Astro.locals.user?.id ?? (await ownerId());
+---
+
+<HomeSection part={part} viewerId={viewerId} isOwner={Boolean(Astro.locals.user)} />

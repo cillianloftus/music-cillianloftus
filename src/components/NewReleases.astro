@@ -91,7 +91,8 @@ const kindLabel = (k: string, tracks: number) => `${typeLabel(k)}${k === 'single
 
 <script>
   import { enhanceDiscover } from '../lib/client/discover-actions';
-  enhanceDiscover();
+  import { onContent } from '../lib/client/on-content';
+  onContent(enhanceDiscover);
 </script>
 
 <style>
