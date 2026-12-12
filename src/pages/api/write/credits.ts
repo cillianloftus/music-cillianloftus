@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { addCredit, addRole, removeCredit, removeRole, type CreditTarget } from '../../../lib/credits';
+import { AmbiguousArtist, addCredit, addRole, removeCredit, removeRole, type CreditTarget } from '../../../lib/credits';
 import { EditError } from '../../../lib/edits';
 
 /** Adds or removes one credit on a track or an album; back to where it came from. */
@@ -19,7 +19,7 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
       let had = 0;
       for (const role of roles.length ? roles : ['']) {
         try {
-          const result = await addCredit(locals.user!.id, id, { role, name: form.who ?? '', credited_as: form.credited_as }, entity);
+          const result = await addCredit(locals.user!.id, id, { role, name: form.who ?? '', credited_as: form.credited_as, artistId: form.artist_id || undefined }, entity);
           created ||= result.created;
           added++;
         } catch (error) {
@@ -47,6 +47,8 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
     }
     return back({ error: 'Unknown action.' });
   } catch (error) {
+    // Several share the name: the choices go back with the question, for the form to offer.
+    if (error instanceof AmbiguousArtist) return back({ error: error.message, choose: JSON.stringify(error.choices) });
     if (error instanceof EditError) return back({ error: error.message });
     console.error('Credit edit failed', error);
     return back({ error: 'That could not be saved.' });

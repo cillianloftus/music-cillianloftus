@@ -42,12 +42,29 @@ type Match = { path: string; recordingId: string | null; uploaded: boolean; meas
 /** Larger than this is left on the device: 2 GB, far past any song or set. */
 const MAX_PARTED_BYTES = 2 * 1024 ** 3;
 
+/** How long a file plays, as the browser reads it (no decoding), or null. */
+function audioLength(file: Blob): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const audio = new Audio();
+    const done = (ms: number | null) => {
+      URL.revokeObjectURL(url);
+      resolve(ms);
+    };
+    audio.preload = 'metadata';
+    audio.addEventListener('loadedmetadata', () => done(Number.isFinite(audio.duration) ? Math.round(audio.duration * 1000) : null), { once: true });
+    audio.addEventListener('error', () => done(null), { once: true });
+    setTimeout(() => done(null), 10_000);
+    audio.src = url;
+  });
+}
+
 /**
  * A file over 100 MB, in parts: started, sent 50 MB at a time (each part
  * tried twice), joined. A part that will not go gives the upload up, its
  * parts thrown away, so the next try starts clean.
  */
-async function uploadInParts(file: File, params: URLSearchParams, lufs: number | null): Promise<boolean> {
+async function uploadInParts(file: File, params: URLSearchParams, lufs: number | null, lengthMs: number | null): Promise<boolean> {
   const start = await fetch(`/api/write/audio/parts?step=start&${params}`, { method: 'POST' }).catch(() => null);
   if (!start?.ok) return false;
   const { fileId, key, uploadId, partBytes } = (await start.json()) as { fileId: string; key: string; uploadId: string; partBytes: number };
@@ -70,7 +87,7 @@ async function uploadInParts(file: File, params: URLSearchParams, lufs: number |
   const done = await fetch('/api/write/audio/parts?step=finish', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ fileId, key, uploadId, size: file.size, parts, lufs: lufs ?? undefined }),
+    body: JSON.stringify({ fileId, key, uploadId, size: file.size, parts, lufs: lufs ?? undefined, lengthMs: lengthMs ?? undefined }),
   }).catch(() => null);
   return Boolean(done?.ok);
 }
@@ -127,9 +144,12 @@ export async function uploadAudio(files: LocalAudio[], progress: (done: number, 
       // How loud it is, so the player can level it with Spotify's songs.
       const lufs = await measureLoudness(local.file);
       if (lufs !== null) params.set('lufs', String(lufs));
+      // And how long it is, for songs whose tags never said (fillLength).
+      const lengthMs = await audioLength(local.file);
+      if (lengthMs !== null) params.set('length_ms', String(lengthMs));
       const ok =
         local.file.size > MAX_AUDIO_BYTES
-          ? await uploadInParts(local.file, params, lufs)
+          ? await uploadInParts(local.file, params, lufs, lengthMs)
           : Boolean((await fetch(`/api/write/audio/upload?${params}`, { method: 'PUT', body: local.file }).catch(() => null))?.ok);
       if (ok) report.uploaded++;
       else report.failed++;

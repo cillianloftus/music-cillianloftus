@@ -234,10 +234,21 @@ async function markCredits(userId: string, id: string, entity: CreditTarget, bef
   await env.DB.batch(override(userId, entity, id, 'credits', after, before));
 }
 
+/** Several artists answer to one name: which is meant is asked, each told apart by what MusicBrainz says of them. */
+export class AmbiguousArtist extends EditError {
+  constructor(
+    name: string,
+    readonly choices: { id: string; name: string; about: string | null }[],
+  ) {
+    super(`More than one artist is called “${name}”. Which one?`);
+  }
+}
+
 /**
  * The artist answering to a name, by name or alias, ignoring case and
- * accents. Several matches is a question for a person, so it is refused;
- * none creates the artist when asked to.
+ * accents. Two artists may share a name (Buddy the Compton rapper, BUDDY
+ * the producer): several matches are a question for a person, asked with
+ * AmbiguousArtist; none creates the artist when asked to.
  */
 export async function artistForCredit(name: string, { create }: { create: boolean }): Promise<{ id: string; created: boolean }> {
   const clean = name.trim();
@@ -256,7 +267,21 @@ export async function artistForCredit(name: string, { create }: { create: boolea
     // Accents and punctuation: "Beyonce" finds "Beyoncé".
     matches = (await namesByKey()).get(normaliseName(clean)) ?? [];
   }
-  if (matches.length > 1) throw new EditError(`More than one artist is called “${clean}”. Give them distinct names first.`);
+  if (matches.length > 1) {
+    const { results: about } = await env.DB.prepare(
+      `SELECT a.id, a.name, a.disambiguation,
+              (SELECT count(*) FROM artist_credit c WHERE c.artist_id = a.id) AS credits
+       FROM json_each(?1) j JOIN artist a ON a.id = j.value`,
+    )
+      .bind(JSON.stringify(matches.map((m) => m.id)))
+      .all<{ id: string; name: string; disambiguation: string | null; credits: number }>();
+    throw new AmbiguousArtist(
+      clean,
+      about
+        .sort((a, b) => b.credits - a.credits)
+        .map((a) => ({ id: a.id, name: a.name, about: a.disambiguation || `${a.credits} ${a.credits === 1 ? 'credit' : 'credits'} here` })),
+    );
+  }
   if (matches.length === 1) return { id: matches[0]!.id, created: false };
   if (!create) throw new EditError(`There is no artist called “${clean}”.`);
   const id = crypto.randomUUID();
@@ -288,7 +313,8 @@ async function namesByKey(): Promise<Map<string, { id: string; name: string }[]>
 export async function addCredit(
   userId: string,
   id: string,
-  input: { role: string; name: string; credited_as?: string },
+  /** artistId: the one chosen when several share the name (AmbiguousArtist). */
+  input: { role: string; name: string; credited_as?: string; artistId?: string },
   entity: CreditTarget = 'recording',
 ): Promise<{ created: boolean }> {
   const known = await env.DB.prepare(`SELECT family FROM credit_role WHERE id = ?`).bind(input.role).first<{ family: string }>();
@@ -298,7 +324,11 @@ export async function addCredit(
   }
   const exists = await env.DB.prepare(`SELECT 1 AS yes FROM ${entity} WHERE id = ?`).bind(id).first();
   if (!exists) throw new EditError(`That ${NOUN[entity]} no longer exists.`);
-  const artist = await artistForCredit(input.name, { create: true });
+  const chosen = input.artistId
+    ? await env.DB.prepare(`SELECT id FROM artist WHERE id = ?`).bind(input.artistId).first<{ id: string }>()
+    : null;
+  if (input.artistId && !chosen) throw new EditError('That artist no longer exists.');
+  const artist = chosen ? { id: chosen.id, created: false } : await artistForCredit(input.name, { create: true });
   const creditedAs = input.credited_as?.trim() || null;
   const already = await env.DB.prepare(`SELECT 1 AS yes FROM artist_credit WHERE entity_type = ? AND entity_id = ? AND artist_id = ? AND role = ?`)
     .bind(entity, id, artist.id, input.role)

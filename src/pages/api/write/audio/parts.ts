@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { env } from 'cloudflare:workers';
 import { ownerId } from '../../../../lib/auth/user';
-import { abortAudioParts, AUDIO_FORMATS, finishAudioParts, PART_BYTES, putAudioPart, startAudioParts, type AudioFormat } from '../../../../lib/audio';
+import { abortAudioParts, AUDIO_FORMATS, fillLength, finishAudioParts, PART_BYTES, putAudioPart, startAudioParts, type AudioFormat } from '../../../../lib/audio';
 
 /**
  * A file over 100 MB, in parts (audio.ts startAudioParts): POST ?step=start
@@ -29,10 +29,14 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
       return Response.json({ ...(await startAudioParts({ recordingId, path, format: format as AudioFormat, checksum })), partBytes: PART_BYTES });
     }
     if (step === 'finish') {
-      const body = (await request.json()) as { fileId: string; key: string; uploadId: string; size: number; parts: { partNumber: number; etag: string }[]; lufs?: number };
+      const body = (await request.json()) as { fileId: string; key: string; uploadId: string; size: number; parts: { partNumber: number; etag: string }[]; lufs?: number; lengthMs?: number };
       await finishAudioParts(body);
       if (typeof body.lufs === 'number' && Number.isFinite(body.lufs) && body.lufs > -70 && body.lufs < 5) {
         await env.DB.prepare(`UPDATE file SET loudness_lufs = ? WHERE id = ?`).bind(body.lufs, body.fileId).run();
+      }
+      if (typeof body.lengthMs === 'number') {
+        const file = await env.DB.prepare(`SELECT recording_id FROM file WHERE id = ?`).bind(body.fileId).first<{ recording_id: string }>();
+        if (file) await fillLength(file.recording_id, body.lengthMs);
       }
       return Response.json({ id: body.fileId });
     }

@@ -161,14 +161,18 @@ const otherNames = about.aliases.filter(
 // then the other names, less any that is already one of those pages.
 const fold = (s: string) => s.toLocaleLowerCase('en');
 const linked = new Set(about.sameAs.map((m) => fold(m.name)));
-// Their legal name next: it says most about who they are.
+// Best known first. Fame can't be read off, but use here can: the names
+// credits carry (Doc D, a whole tape), or that their other page holds, lead;
+// then other pages, stage names, the legal name, the rest, as MusicBrainz has them.
+const uses = new Map<string, number>();
+for (const u of about.nameUses) uses.set(fold(u.name), (uses.get(fold(u.name)) ?? 0) + u.n);
+const KIND_RANK: Record<string, number> = { performance: 1, legal: 2, alias: 3, search: 4 };
 const knownAs: { name: string; id?: string }[] = [
-  ...about.sameAs.map((m) => ({ name: m.name, id: m.id })),
-  ...otherNames
-    .filter((a) => !linked.has(fold(a.name)))
-    .sort((a, b) => Number(b.kind === 'legal') - Number(a.kind === 'legal'))
-    .map((a) => ({ name: a.name })),
-];
+  ...about.sameAs.map((m) => ({ name: m.name, id: m.id, rank: 0 })),
+  ...otherNames.filter((a) => !linked.has(fold(a.name))).map((a) => ({ name: a.name, rank: KIND_RANK[a.kind] ?? 4 })),
+]
+  .sort((a, b) => (uses.get(fold(b.name)) ?? 0) - (uses.get(fold(a.name)) ?? 0) || a.rank - b.rank)
+  .map(({ name, id }) => (id ? { name, id } : { name }));
 const whoFacts = { words, born, age, died, area: about.area, memberOf: about.memberOf, knownAs };
 const firstImage = images[0];
 // "Photo: Name, CC BY-SA 4.0 · Wikimedia Commons", without saying the source twice.

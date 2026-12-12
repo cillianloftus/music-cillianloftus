@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { env } from 'cloudflare:workers';
 import { ownerId } from '../../../../lib/auth/user';
-import { AUDIO_FORMATS, MAX_AUDIO_BYTES, storeAudio, type AudioFormat } from '../../../../lib/audio';
+import { AUDIO_FORMATS, fillLength, MAX_AUDIO_BYTES, storeAudio, type AudioFormat } from '../../../../lib/audio';
 
 /**
  * One audio file, its bytes as the body (PUT), for a song already matched
@@ -29,5 +29,7 @@ export const PUT: APIRoute = async ({ request, url, locals }) => {
   if (url.searchParams.has('lufs') && Number.isFinite(lufs) && lufs > -70 && lufs < 5) {
     await env.DB.prepare(`UPDATE file SET loudness_lufs = ? WHERE id = ?`).bind(lufs, id).run();
   }
+  // Its length, read in the browser too: for songs nothing else gave one.
+  if (url.searchParams.has('length_ms')) await fillLength(recordingId, Number(url.searchParams.get('length_ms')));
   return Response.json({ id });
 };

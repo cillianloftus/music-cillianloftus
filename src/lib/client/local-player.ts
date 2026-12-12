@@ -268,7 +268,20 @@ export class LocalPlayer {
       this.problem = 'This file would not play here.';
       this.broadcast();
     });
-    on('loadedmetadata', () => this.broadcast());
+    on('loadedmetadata', () => {
+      this.broadcast();
+      // Your file knows its length when nothing else gave one (fillLength): kept for the album page.
+      const t = this.queue[this.index];
+      const ms = this.audio.duration * 1000;
+      if (t && t.fileId && !this.remote && !this.web && t.lengthMs == null && Number.isFinite(ms) && ms > 1000) {
+        t.lengthMs = Math.round(ms);
+        void fetch('/api/write/audio/length', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ recording: t.recordingId, ms: t.lengthMs }),
+        }).catch(() => null);
+      }
+    });
     on('timeupdate', () => {
       this.hear();
       // A couple of seconds in (or at once in a short song: an intro, an interlude), the

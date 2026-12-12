@@ -298,6 +298,8 @@ export interface ArtistAbout {
   memberOf: { id: string; name: string; years: string | null }[];
   members: { id: string; name: string; years: string | null }[];
   sameAs: { id: string; name: string; years: string | null }[];
+  /** Credits here under each of their other names, for putting the best known first. */
+  nameUses: { name: string; n: number }[];
   /** The opening of their Wikipedia article, and the article. */
   bio: string | null;
   bio_url: string | null;
@@ -331,7 +333,7 @@ export function spanOf(begin: number | null, end: number | null): string | null 
 }
 
 export async function artistAbout(artistId: string): Promise<ArtistAbout> {
-  const [row, aliases, links, urls, factRows, influencedRows] = await env.DB.batch([
+  const [row, aliases, links, urls, factRows, influencedRows, uses] = await env.DB.batch([
     env.DB.prepare(
       `SELECT kind, begin_date, begin_precision, end_date, end_precision, area, bio, bio_url, occupations, instruments, mbid, spotify_id, discogs_id
        FROM artist WHERE id = ?`,
@@ -364,6 +366,15 @@ export async function artistAbout(artistId: string): Promise<ArtistAbout> {
        JOIN artist a ON a.id = f.artist_id
        WHERE me.id = ? ORDER BY a.name`,
     ).bind(artistId),
+    // How much each of their other names is used here: credits under it
+    // (Doc D's tape, Sir Robert's writing), or on the same person's other page.
+    env.DB.prepare(
+      `SELECT credited_as AS name, count(*) AS n FROM artist_credit WHERE artist_id = ?1 AND credited_as IS NOT NULL GROUP BY credited_as
+       UNION ALL
+       SELECT a.name, (SELECT count(*) FROM artist_credit c WHERE c.artist_id = a.id) FROM artist_link l
+       JOIN artist a ON a.id = CASE WHEN l.artist_id = ?1 THEN l.other_id ELSE l.artist_id END
+       WHERE (l.artist_id = ?1 OR l.other_id = ?1) AND l.kind = 'same_person'`,
+    ).bind(artistId),
   ]);
   const base = (row!.results[0] ?? {}) as Omit<ArtistAbout, 'aliases' | 'memberOf' | 'members' | 'sameAs' | 'occupations' | 'instruments' | 'urls'> & {
     occupations?: string | null;
@@ -395,6 +406,7 @@ export async function artistAbout(artistId: string): Promise<ArtistAbout> {
       .filter((l) => l.kind === 'member_of' && l.dir === 'in')
       .map(({ id, name, begin_year, end_year }) => ({ id, name, years: end_year === null ? null : spanOf(begin_year, end_year) })),
     sameAs: pick('same_person'),
+    nameUses: uses!.results as { name: string; n: number }[],
     bio: base.bio ?? null,
     bio_url: base.bio_url ?? null,
     occupations: list(base.occupations),

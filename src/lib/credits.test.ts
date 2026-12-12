@@ -148,6 +148,21 @@ describe('merging artists', () => {
   });
 });
 
+describe('two artists with one name', () => {
+  it('asks which, and credits the one chosen', async () => {
+    const { addCredit, AmbiguousArtist } = await import('./credits');
+    insert(db, 'artist', [
+      { id: 'buddy-rap', name: 'Buddy', sort_name: 'Buddy', source: 'musicbrainz', disambiguation: 'US rapper from Compton' },
+      { id: 'buddy-prod', name: 'BUDDY', sort_name: 'BUDDY', source: 'musicbrainz', disambiguation: 'SK music producer' },
+    ]);
+    const asked = await addCredit('u-owner', 'a3', { role: 'featured', name: 'Buddy' }).catch((e: unknown) => e);
+    expect(asked).toBeInstanceOf(AmbiguousArtist);
+    expect((asked as InstanceType<typeof AmbiguousArtist>).choices.map((c) => c.about).sort()).toEqual(['SK music producer', 'US rapper from Compton']);
+    await addCredit('u-owner', 'a3', { role: 'featured', name: 'Buddy', artistId: 'buddy-rap' });
+    expect(db.prepare(`SELECT artist_id FROM artist_credit WHERE entity_id = 'a3' AND role = 'featured'`).all()).toEqual([{ artist_id: 'buddy-rap' }]);
+  });
+});
+
 describe('folding one album into another', () => {
   it('raises "Title: Subtitle" beside "Title", and moves the editions across', async () => {
     insert(db, 'release_group', [{ id: 'rg-a2', title: 'Album A: The Complete Score', type: 'album', source: 'spotify', spotify_id: 'sp-a2' }]);

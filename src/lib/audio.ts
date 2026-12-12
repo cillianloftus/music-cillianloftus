@@ -437,3 +437,17 @@ export async function logLocalPlay(userId: string, recordingId: string, playedAt
   const added = await savePlays(userId, 'manual', [{ track_key: row.key, played_at: playedAt, ms_played: Math.max(0, Math.round(msPlayed)), platform: 'Your files' }]);
   return added > 0;
 }
+
+/**
+ * A song's length from your file of it, when nothing gave one (12 Dec:
+ * Doc D's tape, its MP3s' tags silent on length): measured in the browser,
+ * at upload or as the player first plays it. Only fills a gap, never
+ * overwrites a length an import gave, and only a believable one.
+ */
+export async function fillLength(recordingId: string, ms: number): Promise<boolean> {
+  if (!Number.isFinite(ms) || ms < 1000 || ms > 4 * 60 * 60 * 1000) return false;
+  const result = await env.DB.prepare(`UPDATE recording SET length_ms = ?1 WHERE id = ?2 AND length_ms IS NULL`)
+    .bind(Math.round(ms), recordingId)
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+}

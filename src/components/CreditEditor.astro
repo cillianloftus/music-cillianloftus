@@ -132,6 +132,8 @@ const creditEdits = byHand ? await editsOf(entity, id) : new Map<string, boolean
     <button class="button button--primary" type="submit">Add</button>
     <span class="hint" id={`credit-hint-${entity}`}>Anyone new is added as typed. Several roles for one person: separate them with commas.</span>
     <span class="add-status" role="status" data-credit-status></span>
+    {/* Several artists share the name typed: one button each, to say which. */}
+    <div class="choose" data-credit-choose hidden></div>
   </form>
 
   {!artistsOnly && <details class="roles">
@@ -251,7 +253,8 @@ const creditEdits = byHand ? await editsOf(entity, id) : new Map<string, boolean
         sessionStorage.setItem('soft-stale', from);
       } catch {}
     }
-    return { ok, html: await res.text(), error: params.get('error'), done: params.get('done') };
+    const choose = JSON.parse(params.get('choose') || '[]') as { id: string; name: string; about: string | null }[];
+    return { ok, html: await res.text(), error: params.get('error'), done: params.get('done'), choose };
   }
 
   // Before the page's own soft saving (SoftForms) can take the submit.
@@ -297,29 +300,60 @@ const creditEdits = byHand ? await editsOf(entity, id) : new Map<string, boolean
         return;
       }
       const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
-      if (button) button.disabled = true;
-      say('Adding…');
-      // Every role typed, one field each; the server credits them all.
-      const body = new FormData(form);
-      const roles = JSON.parse(form.dataset.roles || '[]') as string[];
-      if (search && roles.length) {
-        body.delete('role');
-        for (const role of roles) body.append('role', role);
-      }
-      try {
-        const result = await post(form, body);
-        if (!result.ok) throw new Error(result.error ?? 'That could not be saved.');
-        swapList(card, result.html);
-        say(result.done ?? 'Added.');
-        if (who) who.value = '';
-        // Ready for the next: the role, selected, to type over.
-        (search ?? who)?.focus();
-        search?.select();
-      } catch (error) {
-        say(error instanceof Error ? error.message : 'That could not be saved.', true);
-      } finally {
-        if (button) button.disabled = false;
-      }
+      const choose = form.querySelector<HTMLElement>('[data-credit-choose]');
+      const send = async (artistId?: string) => {
+        if (button) button.disabled = true;
+        if (choose) {
+          choose.hidden = true;
+          choose.replaceChildren();
+        }
+        say('Adding…');
+        // Every role typed, one field each; the server credits them all.
+        const body = new FormData(form);
+        const roles = JSON.parse(form.dataset.roles || '[]') as string[];
+        if (search && roles.length) {
+          body.delete('role');
+          for (const role of roles) body.append('role', role);
+        }
+        if (artistId) body.set('artist_id', artistId);
+        try {
+          const result = await post(form, body);
+          if (!result.ok && result.choose.length && choose) {
+            // Two artists, one name (Buddy, BUDDY): which one is meant.
+            say(result.error ?? 'Which one?');
+            for (const c of result.choose) {
+              const pick = document.createElement('button');
+              pick.type = 'button';
+              pick.className = 'chip-button';
+              const name = document.createElement('strong');
+              name.textContent = c.name;
+              pick.append(name);
+              if (c.about) {
+                const about = document.createElement('span');
+                about.textContent = c.about;
+                pick.append(about);
+              }
+              pick.addEventListener('click', () => void send(c.id));
+              choose.append(pick);
+            }
+            choose.hidden = false;
+            choose.querySelector('button')?.focus();
+            return;
+          }
+          if (!result.ok) throw new Error(result.error ?? 'That could not be saved.');
+          swapList(card, result.html);
+          say(result.done ?? 'Added.');
+          if (who) who.value = '';
+          // Ready for the next: the role, selected, to type over.
+          (search ?? who)?.focus();
+          search?.select();
+        } catch (error) {
+          say(error instanceof Error ? error.message : 'That could not be saved.', true);
+        } finally {
+          if (button) button.disabled = false;
+        }
+      };
+      await send();
     },
     true,
   );
@@ -334,6 +368,39 @@ const creditEdits = byHand ? await editsOf(entity, id) : new Map<string, boolean
 
   .add-status:empty {
     display: none;
+  }
+
+  .choose {
+    display: grid;
+    flex-basis: 100%;
+    gap: var(--space-2);
+  }
+
+  .choose[hidden] {
+    display: none;
+  }
+
+  .choose :global(button) {
+    display: grid;
+    gap: 2px;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: color-mix(in srgb, var(--surface-1) 85%, transparent);
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .choose :global(button:hover),
+  .choose :global(button:focus-visible) {
+    border-color: var(--text-muted);
+  }
+
+  .choose :global(button span) {
+    color: var(--text-muted);
+    font-size: var(--step--1);
   }
 
   .add-status.is-error {
