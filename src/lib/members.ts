@@ -5,11 +5,16 @@
  * (collective.ts). Every member writes and produces in Glory Sound Prep;
  * what tells them apart is who is the artist and who programs the drums.
  *
- * A role tells by how much more often this member holds it, on the songs
- * they are on, than the others do on theirs: Raul Cubina engineers most of
- * Glory Sound Prep's songs and the others now and then, so Recording
- * engineer is his. Those come first; then what they do on most of their
- * songs, shared or not (all three write), so each reads as what they bring.
+ * Not a set number of roles: only those that explain what they do there.
+ * A role is crucial when it is either
+ *  - their core work: on at least half the songs they are on, shared or
+ *    not (all three in Glory Sound Prep write and produce), or
+ *  - plainly theirs: on a good share of their songs, and far more often
+ *    than the others (Raul Cubina's drums and engineering).
+ * What they did now and then drops out, however unusual, and a
+ * multi-instrumentalist reads as their main two instruments. Theirs come
+ * first, then the core: Raul Cubina is Drums, Recording engineer, Writer,
+ * Producer; a drummer who only drums is Drums.
  */
 
 import { env } from 'cloudflare:workers';
@@ -17,25 +22,28 @@ import { collectiveKey, collectiveSongIds } from './collective';
 import { SAME_AS, importance, roleName, type RoleRank } from './collective-about';
 import { byLibrary } from './library-cache';
 
-/** The most roles shown for one member: all of a small group's, a long tail cut. */
-export const ROLES_SHOWN = 6;
+/** A safety cap only: the rule above decides how many. */
+const MOST_ROLES = 6;
 
-/** The most of their own (what they do far more than the others) among them. */
-const OWN_SHOWN = 4;
-
-/** On at least this share of their songs, a role is part of what they do, shared or not (Jon Bellion writes). */
+/** On at least this share of the songs they are on, a role is their core work. */
 const CORE_SHARE = 0.5;
 
-/** Below this share of their songs, a role of their own is a one-off. */
-const OWN_SHARE = 0.15;
+/** A role plainly theirs: on at least this share of their songs... */
+const OWN_SHARE = 0.3;
 
-/** How much more often than the others a member must hold a role for it to be theirs. */
-const TELLING_LEAD = 0.15;
+/** ...and this much more often than the others, on average, hold it on theirs. */
+const OWN_LEAD = 0.25;
+
+/** Instruments named for one member: a multi-instrumentalist reads as their main two. */
+const INSTRUMENTS = 2;
+
+/** Roles that are a voice, not an instrument, among the performing ones. */
+const VOICES = new Set(['lead_vocals', 'background_vocals', 'additional_vocals', 'rap', 'vocals']);
 
 /** member id -> their most telling roles, most telling first ("Lead vocals", "Guitar", "Writer"). */
 export async function memberRoles(groupId: string): Promise<Map<string, string[]>> {
   const together = await collectiveKey(groupId);
-  const rows = await byLibrary(`member-roles:v1:${groupId}:${together}`, null, async () => {
+  const rows = await byLibrary(`member-roles:v2:${groupId}:${together}`, null, async () => {
     const ids = together ? await collectiveSongIds(groupId) : [];
     const { results } = await env.DB.prepare(
       `WITH members AS (SELECT artist_id FROM artist_link WHERE other_id = ?1 AND kind = 'member_of'),
@@ -95,15 +103,17 @@ export function telling(rows: ({ artist_id: string; role: string; n: number } & 
       return { role, mine, lead: mine - theirs, rank: importance(role, ranks.get(role)) };
     });
     const byRank = (a: (typeof scored)[number], b: (typeof scored)[number]) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.role.localeCompare(b.role);
-    // What they do far more than the others (Raul Cubina's drums and
-    // engineering), then what they do on most of their songs, shared or not
-    // (all three write). Both say what they bring; a one-off says neither.
-    const own = scored.filter((x) => x.lead >= TELLING_LEAD && x.mine >= OWN_SHARE).sort((a, b) => b.lead - a.lead || byRank(a, b)).slice(0, OWN_SHOWN);
+    const own = scored.filter((x) => x.mine >= OWN_SHARE && x.lead >= OWN_LEAD).sort((a, b) => b.lead - a.lead || byRank(a, b));
     const core = scored.filter((x) => !own.includes(x) && x.mine >= CORE_SHARE).sort((a, b) => b.mine - a.mine || byRank(a, b));
-    // Someone with neither still did something: their commonest.
-    const rest = own.length + core.length > 0 ? [] : [...scored].sort((a, b) => b.mine - a.mine || byRank(a, b));
-    const chosen = [...own, ...core, ...rest];
-    out.set(member, chosen.slice(0, ROLES_SHOWN).map((x) => roleName(x.role)));
+    // Nothing crucial (a member on a few songs, each doing something
+    // different): what they did most, alone.
+    const picked = own.length + core.length > 0 ? [...own, ...core] : [...scored].sort((a, b) => b.mine - a.mine || byRank(a, b)).slice(0, 1);
+    let instruments = 0;
+    const chosen = picked.filter((x) => {
+      if (ranks.get(x.role)?.family !== 'performance' || VOICES.has(x.role)) return true;
+      return ++instruments <= INSTRUMENTS;
+    });
+    out.set(member, chosen.slice(0, MOST_ROLES).map((x) => roleName(x.role)));
   }
   return out;
 }
