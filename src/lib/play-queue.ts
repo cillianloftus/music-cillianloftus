@@ -55,8 +55,11 @@ export async function playQueue(params: URLSearchParams, sources: QueueSources =
   const editionId = params.get('edition');
   const trackId = params.get('track');
   const playlistId = params.get('playlist');
+  // One song as it stands now, for the player to freshen what it holds (12 Dec).
+  const songId = params.get('song');
   let queue: PlayableTrack[] = [];
-  if (playlistId) {
+  if (songId) queue = await songQueue(songId, { spotify: true });
+  else if (playlistId) {
     // A playlist of tracks, in its order.
     const saved = await getDefinition(playlistId);
     if (saved && saved.definition.entity === 'recording') {

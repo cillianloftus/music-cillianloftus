@@ -477,28 +477,35 @@ export class LocalPlayer {
     this.describe(t);
     this.broadcast();
     if (play) void this.play();
-    if (!t.artKey) void this.freshenArt(t);
+    void this.freshen(t);
   }
 
   /**
-   * A cover found after the queue was made (an album uploaded, its cover
-   * fetched a minute later, 12 Dec): asked for again when its song starts,
-   * and given to every song of that album in the queue.
+   * The song as it stands now, asked for when it starts: a queue lives as
+   * long as the app is open, and the song may have changed since (12 Dec:
+   * Doc D's tape got its cover a minute after it was queued, and its songs
+   * moved to Logic still credited as Doc D). Title, who it is by, album and
+   * cover follow; a new cover goes to the album's other songs too.
    */
-  private async freshenArt(t: LocalTrack): Promise<void> {
+  private async freshen(t: LocalTrack): Promise<void> {
     try {
-      const res = await fetch(`/api/play-queue?track=${encodeURIComponent(t.recordingId)}`, { credentials: 'same-origin' });
+      const res = await fetch(`/api/play-queue?song=${encodeURIComponent(t.recordingId)}`, { credentials: 'same-origin' });
       if (!res.ok) return;
       const { queue } = (await res.json()) as { queue: LocalTrack[] };
-      const artKey = queue.find((q) => q.recordingId === t.recordingId)?.artKey;
-      if (!artKey) return;
-      for (const q of this.queue) if (q === t || (t.albumId && q.albumId === t.albumId && !q.artKey)) q.artKey = artKey;
+      const now = queue.find((q) => q.recordingId === t.recordingId);
+      if (!now) return;
+      const changed = now.title !== t.title || now.artist !== t.artist || now.album !== t.album || (now.artKey ?? null) !== t.artKey;
+      if (!changed) return;
+      if (now.artKey && now.artKey !== t.artKey) {
+        for (const q of this.queue) if (q !== t && t.albumId && q.albumId === t.albumId && q.artKey === t.artKey) q.artKey = now.artKey;
+      }
+      Object.assign(t, { title: now.title, artist: now.artist, album: now.album, artKey: now.artKey ?? t.artKey });
       if (this.queue[this.index] === t) {
         this.describe(t);
         this.broadcast();
       }
     } catch {
-      // Offline: the song plays on without its cover.
+      // Offline: the song plays on as it was.
     }
   }
 
