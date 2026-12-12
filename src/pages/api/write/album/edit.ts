@@ -4,7 +4,7 @@ import { deriveAlbumGenres } from '../../../../lib/genres';
 import { batchCredit } from '../../../../lib/credits';
 import { createEdition, newEdition } from '../../../../lib/editions';
 import { COVER_SOURCE_NAMES, coverSources, findCover, listOf } from '../../../../lib/covers';
-import { mergeAlbums } from '../../../../lib/merge';
+import { mergeAlbums, mergeAlbumsIdentical } from '../../../../lib/merge';
 import { ReviewError } from '../../../../lib/review';
 import { storeArchiveImages } from '../../../../lib/release-images';
 import { editEdition, editionEdit, albumEdit, creditWriter, editAlbum, EditError } from '../../../../lib/edits';
@@ -70,7 +70,8 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
     }
     if (form.intent === 'fold') {
       if (!form.into) return back({ error: 'Choose the album it belongs to.' });
-      await mergeAlbums(form.into, id);
+      // The same release twice (a single from MusicBrainz and from Spotify): one album, one edition.
+      await (form.how === 'identical' ? mergeAlbumsIdentical(form.into, id) : mergeAlbums(form.into, id));
       return redirect(`/album/${form.into}?edited=1`, 303);
     }
     if (form.intent === 'credit_writer') {

@@ -430,8 +430,8 @@ import { isStandInKey } from '../../../lib/stand-in-art';
     {
       siblings.results.length > 0 && (
         <section aria-labelledby="fold-heading" class="form-card">
-          <h2 id="fold-heading">An edition of another album?</h2>
-          <p class="muted">A deluxe or reissue imported as its own album. Its editions join the other album.</p>
+          <h2 id="fold-heading">An edition of another album, or the same one twice?</h2>
+          <p class="muted">A deluxe or reissue imported as its own album joins the other as an edition. The same release entered twice becomes one: one edition, every rating and credit kept.</p>
           <form method="post" action="/api/write/album/edit" class="inline">
             <input type="hidden" name="id" value={id} />
             <input type="hidden" name="intent" value="fold" />
@@ -444,6 +444,11 @@ import { isStandInKey } from '../../../lib/stand-in-art';
                   {s.year ? ` (${s.year})` : ''}
                 </option>
               ))}
+            </select>
+            <label for="fold-how" class="visually-hidden">As</label>
+            <select class="input" id="fold-how" name="how">
+              <option value="edition">As an edition</option>
+              <option value="identical">The same release: make one</option>
             </select>
             <button class="button" type="submit">Fold in</button>
           </form>
