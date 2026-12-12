@@ -10,20 +10,15 @@
 import Base from '../layouts/Base.astro';
 import ActionRow from '../components/ActionRow.astro';
 import Backdrop from '../components/Backdrop.astro';
-import CoverArt from '../components/CoverArt.astro';
-import CreditLine from '../components/CreditLine.astro';
 import FeedItem from '../components/FeedItem.astro';
 import HomeSection from '../components/HomeSection.astro';
 import RowColumns from '../components/RowColumns.astro';
-import Score from '../components/Score.astro';
 import SectionHead from '../components/SectionHead.astro';
 import WeekPulse, { type Listening } from '../components/WeekPulse.astro';
 import { apart } from '../lib/apart';
 import { ownerId } from '../lib/auth/user';
 import { artistLines, releaseGroupsByIds, type ReleaseGroupSummary } from '../lib/catalogue';
-import { yearOf } from '../lib/dates';
 import { libraryFacts } from '../lib/discover';
-import { formatRelative, typeLabel } from '../lib/format';
 import { topByType } from '../lib/home';
 import { homeParts } from '../lib/home-parts';
 import { ratingPulse } from '../lib/home-pulse';
@@ -78,6 +73,18 @@ const listening: Listening | null = week
           return a && who ? { name: who.name, href: who.id ? `/artist/${who.id}` : null, art: who.art, plays: a.plays, minutes: a.minutes } : null;
         })(),
         discoveries: r.discoveries ? { songs: r.discoveries.songs, artists: r.discoveries.artists } : null,
+        album: (() => {
+          const a = r.albums[0];
+          const what = a ? week.albums[a.key] : undefined;
+          return a && what ? { title: what.title, artist: what.artist, href: what.id ? `/album/${what.id}` : null, art: what.art, plays: a.plays } : null;
+        })(),
+        genre: (() => {
+          const g = r.genres[0];
+          const name = g ? week.genres[g.key]?.name : undefined;
+          return g && name ? { name, href: `/genre/${g.key}`, minutes: g.minutes, plays: g.plays } : null;
+        })(),
+        biggestDay: r.biggestDay,
+        lateShare: r.lateShare,
       };
     })()
   : null;
@@ -146,13 +153,6 @@ if (lovedRating) {
   featuredNote = lovedRating.impact_note;
   featuredWhen = lovedRating.rated_at;
 }
-
-const statLine = [
-  `${stats.albums.toLocaleString('en-GB')} albums`,
-  `${stats.tracks.toLocaleString('en-GB')} tracks`,
-  `${stats.artists.toLocaleString('en-GB')} artists`,
-  `${stats.ratings.toLocaleString('en-GB')} ratings`,
-];
 ---
 
 <Base title="music" image={featured?.art_key ? `/${featured.art_key}/1200.jpg` : null}>
@@ -161,47 +161,18 @@ const statLine = [
 
     {featured && <Backdrop artKey={featured.art_key} height="34rem" />}
 
-    <div class="top">
-      {
-        featured && (
-          <section class="hero link-host" aria-labelledby="feature-title">
-            <span class="hero-art">
-              <CoverArt artKey={featured.art_key} title={featured.title} sizes="(min-width: 64rem) 14rem, 9.5rem" priority />
-            </span>
-            <div class="hero-text">
-              <p class="eyebrow">
-                {lovedRating ? 'Lately loved' : 'Highest rated'}
-                {featuredWhen && <span class="when"> · {formatRelative(featuredWhen)}</span>}
-              </p>
-              <h2 id="feature-title">
-                <a class="link-whole" href={`/album/${featured.id}`}>
-                  {featured.title}
-                </a>
-              </h2>
-              <p class="hero-by">
-                <CreditLine credits={featured.credits} />
-              </p>
-              <p class="hero-meta">
-                <Score quality={featured.quality_score} personal={featured.personal_score} size="l" />
-                <span>{[typeLabel(featured.type), yearOf(featured.first_release_date)].filter(Boolean).join(' · ')}</span>
-              </p>
-            </div>
-            {featuredNote && (
-              <blockquote class="note">
-                <p>{featuredNote}</p>
-              </blockquote>
-            )}
-          </section>
-        )
-      }
-
-      {facts.length > 0 && <WeekPulse rating={pulse} listening={listening} />}
-    </div>
-
-    <p class="stat-line">
-      <span class="tabular">{statLine.join(' · ')}</span>
-      <a href="/insights">What the ratings say →</a>
-    </p>
+    {
+      (featured || facts.length > 0) && (
+        <div class="top">
+          <WeekPulse
+            feature={featured ? { album: featured, label: lovedRating ? 'Lately loved' : 'Highest rated', when: featuredWhen, note: featuredNote } : null}
+            rating={pulse}
+            listening={listening}
+            library={stats}
+          />
+        </div>
+      )
+    }
 
     {
       picks.length > 0 && (
@@ -330,141 +301,9 @@ const statLine = [
     gap: var(--space-7);
   }
 
-  /* The top: the album up front and the week, together on one screen. */
+  /* The top: the album up front and the week, one board. */
   .top {
-    display: grid;
-    gap: var(--space-6);
-    padding-top: var(--space-6);
-  }
-
-  @media (min-width: 64rem) {
-    .top {
-      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-      align-items: stretch;
-      gap: var(--space-6);
-      padding-top: var(--space-5);
-    }
-  }
-
-  .hero {
-    position: relative;
-    display: grid;
-    grid-template-columns: 9.5rem minmax(0, 1fr);
-    align-items: center;
-    gap: var(--space-4) var(--space-5);
-  }
-
-  .hero-art {
-    display: block;
-    overflow: hidden;
-    border-radius: var(--radius-m);
-    box-shadow:
-      0 2px 4px rgb(0 0 0 / 0.3),
-      0 24px 50px -16px rgb(0 0 0 / 0.6);
-    transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
-  }
-
-  .hero:hover .hero-art {
-    transform: translateY(-2px) scale(1.01);
-  }
-
-  .hero-text {
-    display: grid;
-    gap: var(--space-2);
-    min-width: 0;
-  }
-
-  .eyebrow .when {
-    font-weight: 500;
-    letter-spacing: 0;
-    text-transform: none;
-  }
-
-  .hero h2 {
-    display: -webkit-box;
-    overflow: hidden;
-    font-size: clamp(1.5rem, 1.05rem + 2.2vw, 3.4rem);
-    font-weight: 850;
-    letter-spacing: -0.035em;
-    line-height: 1.04;
-    text-wrap: balance;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-  }
-
-  .hero h2 a {
-    text-decoration: none;
-  }
-
-  .hero:hover h2 a {
-    text-decoration: underline;
-    text-decoration-thickness: 2px;
-  }
-
-  .hero-by {
-    overflow: hidden;
-    font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .hero-by :global(a) {
-    position: relative;
-    z-index: 1;
-  }
-
-  .hero-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2) var(--space-4);
-    margin-top: var(--space-2);
-    color: var(--text-muted);
-    font-size: var(--step--1);
-  }
-
-  .note {
-    grid-column: 1 / -1;
-    display: -webkit-box;
-    margin: 0;
-    padding-left: var(--space-4);
-    overflow: hidden;
-    border-left: 2px solid var(--accent);
-    font-style: italic;
-    line-height: 1.4;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-  }
-
-  @media (min-width: 64rem) {
-    .hero {
-      grid-template-columns: 14rem minmax(0, 1fr);
-      align-content: center;
-      gap: var(--space-4) var(--space-6);
-    }
-
-    .note {
-      font-size: var(--step-1);
-    }
-  }
-
-  .stat-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0 var(--space-4);
-    margin-top: calc(var(--space-7) * -1 + var(--space-4));
-    color: var(--text-muted);
-    font-size: var(--step--1);
-  }
-
-  .stat-line a {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--target);
-    color: var(--text-muted);
-    font-weight: 600;
+    padding-top: var(--space-5);
   }
 
   /* The feed: one column on a phone, more where there is room, each card
@@ -526,9 +365,4 @@ const statLine = [
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .hero-art {
-      transition: none;
-    }
-  }
 </style>

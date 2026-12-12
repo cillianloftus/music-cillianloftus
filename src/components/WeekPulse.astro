@@ -1,13 +1,25 @@
 ---
 /**
- * The week at a glance, at the top of the front page: songs rated (and
- * the fortnight's days as bars), time listened against the week before,
- * the song on repeat, the best new rating. Big numbers first, so it reads
- * in a second; each tile goes where it says more.
+ * The top of the front page, as one board of tiles scrolling sideways: the
+ * album up front (lately loved, or the best there is), songs rated this
+ * week (and the fortnight's days as bars), time listened against the week
+ * before, the song, artist and album on repeat, the best new rating, what
+ * was new, the genre of the week, the biggest day, late nights, and the
+ * library's size. Big numbers first, so it reads in a second; each tile
+ * goes where it says more. A tile takes more room only when it needs it
+ * (the album two by two, a long name two columns), packed densely column
+ * by column, and the last column closed up (tile-layout.ts): uneven, never
+ * a hole.
  */
 import CoverArt from './CoverArt.astro';
-import { scoreTone } from '../lib/format';
+import CreditLine from './CreditLine.astro';
+import Score from './Score.astro';
+import { yearOf } from '../lib/dates';
+import { formatRelative, scoreTone, typeLabel } from '../lib/format';
+import type { ReleaseGroupSummary } from '../lib/catalogue';
 import type { RatingPulse } from '../lib/home-pulse';
+import { closeUpColumns, type TileAsk } from '../lib/tile-layout';
+import { hueOf } from '../lib/art/playlist';
 
 export interface Listening {
   minutes: number;
@@ -19,14 +31,39 @@ export interface Listening {
   artist: { name: string; href: string | null; art: string | null; plays: number; minutes: number } | null;
   /** Songs and artists heard for the first time ever. */
   discoveries: { songs: number; artists: number } | null;
+  /** The album played most. */
+  album: { title: string; artist: string; href: string | null; art: string | null; plays: number } | null;
+  /** The genre heard most. */
+  genre: { name: string; href: string; minutes: number; plays: number } | null;
+  biggestDay: { day: string; minutes: number; plays: number } | null;
+  /** Share of the week's minutes from midnight to five. */
+  lateShare: number;
+}
+
+export interface LibrarySize {
+  albums: number;
+  tracks: number;
+  artists: number;
+  ratings: number;
+  ratedAlbums: number;
+}
+
+export interface Feature {
+  album: ReleaseGroupSummary;
+  /** "Lately loved" or "Highest rated". */
+  label: string;
+  when: string | null;
+  note: string | null;
 }
 
 interface Props {
+  feature: Feature | null;
   rating: RatingPulse;
   listening: Listening | null;
+  library: LibrarySize;
 }
 
-const { rating, listening } = Astro.props;
+const { feature, rating, listening, library } = Astro.props;
 
 const hours = (minutes: number) => {
   const m = Math.round(minutes);
@@ -43,13 +80,77 @@ const bestTone = best ? scoreTone(best.score) : null;
 const top = listening?.top ?? null;
 const artist = listening?.artist ?? null;
 const found = listening?.discoveries && listening.discoveries.songs > 0 ? listening.discoveries : null;
+const weekAlbum = listening?.album ?? null;
+const genre = listening?.genre ?? null;
+const bigDay = listening?.biggestDay && listening.biggestDay.minutes >= 30 ? listening.biggestDay : null;
+const late = listening && listening.lateShare >= 0.05 ? Math.round(listening.lateShare * 100) : null;
 const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'narrow', timeZone: 'UTC' });
+const dayName = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+const n = (x: number) => x.toLocaleString('en-GB');
+
+// Which tiles there are, in order, and the room each asks for. The board
+// fills column by column (four rows on a phone, two wide) and scrolls
+// sideways; the album takes two by two, a name too long for one column
+// takes two columns, and the last column is closed up (tile-layout.ts).
+type Kind = 'album' | 'rated' | 'heard' | 'streak' | 'repeat' | 'best' | 'artist' | 'week-album' | 'found' | 'genre' | 'day' | 'late' | 'library' | 'ratings';
+const span = (text: string | undefined) => ((text?.length ?? 0) > 24 ? 2 : 1);
+const tiles: { kind: Kind; w: number }[] = [];
+const add = (kind: Kind, w = 1) => tiles.push({ kind, w });
+if (feature) add('album', 2);
+add('rated');
+add(listened ? 'heard' : 'streak');
+if (top) add('repeat', span(top.title));
+if (best) add('best', span(best.title));
+if (artist) add('artist', span(artist.name));
+if (weekAlbum) add('week-album', span(weekAlbum.title));
+if (found) add('found');
+if (genre) add('genre', span(genre.name));
+if (bigDay) add('day');
+if (late !== null) add('late');
+add('library');
+add('ratings');
+const asks: TileAsk[] = tiles.map((t) => ({ w: t.w, h: t.kind === 'album' ? 2 : 1 }));
+const sm = closeUpColumns(asks, 4);
+const lg = closeUpColumns(asks, 2);
+const place = (kind: Kind) => {
+  const i = tiles.findIndex((t) => t.kind === kind);
+  return `--w: ${asks[i]!.w}; --h: ${sm[i]}; --hl: ${lg[i]}`;
+};
 ---
 
 <section class="pulse" aria-labelledby="pulse-heading">
   <h2 id="pulse-heading" class="visually-hidden">This week</h2>
 
-  <a class="tile rated" href="/diary">
+  {
+    feature && (
+      <article class="tile album link-host" style={place('album')} aria-labelledby="feature-title">
+        <span class="album-art">
+          <CoverArt artKey={feature.album.art_key} title={feature.album.title} sizes="(min-width: 64rem) 18rem, (min-width: 30rem) 40vw, 45vw" priority />
+        </span>
+        <span class="album-text">
+          <span class="eyebrow">
+            {feature.label}
+            {feature.when && <span class="when"> · {formatRelative(feature.when)}</span>}
+          </span>
+          <h2 id="feature-title" class="album-title">
+            <a class="link-whole" href={`/album/${feature.album.id}`}>
+              {feature.album.title}
+            </a>
+          </h2>
+          <span class="album-by">
+            <CreditLine credits={feature.album.credits} />
+          </span>
+          <span class="album-meta">
+            <Score quality={feature.album.quality_score} personal={feature.album.personal_score} size="l" />
+            <span>{[typeLabel(feature.album.type), yearOf(feature.album.first_release_date)].filter(Boolean).join(' · ')}</span>
+          </span>
+          {feature.note && <q class="album-note">{feature.note}</q>}
+        </span>
+      </article>
+    )
+  }
+
+  <a class="tile rated" href="/diary" style={place('rated')}>
     <span class="eyebrow">Rated this week</span>
     <span class="big tabular">{rating.week.toLocaleString('en-GB')}</span>
     <span class="unit">{rating.week === 1 ? 'song' : 'songs'}{rating.streak > 1 && <span class="streak"> · {rating.streak}-day streak</span>}</span>
@@ -69,7 +170,7 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
 
   {
     listened ? (
-      <a class="tile heard" href="/recap/last-7-days">
+      <a class="tile heard" href="/recap/last-7-days" style={place('heard')}>
         <span class="eyebrow">Listened</span>
         <span class="big tabular">{listened.big}</span>
         <span class="unit">{listened.unit || 'this week'}</span>
@@ -92,7 +193,7 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
         </span>
       </a>
     ) : (
-      <a class="tile" href="/diary">
+      <a class="tile" href="/diary" style={place('streak')}>
         <span class="eyebrow">Streak</span>
         <span class="big tabular">{rating.streak}</span>
         <span class="unit">{rating.streak === 1 ? 'day' : 'days'} in a row rating</span>
@@ -103,7 +204,7 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
 
   {
     top && (
-      <a class="tile repeat" href={top.href ?? '/recap/last-7-days'}>
+      <a class="tile repeat" href={top.href ?? '/recap/last-7-days'} style={place('repeat')}>
         <span class="repeat-art" aria-hidden="true">
           <CoverArt artKey={top.art} title={top.title} sizes="(min-width: 64rem) 16rem, 50vw" />
         </span>
@@ -117,7 +218,7 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
 
   {
     best && (
-      <a class:list={['tile best', { wide: !top }]} href={`/track/${best.id}`}>
+      <a class="tile best" href={`/track/${best.id}`} style={place('best')}>
         <span class="eyebrow">Best new rating</span>
         <span class:list={['big tabular', bestTone!.className]} style={bestTone!.style}>
           {best.score}
@@ -130,7 +231,7 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
 
   {
     artist && (
-      <a class:list={['tile repeat', { wide: !found }]} href={artist.href ?? '/recap/last-7-days'}>
+      <a class="tile repeat" href={artist.href ?? '/recap/last-7-days'} style={place('artist')}>
         <span class="repeat-art" aria-hidden="true">
           <CoverArt artKey={artist.art} title={artist.name} sizes="(min-width: 64rem) 16rem, 50vw" />
         </span>
@@ -146,7 +247,7 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
 
   {
     found && (
-      <a class:list={['tile', { wide: !artist }]} href="/recap/last-7-days">
+      <a class="tile" href="/recap/last-7-days" style={place('found')}>
         <span class="eyebrow">New to you</span>
         <span class="big tabular">{found.songs}</span>
         <span class="unit">{found.songs === 1 ? 'song' : 'songs'} heard for the first time</span>
@@ -156,13 +257,121 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
       </a>
     )
   }
+
+  {
+    weekAlbum && (
+      <a class="tile repeat" href={weekAlbum.href ?? '/recap/last-7-days'} style={place('week-album')}>
+        <span class="repeat-art" aria-hidden="true">
+          <CoverArt artKey={weekAlbum.art} title={weekAlbum.title} sizes="(min-width: 64rem) 16rem, 50vw" />
+        </span>
+        <span class="eyebrow">Album of the week</span>
+        <span class="repeat-title">{weekAlbum.title}</span>
+        <span class="repeat-by">{weekAlbum.artist}</span>
+        <span class="foot tabular">{weekAlbum.plays} plays</span>
+      </a>
+    )
+  }
+
+  {
+    genre && (
+      <a class="tile genre" href={genre.href} style={`${place('genre')}; --g: ${hueOf(genre.name)}`}>
+        <span class="eyebrow">Genre of the week</span>
+        <span class="genre-name">{genre.name}</span>
+        <span class="foot tabular">
+          {hours(genre.minutes).big}
+          {hours(genre.minutes).unit && ` ${hours(genre.minutes).unit}`} · {n(genre.plays)} plays
+        </span>
+      </a>
+    )
+  }
+
+  {
+    bigDay && (
+      <a class="tile" href="/recap/last-7-days" style={place('day')}>
+        <span class="eyebrow">Biggest day</span>
+        <span class="big tabular">{hours(bigDay.minutes).big}</span>
+        <span class="unit">{hours(bigDay.minutes).unit ? `${hours(bigDay.minutes).unit} on ` : 'on '}{dayName(bigDay.day)}</span>
+        <span class="foot tabular">{n(bigDay.plays)} plays</span>
+      </a>
+    )
+  }
+
+  {
+    late !== null && (
+      <a class="tile late" href="/recap/last-7-days" style={place('late')}>
+        <span class="eyebrow">Late nights</span>
+        <span class="big tabular">{late}%</span>
+        <span class="unit">of it after midnight</span>
+        <span class="foot">Midnight to five</span>
+      </a>
+    )
+  }
+
+  <a class="tile" href="/albums" style={place('library')}>
+    <span class="eyebrow">In the library</span>
+    <span class="big tabular">{n(library.albums)}</span>
+    <span class="unit">albums</span>
+    <span class="foot tabular">{n(library.tracks)} tracks · {n(library.artists)} artists</span>
+  </a>
+
+  <a class="tile" href="/insights" style={place('ratings')}>
+    <span class="eyebrow">Ratings</span>
+    <span class="big tabular">{n(library.ratings)}</span>
+    <span class="unit">{n(library.ratedAlbums)} albums scored</span>
+    <span class="foot">What they say →</span>
+  </a>
 </section>
 
 <style>
+  /* A board of tiles filled column by column, scrolling sideways: four rows
+     on a phone, two wide, with the next column peeking in at the edge. */
   .pulse {
+    --row: 10rem;
+    --gap: var(--space-3);
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-3);
+    grid-template-rows: repeat(4, var(--row));
+    grid-auto-flow: column dense;
+    /* Sized by the board's own width: two and a bit columns on a phone. */
+    grid-auto-columns: calc((100% - 2 * var(--gap)) / 2.3);
+    gap: var(--gap);
+    /* Edge to edge, the first column lined up with the page. */
+    margin: 0 calc(var(--gutter) * -1);
+    padding: 0 var(--gutter) var(--space-1);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: var(--gutter);
+    scrollbar-width: none;
+  }
+
+  .pulse::-webkit-scrollbar {
+    display: none;
+  }
+
+  .pulse > .tile {
+    grid-column: span var(--w, 1);
+    grid-row: span var(--h, 1);
+    min-height: 0;
+    scroll-snap-align: start;
+  }
+
+  @media (min-width: 40rem) {
+    .pulse {
+      grid-auto-columns: calc((100% - 3 * var(--gap)) / 3.4);
+    }
+  }
+
+  @media (min-width: 64rem) {
+    .pulse {
+      --row: 10.5rem;
+      --gap: var(--space-4);
+      grid-template-rows: repeat(2, var(--row));
+      grid-auto-columns: calc((100% - 4 * var(--gap)) / 4.4);
+    }
+
+    .pulse > .tile {
+      grid-row: span var(--hl, 1);
+    }
   }
 
   .tile {
@@ -171,7 +380,6 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
     flex-direction: column;
     gap: 2px;
     min-width: 0;
-    min-height: 9.5rem;
     padding: var(--space-3) var(--space-4);
     overflow: hidden;
     border: 1px solid var(--border);
@@ -192,8 +400,138 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
     transform: scale(0.985);
   }
 
-  .tile.wide {
-    grid-column: 1 / -1;
+  /* The album up front, two by two: its cover beside the words. */
+  .tile.album {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+
+  .album-art {
+    display: block;
+    overflow: hidden;
+    border-radius: var(--radius-m);
+    box-shadow:
+      0 2px 4px rgb(0 0 0 / 0.25),
+      0 18px 40px -16px rgb(0 0 0 / 0.55);
+    transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .album:hover .album-art {
+    transform: translateY(-2px) scale(1.01);
+  }
+
+  .album-art :global(.cover) {
+    display: block;
+    width: 100%;
+  }
+
+  .album-text {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-self: stretch;
+    gap: var(--space-1);
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .when {
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .album-title {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: var(--step-1);
+    font-weight: 850;
+    letter-spacing: -0.03em;
+    line-height: 1.08;
+    text-wrap: balance;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  .album-title a {
+    text-decoration: none;
+  }
+
+  .album:hover .album-title a {
+    text-decoration: underline;
+  }
+
+  .album-by {
+    overflow: hidden;
+    font-size: var(--step--1);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .album-by :global(a) {
+    position: relative;
+    z-index: 1;
+  }
+
+  .album-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+    margin-top: auto;
+    padding-top: var(--space-1);
+    color: var(--text-muted);
+    font-size: 0.78rem;
+  }
+
+  .album-note {
+    display: -webkit-box;
+    margin-top: var(--space-2);
+    padding-left: var(--space-3);
+    overflow: hidden;
+    border-left: 2px solid var(--accent);
+    font-size: var(--step--1);
+    font-style: italic;
+    line-height: 1.4;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+  }
+
+  .album-meta {
+    margin-top: var(--space-2);
+  }
+
+  @media (min-width: 64rem) {
+    .tile.album {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: var(--space-5);
+      padding: var(--space-4);
+    }
+
+    .album-title {
+      font-size: clamp(1.6rem, 0.8rem + 1.6vw, 2.6rem);
+      line-height: 1.02;
+    }
+
+    .album-by {
+      font-size: var(--step-0, 1rem);
+    }
+
+    .album-meta {
+      margin-top: var(--space-2);
+      font-size: var(--step--1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .album-art {
+      transition: none;
+    }
   }
 
   .eyebrow {
@@ -246,12 +584,19 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
 
   /* The days as small bars along the tile's foot: this week bright, the
      week before faint. */
+  /* In a tile of fixed height, the bars give way before the words do. */
   .bars {
     display: flex;
+    flex: 1 1 1.75rem;
     align-items: end;
     gap: 3px;
-    height: 1.75rem;
+    min-height: 0.75rem;
+    max-height: 1.75rem;
     margin-top: var(--space-2);
+  }
+
+  .tile > :not(.bars) {
+    flex-shrink: 0;
   }
 
   .bars > span {
@@ -338,6 +683,41 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
 
   .best-title {
     margin-top: var(--space-2);
+  }
+
+  /* The genre of the week in its own colour, as on the genre map. */
+  .genre {
+    border-color: transparent;
+    background:
+      radial-gradient(circle at 100% 0%, oklch(0.62 0.16 var(--g) / 0.55), transparent 70%),
+      oklch(0.32 0.07 var(--g));
+    color: #fff;
+  }
+
+  .genre .eyebrow,
+  .genre .foot {
+    color: rgb(255 255 255 / 0.78);
+  }
+
+  .genre-name {
+    display: -webkit-box;
+    margin-top: auto;
+    overflow: hidden;
+    font-size: var(--step-1);
+    font-weight: 850;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .genre .foot {
+    margin-top: var(--space-1);
+    padding-top: 0;
+  }
+
+  .late {
+    background: linear-gradient(160deg, oklch(0.26 0.06 275), color-mix(in srgb, var(--surface-1) 85%, transparent));
   }
 
   .best .foot {
