@@ -377,7 +377,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
         {refreshed === 'failed' && <p role="alert" class="muted small">That lookup failed; try again shortly.</p>}
         {/* What MusicBrainz says they are ("US rapper") is the eyebrow; else just Artist. */}
         <p class="eyebrow">{artist.disambiguation || 'Artist'}</p>
-        <h1>{artist.name}</h1>
+        <h1 style={`--chars: ${[...artist.name].length}`}>{artist.name}</h1>
         {/* The score first after the name: it is what the site is for. Then
             who is in them, who they are, other names, and their genres. */}
           {(average !== null || count || togetherFacts) && (
@@ -1049,6 +1049,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
   .who {
     display: grid;
     gap: var(--space-5);
+    container-type: inline-size;
   }
 
   .portrait {
@@ -1204,7 +1205,9 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
   /* The tight display name hangs its descenders low: room beneath it. */
   h1 {
     margin-bottom: var(--space-3);
-    font-size: clamp(2.6rem, 1.4rem + 5vw, 5.5rem);
+    /* One line where it can be: a long name shrinks to fit the column, down
+       to a floor; only a very long one ("Black Country, New Road" fits) wraps. */
+    font-size: clamp(2rem, 100cqi / (var(--chars) * 0.56), clamp(2.6rem, 1.4rem + 5vw, 5.5rem));
     font-weight: 850;
     letter-spacing: -0.045em;
     line-height: 0.92;
@@ -1423,7 +1426,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
   .verdict {
     display: flex;
     align-items: center;
-    gap: var(--space-6);
+    gap: var(--space-4);
   }
 
   .verdict-facts {
@@ -1440,7 +1443,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
   }
 
   .verdict-score + .verdict-facts {
-    padding-left: var(--space-6);
+    padding-left: var(--space-4);
     border-left: 1px solid var(--border);
   }
 

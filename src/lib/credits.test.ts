@@ -129,6 +129,23 @@ describe('merging artists', () => {
       { id: 'p2', credited_as: null },
     ]);
   });
+
+  it('carries their links across, as for a side name with a page of its own (Doc D)', async () => {
+    insert(db, 'artist', [
+      { id: 'logic', name: 'Logic', sort_name: 'Logic', source: 'musicbrainz' },
+      { id: 'docd', name: 'Doc D', sort_name: 'Doc D', source: 'musicbrainz' },
+    ]);
+    insert(db, 'artist_url', [
+      { artist_id: 'logic', kind: 'website', url: 'https://logic.example' },
+      { artist_id: 'docd', kind: 'website', url: 'https://logic.example' },
+      { artist_id: 'docd', kind: 'instagram', url: 'https://instagram.com/docd' },
+    ]);
+    await mergeArtists('logic', 'docd', { keepName: true });
+    expect(db.prepare(`SELECT artist_id, url FROM artist_url ORDER BY url`).all()).toEqual([
+      { artist_id: 'logic', url: 'https://instagram.com/docd' },
+      { artist_id: 'logic', url: 'https://logic.example' },
+    ]);
+  });
 });
 
 describe('folding one album into another', () => {

@@ -112,6 +112,7 @@ export async function mergeArtists(keepId: string, goneId: string, { keepName }:
     ...move('artist_credit', 'artist_id'),
     ...move('artist_alias', 'artist_id'),
     ...move('artist_image', 'artist_id'),
+    ...move('artist_url', 'artist_id'),
     db.prepare(`UPDATE OR IGNORE artist_link SET artist_id = ?1 WHERE artist_id = ?2`).bind(keepId, goneId),
     db.prepare(`UPDATE OR IGNORE artist_link SET other_id = ?1 WHERE other_id = ?2`).bind(keepId, goneId),
     db.prepare(`DELETE FROM artist_link WHERE artist_id = ?1 OR other_id = ?1 OR artist_id = other_id`).bind(goneId),

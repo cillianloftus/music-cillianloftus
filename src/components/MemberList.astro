@@ -34,7 +34,7 @@ const rest = ordered.slice(first.length);
           <div>
             <dt>
               <a href={`/artist/${m.id}`}>{m.name}</a>
-              {m.years && <span class="years"> ({m.years})</span>}
+              {m.years && <span class="years">{m.years}</span>}
             </dt>
             <dd>{roles.get(m.id)?.join(', ') || 'Member'}</dd>
           </div>
@@ -47,7 +47,7 @@ const rest = ordered.slice(first.length);
               <div>
                 <dt>
                   <a href={`/artist/${m.id}`}>{m.name}</a>
-                  {m.years && <span class="years"> ({m.years})</span>}
+                  {m.years && <span class="years">{m.years}</span>}
                 </dt>
                 <dd>{roles.get(m.id)?.join(', ') || 'Member'}</dd>
               </div>
@@ -94,6 +94,13 @@ const rest = ordered.slice(first.length);
 
   .years {
     color: var(--text-muted);
+  }
+
+  /* A former member's years sit small under their name, out of the way. */
+  dt .years {
+    display: block;
+    color: var(--text-muted);
+    font-size: var(--step--1);
     font-weight: 400;
   }
 </style>
