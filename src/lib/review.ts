@@ -11,6 +11,7 @@
 
 import { noRealCover } from './stand-in-art';
 import { env } from 'cloudflare:workers';
+import { inheritForNewSongs } from './inherited';
 import { normaliseName, normaliseTitle } from './text';
 import { splitVersion, versionPairs } from './versions';
 
@@ -454,8 +455,19 @@ export async function dismiss(id: string): Promise<void> {
  * playlists. Uses the work one of them already has, or creates one. Only
  * recordings with no work are changed: moving a recording between works
  * is a work merge, which is not this.
+ *
+ * An unrated version takes the rated one's score at once (0075), not at
+ * the nightly rebuild. Runs of many links pass `linked` instead, collect
+ * the recordings and call inheritForNewSongs once at the end.
  */
-export async function linkWork(id: string): Promise<string> {
+export async function linkWork(id: string, { linked }: { linked?: string[] } = {}): Promise<string> {
+  const { workId, recordings } = await linkPair(id);
+  if (linked) linked.push(...recordings);
+  else await inheritForNewSongs(recordings).catch((error) => console.warn('Borrowed scores after linking failed', error));
+  return workId;
+}
+
+async function linkPair(id: string): Promise<{ workId: string; recordings: string[] }> {
   const a = await anomaly(id);
   if (!a || a.status !== 'open') throw new ReviewError('That item is no longer open.');
   if (a.kind !== 'near_duplicate_recording' && a.kind !== 'unlinked_rated_recording' && a.kind !== 'version_of_recording') {
@@ -487,7 +499,7 @@ export async function linkWork(id: string): Promise<string> {
     env.DB.prepare(`UPDATE anomaly SET status = 'resolved', resolution = 'linked_work' WHERE id = ?`).bind(id),
   );
   await env.DB.batch(statements);
-  return workId;
+  return { workId, recordings: ids };
 }
 
 /** Open version pairs whose titles name the version: the ones "Link all" takes. */
@@ -507,10 +519,11 @@ export async function linkableVersions(): Promise<{ id: string; title: string }[
 export async function linkAllVersions({ budgetMs }: { budgetMs: number }): Promise<{ merged: number; left: number }> {
   const stop = Date.now() + budgetMs;
   let merged = 0;
+  const linked: string[] = [];
   for (const { id } of await linkableVersions()) {
     if (Date.now() > stop || merged >= 300) break;
     try {
-      await linkWork(id);
+      await linkWork(id, { linked });
       merged++;
     } catch (error) {
       // Already in different songs: left for a person to judge.
@@ -518,6 +531,7 @@ export async function linkAllVersions({ budgetMs }: { budgetMs: number }): Promi
       await env.DB.prepare(`UPDATE anomaly SET skipped_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`).bind(id).run();
     }
   }
+  await inheritForNewSongs([...new Set(linked)]).catch((error) => console.warn('Borrowed scores after linking failed', error));
   return { merged, left: (await linkableVersions()).length };
 }
 

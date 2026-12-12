@@ -13,6 +13,7 @@
 
 import { env } from 'cloudflare:workers';
 import { ownerId } from './auth/user';
+import { inheritForNewSongs } from './inherited';
 import { compareAll, suggestedIntent } from './review-compare';
 import { dismiss, linkWork, same, type Anomaly } from './review';
 import { connection, spotifyFor } from './spotify/client';
@@ -106,10 +107,10 @@ export interface Overnight {
 }
 
 /** Applies one answer, as the review page's button would. */
-async function apply(id: string, intent: string): Promise<void> {
+async function apply(id: string, intent: string, linked: string[]): Promise<void> {
   if (intent === 'same') await same(id);
   else if (intent === 'same_identical') await same(id, 'identical');
-  else if (intent === 'link_work') await linkWork(id);
+  else if (intent === 'link_work') await linkWork(id, { linked });
   else if (intent === 'dismiss') await dismiss(id);
   else throw new Error(`No overnight answer for ${intent}`);
 }
@@ -119,6 +120,8 @@ export async function answerSureOvernight({ limit = 250, scan = 400, budgetMs = 
   let cursor = (await env.CACHE.get(CURSOR_KEY)) ?? '';
   let wrapped = false;
   const out: Overnight = { at: new Date().toISOString(), scanned: 0, answered: [], failed: 0 };
+  // Versions linked tonight borrow their scores in one rebuild at the end, not one each.
+  const linked: string[] = [];
   while (out.scanned < scan && out.answered.length < limit && Date.now() - started < budgetMs) {
     const page = (
       await env.DB.prepare(
@@ -146,7 +149,7 @@ export async function answerSureOvernight({ limit = 250, scan = 400, budgetMs = 
       const still = await env.DB.prepare(`SELECT 1 AS open FROM anomaly WHERE id = ? AND status = 'open'`).bind(a.id).first();
       if (!still) continue;
       try {
-        if (!dryRun) await apply(a.id, intent);
+        if (!dryRun) await apply(a.id, intent, linked);
         out.answered.push({ title: c.a.title, intent, kind: a.kind });
       } catch (error) {
         out.failed++;
@@ -156,6 +159,7 @@ export async function answerSureOvernight({ limit = 250, scan = 400, budgetMs = 
     }
   }
   if (dryRun) return out;
+  await inheritForNewSongs([...new Set(linked)]).catch((error) => console.warn('Borrowed scores after overnight links failed', error));
   await env.CACHE.put(CURSOR_KEY, cursor);
   if (out.answered.length || out.failed) await env.CACHE.put(OVERNIGHT_KEY, JSON.stringify(out), { expirationTtl: 7 * 24 * 3600 });
   return out;

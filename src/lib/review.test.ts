@@ -136,6 +136,19 @@ describe('linking a work', () => {
     expect((await openAnomalies()).some((a) => a.kind === 'near_duplicate_recording')).toBe(false);
   });
 
+  it('gives the unrated one the rated one’s score at once, not at the nightly rebuild', async () => {
+    seedDuplicates();
+    insert(db, 'rating', [{ id: 'r-a2', user_id: 'u-owner', entity_type: 'recording', entity_id: 'a2', depth: 'gut', gut_score: 8, rated_at: '2026-03-01T00:00:00.000Z' }]);
+    await detectAnomalies();
+    const dup = (await openAnomalies()).find((a) => a.kind === 'near_duplicate_recording')!;
+    await linkWork(dup.id);
+    const score = (id: string) =>
+      db.prepare(`SELECT quality_score q, inherited FROM v_recording_score WHERE recording_id = ? AND user_id = 'u-owner'`).get(id) as
+        | { q: number; inherited: number }
+        | undefined;
+    expect(score('a2-dup')).toEqual({ q: score('a2')!.q, inherited: 1 });
+  });
+
   it('reuses the work one recording already has', async () => {
     seedDuplicates();
     insert(db, 'work', [{ id: 'w-a2', title: 'Song A2', source: 'manual' }]);
