@@ -15,6 +15,10 @@ export interface Listening {
   previous: number | null;
   days: { day: string; minutes: number }[];
   top: { title: string; artist: string; href: string | null; art: string | null; plays: number } | null;
+  /** The artist played most. */
+  artist: { name: string; href: string | null; art: string | null; plays: number; minutes: number } | null;
+  /** Songs and artists heard for the first time ever. */
+  discoveries: { songs: number; artists: number } | null;
 }
 
 interface Props {
@@ -37,6 +41,8 @@ const gap = rating.average !== null && rating.usual !== null ? rating.average - 
 const best = rating.best;
 const bestTone = best ? scoreTone(best.score) : null;
 const top = listening?.top ?? null;
+const artist = listening?.artist ?? null;
+const found = listening?.discoveries && listening.discoveries.songs > 0 ? listening.discoveries : null;
 const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'narrow', timeZone: 'UTC' });
 ---
 
@@ -118,6 +124,35 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
         </span>
         <span class="best-title">{best.title}</span>
         {best.by && <span class="foot">{best.by}</span>}
+      </a>
+    )
+  }
+
+  {
+    artist && (
+      <a class:list={['tile repeat', { wide: !found }]} href={artist.href ?? '/recap/last-7-days'}>
+        <span class="repeat-art" aria-hidden="true">
+          <CoverArt artKey={artist.art} title={artist.name} sizes="(min-width: 64rem) 16rem, 50vw" />
+        </span>
+        <span class="eyebrow">Most played</span>
+        <span class="repeat-title">{artist.name}</span>
+        <span class="foot tabular">
+          {artist.plays} plays · {hours(artist.minutes).big}
+          {hours(artist.minutes).unit && ` ${hours(artist.minutes).unit}`}
+        </span>
+      </a>
+    )
+  }
+
+  {
+    found && (
+      <a class:list={['tile', { wide: !artist }]} href="/recap/last-7-days">
+        <span class="eyebrow">New to you</span>
+        <span class="big tabular">{found.songs}</span>
+        <span class="unit">{found.songs === 1 ? 'song' : 'songs'} heard for the first time</span>
+        <span class="foot">
+          {found.artists > 0 ? `${found.artists} new ${found.artists === 1 ? 'artist' : 'artists'} among them` : 'All from artists you knew'}
+        </span>
       </a>
     )
   }
