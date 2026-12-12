@@ -144,11 +144,6 @@ const words = lifeWords(about.kind);
 const age = ageOf(about);
 const born = formatPartialDate(about.begin_date, about.begin_precision);
 const died = formatPartialDate(about.end_date, about.end_precision);
-const identity = [
-  born ? `${words.begin} ${born}${age !== null ? ` (${age})` : ''}` : null,
-  died ? `${words.end} ${died}` : null,
-  about.area,
-].filter(Boolean);
 // Names they go by. Search hints stay searchable but are often misspellings
 // ("Fleedwood Mac"), so they are shown only when they are a real name
 // MusicBrainz filed loosely: never for a group, and only alongside a legal name.
@@ -165,10 +160,19 @@ const otherNames = about.aliases.filter(
 // then the other names, less any that is already one of those pages.
 const fold = (s: string) => s.toLocaleLowerCase('en');
 const linked = new Set(about.sameAs.map((m) => fold(m.name)));
+// Their legal name next: it says most about who they are.
 const knownAs: { name: string; id?: string }[] = [
   ...about.sameAs.map((m) => ({ name: m.name, id: m.id })),
-  ...otherNames.filter((a) => !linked.has(fold(a.name))).map((a) => ({ name: a.name })),
+  ...otherNames
+    .filter((a) => !linked.has(fold(a.name)))
+    .sort((a, b) => Number(b.kind === 'legal') - Number(a.kind === 'legal'))
+    .map((a) => ({ name: a.name })),
 ];
+// A long list of names shows the first few, the rest a tap away.
+const KNOWN_SHOWN = 4;
+const knownFirst = knownAs.length > KNOWN_SHOWN + 1 ? knownAs.slice(0, KNOWN_SHOWN) : knownAs;
+const knownRest = knownAs.slice(knownFirst.length);
+const hasFacts = born || died || about.area || about.memberOf.length > 0 || knownAs.length > 0;
 const firstImage = images[0];
 // "Photo: Name, CC BY-SA 4.0 · Wikimedia Commons", without saying the source twice.
 const captionOf = (img: (typeof images)[number]) =>
@@ -371,7 +375,8 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
         }
         {refreshed === '1' && <p role="status" class="muted small">Updated.</p>}
         {refreshed === 'failed' && <p role="alert" class="muted small">That lookup failed; try again shortly.</p>}
-        <p class="eyebrow">Artist</p>
+        {/* What MusicBrainz says they are ("US rapper") is the eyebrow; else just Artist. */}
+        <p class="eyebrow">{artist.disambiguation || 'Artist'}</p>
         <h1>{artist.name}</h1>
         {/* The score first after the name: it is what the site is for. Then
             who is in them, who they are, other names, and their genres. */}
@@ -398,36 +403,66 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
             </div>
           )}
         <MemberList members={about.members} roles={memberRolesOf} />
+        {/* Who they are, in labelled rows on one panel, as a group's members are. */}
         {
-          about.memberOf.length > 0 && (
-            <p class="muted">
-              Member of{' '}
-              {about.memberOf.map((m, i) => (
-                <>
-                  {i > 0 && ', '}
-                  <a href={`/artist/${m.id}`}>{m.name}</a>
-                  {m.years && <span class="years"> ({m.years})</span>}
-                </>
-              ))}
-            </p>
-          )
-        }
-        {
-          (identity.length > 0 || artist.disambiguation) && (
-            <p class="identity">{[...identity, artist.disambiguation].filter(Boolean).join(' · ')}</p>
-          )
-        }
-        {
-          knownAs.length > 0 && (
-            <p class="muted aka">
-              Also known as{' '}
-              {knownAs.map((k, i) => (
-                <>
-                  {i > 0 && ', '}
-                  {k.id ? <a href={`/artist/${k.id}`}>{k.name}</a> : k.name}
-                </>
-              ))}
-            </p>
+          hasFacts && (
+            <dl class:list={["pairs facts", { panel: about.members.length === 0 }]}>
+              {born && (
+                <div>
+                  <dt>{words.begin}</dt>
+                  <dd>{born}{age !== null && <span class="muted"> ({age})</span>}</dd>
+                </div>
+              )}
+              {died && (
+                <div>
+                  <dt>{words.end}</dt>
+                  <dd>{died}</dd>
+                </div>
+              )}
+              {about.area && (
+                <div>
+                  <dt>From</dt>
+                  <dd>{about.area}</dd>
+                </div>
+              )}
+              {about.memberOf.length > 0 && (
+                <div>
+                  <dt>Member of</dt>
+                  <dd>
+                    {about.memberOf.map((m, i) => (
+                      <>
+                        {i > 0 && ', '}
+                        <a href={`/artist/${m.id}`}>{m.name}</a>
+                        {m.years && <span class="years"> ({m.years})</span>}
+                      </>
+                    ))}
+                  </dd>
+                </div>
+              )}
+              {knownAs.length > 0 && (
+                <div>
+                  <dt>Also known as</dt>
+                  <dd>
+                    {knownFirst.map((k, i) => (
+                      <>
+                        {i > 0 && ', '}
+                        {k.id ? <a href={`/artist/${k.id}`}>{k.name}</a> : k.name}
+                      </>
+                    ))}
+                    {knownRest.length > 0 && (
+                      <Disclosure heading={`${knownRest.length} more`} quiet>
+                        {knownRest.map((k, i) => (
+                          <>
+                            {i > 0 && ', '}
+                            {k.id ? <a href={`/artist/${k.id}`}>{k.name}</a> : k.name}
+                          </>
+                        ))}
+                      </Disclosure>
+                    )}
+                  </dd>
+                </div>
+              )}
+            </dl>
           )
         }
         <GenreChips genres={genres} />
@@ -1153,13 +1188,17 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
     color: inherit;
   }
 
-  .identity {
+  .facts dt {
     color: var(--text-muted);
-    font-size: var(--step-0);
   }
 
-  .aka {
-    font-style: italic;
+  /* Under a group's members panel: no second panel, but in line with its text. */
+  .facts:not(.panel) {
+    padding-inline: var(--space-4);
+  }
+
+  .facts .years {
+    color: var(--text-muted);
   }
 
   /* The tight display name hangs its descenders low: room beneath it. */
