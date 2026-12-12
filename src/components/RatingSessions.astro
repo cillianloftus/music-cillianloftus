@@ -1,0 +1,225 @@
+---
+/**
+ * Recent ratings by sitting (home-pulse.ts ratingSessions): one card per
+ * album worked through, its songs' scores as a row of coloured bars in the
+ * order rated, the best and the lowest named; a lone song or album as
+ * itself. A night spent on one record reads as one thing.
+ */
+import CoverArt from './CoverArt.astro';
+import CreditLine from './CreditLine.astro';
+import Score from './Score.astro';
+import { formatRelative, scoreHue } from '../lib/format';
+import type { RatingSession } from '../lib/home-pulse';
+
+interface Props {
+  sessions: RatingSession[];
+}
+
+const { sessions } = Astro.props;
+const scored = (s: RatingSession) => s.songs.filter((r) => r.quality_score !== null);
+const mean = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) / (xs.length || 1));
+---
+
+<ul role="list" class="sessions">
+  {
+    sessions.map((s) => {
+      const songs = [...s.songs].reverse();
+      const lone = !s.album && s.songs.length === 1 ? s.songs[0]! : null;
+      const href = lone ? `/track/${lone.entity_id}` : s.albumId ? `/album/${s.albumId}` : '#';
+      const title = lone ? lone.title : s.title;
+      const withScore = scored(s);
+      const top = withScore.length > 1 ? [...withScore].sort((a, b) => b.quality_score! - a.quality_score!) : [];
+      const note = s.album?.impact_note ?? s.songs.find((r) => r.impact_note)?.impact_note ?? null;
+      const credits = lone ? lone.credits : (s.album?.credits ?? s.credits).filter((c) => c.role === 'primary');
+      return (
+        <li class="session link-host">
+          <span class="art">
+            <CoverArt artKey={s.artKey} title={s.title} sizes="4.5rem" />
+          </span>
+          <span class="text">
+            <a class="title link-whole" href={href}>
+              {title}
+            </a>
+            <span class="by">
+              <CreditLine credits={credits} />
+            </span>
+            <span class="what">
+              {lone ? (
+                lone.album_title ? `Song on ${lone.album_title}` : 'Song'
+              ) : s.songs.length > 0 ? (
+                `${s.songs.length} ${s.songs.length === 1 ? 'song' : 'songs'}${s.album ? ' and the album' : ''}`
+              ) : (
+                'The album'
+              )}
+              {' · '}
+              <time datetime={s.at}>{formatRelative(s.at)}</time>
+            </span>
+          </span>
+          <span class="side">
+            {s.album || lone ? (
+              <Score quality={(s.album ?? lone)!.quality_score} personal={(s.album ?? lone)!.personal_score} size="m" />
+            ) : (
+              <>
+                <Score quality={mean(withScore.map((r) => r.quality_score!))} personal={null} size="m" />
+                <span class="avg">average</span>
+              </>
+            )}
+          </span>
+          {songs.length > 1 && (
+            <span class="strip">
+              <span class="bars" aria-hidden="true">
+                {songs.map((r) =>
+                  r.quality_score === null ? (
+                    <span class="none" title={r.title} />
+                  ) : (
+                    <span style={`--v: ${Math.max(0.08, r.quality_score / 100)}; --h: ${scoreHue(r.quality_score)}`} title={`${r.title}: ${Math.round(r.quality_score)}`} />
+                  ),
+                )}
+              </span>
+              {top.length > 1 && (
+                <span class="ends">
+                  <span>
+                    Best <a href={`/track/${top[0]!.entity_id}`}>{top[0]!.title}</a> <b class="tabular">{Math.round(top[0]!.quality_score!)}</b>
+                  </span>
+                  <span>
+                    Lowest <a href={`/track/${top.at(-1)!.entity_id}`}>{top.at(-1)!.title}</a> <b class="tabular">{Math.round(top.at(-1)!.quality_score!)}</b>
+                  </span>
+                </span>
+              )}
+            </span>
+          )}
+          {note && <q class="note">{note}</q>}
+        </li>
+      );
+    })
+  }
+</ul>
+
+<style>
+  .sessions {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .session {
+    display: grid;
+    grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+    align-items: start;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l, var(--radius-m));
+    background: color-mix(in srgb, var(--surface-1) 85%, transparent);
+  }
+
+  .art {
+    overflow: hidden;
+    border-radius: var(--radius-s);
+  }
+
+  .text {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+    line-height: 1.3;
+  }
+
+  .title,
+  .by,
+  .what {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .title {
+    font-weight: 750;
+    text-decoration: none;
+  }
+
+  .session:hover .title {
+    text-decoration: underline;
+  }
+
+  .by,
+  .what {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+  }
+
+  .what time {
+    color: inherit;
+    font-size: inherit;
+  }
+
+  .side {
+    display: grid;
+    justify-items: end;
+  }
+
+  .avg {
+    color: var(--text-subtle);
+    font-size: 0.7rem;
+  }
+
+  /* The songs' scores in the order rated, each bar its score's colour. */
+  .strip {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .bars {
+    display: flex;
+    align-items: end;
+    gap: 3px;
+    height: 2.25rem;
+  }
+
+  .bars > span {
+    flex: 1;
+    max-width: 1.5rem;
+    height: calc(var(--v) * 100%);
+    border-radius: 3px 3px 1px 1px;
+    background: oklch(var(--score-l) var(--score-c) var(--h));
+  }
+
+  .bars > span.none {
+    height: 2px;
+    background: var(--border);
+  }
+
+  .ends {
+    display: grid;
+    gap: 2px;
+    color: var(--text-muted);
+    font-size: var(--step--1);
+  }
+
+  .ends > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ends a {
+    position: relative;
+    z-index: 1;
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .ends b {
+    color: var(--text);
+  }
+
+  .note {
+    grid-column: 1 / -1;
+    font-style: italic;
+    text-wrap: pretty;
+  }
+</style>

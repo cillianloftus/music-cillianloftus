@@ -1,0 +1,322 @@
+---
+/**
+ * The week at a glance, at the top of the front page: songs rated (and
+ * the fortnight's days as bars), time listened against the week before,
+ * the song on repeat, the best new rating. Big numbers first, so it reads
+ * in a second; each tile goes where it says more.
+ */
+import CoverArt from './CoverArt.astro';
+import { scoreTone } from '../lib/format';
+import type { RatingPulse } from '../lib/home-pulse';
+
+export interface Listening {
+  minutes: number;
+  /** The week before's minutes, when there was listening then. */
+  previous: number | null;
+  days: { day: string; minutes: number }[];
+  top: { title: string; artist: string; href: string | null; art: string | null; plays: number } | null;
+}
+
+interface Props {
+  rating: RatingPulse;
+  listening: Listening | null;
+}
+
+const { rating, listening } = Astro.props;
+
+const hours = (minutes: number) => {
+  const m = Math.round(minutes);
+  return m < 60 ? { big: `${m}`, unit: 'min' } : { big: `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}`, unit: '' };
+};
+const listened = listening && listening.minutes > 0 ? hours(listening.minutes) : null;
+const change = listening?.previous ? Math.round(((listening.minutes - listening.previous) / listening.previous) * 100) : null;
+const peak = (xs: number[]) => Math.max(1, ...xs);
+const ratedPeak = peak(rating.days.map((d) => d.count));
+const heardPeak = listening ? peak(listening.days.map((d) => d.minutes)) : 1;
+const gap = rating.average !== null && rating.usual !== null ? rating.average - rating.usual : null;
+const best = rating.best;
+const bestTone = best ? scoreTone(best.score) : null;
+const top = listening?.top ?? null;
+const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'narrow', timeZone: 'UTC' });
+---
+
+<section class="pulse" aria-labelledby="pulse-heading">
+  <h2 id="pulse-heading" class="visually-hidden">This week</h2>
+
+  <a class="tile rated" href="/diary">
+    <span class="eyebrow">Rated this week</span>
+    <span class="big tabular">{rating.week.toLocaleString('en-GB')}</span>
+    <span class="unit">{rating.week === 1 ? 'song' : 'songs'}{rating.streak > 1 && <span class="streak"> · {rating.streak}-day streak</span>}</span>
+    <span class="bars" aria-hidden="true">
+      {rating.days.map((d, i) => <span class:list={{ now: i >= 7 }} style={`--v: ${d.count / ratedPeak}`} title={`${d.day}: ${d.count}`} />)}
+    </span>
+    <span class="foot">
+      {
+        rating.average === null
+          ? `${rating.weekBefore} the week before`
+          : gap === null || Math.abs(gap) < 2
+            ? `Averaging ${rating.average}`
+            : `Averaging ${rating.average}, ${Math.abs(gap)} ${gap > 0 ? 'above' : 'below'} usual`
+      }
+    </span>
+  </a>
+
+  {
+    listened ? (
+      <a class="tile heard" href="/recap/last-7-days">
+        <span class="eyebrow">Listened</span>
+        <span class="big tabular">{listened.big}</span>
+        <span class="unit">{listened.unit || 'this week'}</span>
+        <span class="bars" aria-hidden="true">
+          {listening!.days.map((d) => (
+            <span class="now" style={`--v: ${d.minutes / heardPeak}`} title={`${d.day}: ${Math.round(d.minutes)} min`} data-day={weekday(d.day)} />
+          ))}
+        </span>
+        <span class="foot">
+          {change === null ? (
+            'Nothing the week before'
+          ) : (
+            <>
+              <span class:list={['delta', change >= 0 ? 'up' : 'down']}>
+                {change >= 0 ? '▲' : '▼'} {Math.abs(change)}%
+              </span>{' '}
+              on the week before
+            </>
+          )}
+        </span>
+      </a>
+    ) : (
+      <a class="tile" href="/diary">
+        <span class="eyebrow">Streak</span>
+        <span class="big tabular">{rating.streak}</span>
+        <span class="unit">{rating.streak === 1 ? 'day' : 'days'} in a row rating</span>
+        <span class="foot">{rating.weekBefore} songs the week before</span>
+      </a>
+    )
+  }
+
+  {
+    top && (
+      <a class="tile repeat" href={top.href ?? '/recap/last-7-days'}>
+        <span class="repeat-art" aria-hidden="true">
+          <CoverArt artKey={top.art} title={top.title} sizes="(min-width: 64rem) 16rem, 50vw" />
+        </span>
+        <span class="eyebrow">On repeat</span>
+        <span class="repeat-title">{top.title}</span>
+        <span class="repeat-by">{top.artist}</span>
+        <span class="foot tabular">{top.plays} plays this week</span>
+      </a>
+    )
+  }
+
+  {
+    best && (
+      <a class:list={['tile best', { wide: !top }]} href={`/track/${best.id}`}>
+        <span class="eyebrow">Best new rating</span>
+        <span class:list={['big tabular', bestTone!.className]} style={bestTone!.style}>
+          {best.score}
+        </span>
+        <span class="best-title">{best.title}</span>
+        {best.by && <span class="foot">{best.by}</span>}
+      </a>
+    )
+  }
+</section>
+
+<style>
+  .pulse {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    min-height: 9.5rem;
+    padding: var(--space-3) var(--space-4);
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l, var(--radius-m));
+    background: color-mix(in srgb, var(--surface-1) 85%, transparent);
+    color: inherit;
+    text-decoration: none;
+    transition:
+      border-color 0.2s,
+      transform 0.2s;
+  }
+
+  .tile:hover {
+    border-color: var(--text-muted);
+  }
+
+  .tile:active {
+    transform: scale(0.985);
+  }
+
+  .tile.wide {
+    grid-column: 1 / -1;
+  }
+
+  .eyebrow {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .big {
+    font-size: clamp(2.1rem, 1.6rem + 2vw, 2.9rem);
+    font-weight: 850;
+    letter-spacing: -0.04em;
+    line-height: 1;
+    margin-top: var(--space-1);
+  }
+
+  .unit {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 600;
+  }
+
+  .streak {
+    color: var(--accent);
+  }
+
+  .foot {
+    margin-top: auto;
+    padding-top: var(--space-2);
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .delta {
+    font-weight: 750;
+  }
+
+  .delta.up {
+    color: oklch(var(--score-l) var(--score-c) 145);
+  }
+
+  .delta.down {
+    color: oklch(var(--score-l) var(--score-c) 30);
+  }
+
+  /* The days as small bars along the tile's foot: this week bright, the
+     week before faint. */
+  .bars {
+    display: flex;
+    align-items: end;
+    gap: 3px;
+    height: 1.75rem;
+    margin-top: var(--space-2);
+  }
+
+  .bars > span {
+    flex: 1;
+    height: max(2px, calc(var(--v) * 100%));
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--text-muted) 35%, transparent);
+  }
+
+  .bars > span.now {
+    background: var(--accent);
+  }
+
+  /* On repeat: the song's cover fills the tile, the words over it. */
+  .repeat {
+    justify-content: end;
+    border-color: transparent;
+    color: #fff;
+  }
+
+  .repeat-art {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+  }
+
+  .repeat-art :global(.cover),
+  .repeat-art :global(.stand-in) {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    object-fit: cover;
+  }
+
+  .repeat-art::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to top, rgb(0 0 0 / 0.85), rgb(0 0 0 / 0.35) 60%, rgb(0 0 0 / 0.15));
+  }
+
+  .repeat {
+    isolation: isolate;
+  }
+
+  .repeat .eyebrow,
+  .repeat .foot {
+    color: rgb(255 255 255 / 0.78);
+  }
+
+  .repeat .eyebrow {
+    margin-bottom: auto;
+  }
+
+  .repeat-title,
+  .best-title {
+    display: -webkit-box;
+    overflow: hidden;
+    font-weight: 800;
+    line-height: 1.2;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .repeat-title {
+    font-size: var(--step-1);
+  }
+
+  .repeat-by {
+    overflow: hidden;
+    color: rgb(255 255 255 / 0.85);
+    font-size: var(--step--1);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .repeat .foot {
+    margin-top: var(--space-1);
+    padding-top: 0;
+  }
+
+  .best-title {
+    margin-top: var(--space-2);
+  }
+
+  .best .foot {
+    margin-top: 0;
+    padding-top: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .tile {
+      transition: none;
+    }
+
+    .tile:active {
+      transform: none;
+    }
+  }
+</style>

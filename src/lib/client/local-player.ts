@@ -102,6 +102,8 @@ const HELD = 'listens-waiting';
 
 /** How long a Play waits for the song decoded (gapless.ts), so even its first join is to the sample. */
 const DECODE_WAIT_MS = 1500;
+/** A touch screen: a phone, on a phone's connection. */
+const coarse = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
 /**
  * What is on, kept in the tab (sessionStorage) so a reload carries on from
@@ -214,6 +216,8 @@ export class LocalPlayer {
   private turn = 0;
   /** Seconds the engine's clock has stood still while it should be playing (a phone that stopped it). */
   private stalled = 0;
+  /** Times the song's file has been asked for again after its download broke off. */
+  private reloads = 0;
 
   constructor(audio: HTMLAudioElement) {
     this.audio = audio;
@@ -265,6 +269,18 @@ export class LocalPlayer {
     on('ended', () => (this.armed ? this.adopt() : this.finished()));
     on('error', () => {
       if (this.remote || this.web) return;
+      // A download cut off (a phone between networks, a long FLAC): asked for again
+      // from where it was, twice, before saying so.
+      const fileId = this.audio.getAttribute('src')?.match(/^\/audio\/([^/?#]+)/)?.[1];
+      if (fileId && this.reloads < 2 && navigator.onLine !== false) {
+        this.reloads++;
+        const audio = this.audio;
+        const at = audio.currentTime;
+        audio.src = `/audio/${fileId}`;
+        if (at > 0) audio.addEventListener('loadedmetadata', () => (audio.currentTime = at), { once: true });
+        void this.play();
+        return;
+      }
       this.problem = 'This file would not play here.';
       this.broadcast();
     });
@@ -286,7 +302,9 @@ export class LocalPlayer {
       this.hear();
       // A couple of seconds in (or at once in a short song: an intro, an interlude), the
       // next file starts loading (decoding, or on the spare).
-      if (!this.remote && (this.fileTime() > 2 || this.fileDuration() - this.fileTime() < 20)) this.prepareNext();
+      // While this song still downloads on the element, the next (30–80 MB as FLAC) waits
+      // until it is in, or the last minute and a half: both at once starved the one playing.
+      if (!this.remote && this.roomForNext() && (this.fileTime() > 2 || this.fileDuration() - this.fileTime() < 20)) this.prepareNext();
       if (!this.remote && !this.web) this.arm();
       const duration = this.fileDuration();
       if (!this.remote && 'mediaSession' in navigator && duration && 'setPositionState' in navigator.mediaSession) {
@@ -423,8 +441,11 @@ export class LocalPlayer {
     this.remote = null;
     this.clearTimers();
     const file = this.fileFor(t);
+    this.reloads = 0;
     if (leaving?.playing && file && !leaving.pauseSent) void this.sendSpotify({ action: 'pause' });
     const engine = file ? this.gapless() : this.engine;
+    // Downloads for songs skipped past stop here (the next is made ready again later).
+    if (file) engine?.keepOnly([file]);
     if (file && engine?.buffer(file)) {
       // Decoded already (it was next, or played before): from the engine, the next to be joined on.
       if (!play) void engine.pause().catch(() => {});
@@ -456,7 +477,9 @@ export class LocalPlayer {
         audio.addEventListener('loadedmetadata', () => (audio.currentTime = fromMs / 1000), { once: true });
       }
       this.listen = { recordingId: t.recordingId, startedAt: null, heardMs: 0, lastAt: null };
-      if (play && engine?.fits(t.lengthMs)) {
+      // On a phone only when it is on its way already (made ready as the next): fetching
+      // it whole for the engine beside the element's own download was every file twice.
+      if (play && engine?.fits(t.lengthMs) && (engine.pending(file) || !coarse())) {
         // A moment's wait for it decoded, so the whole Play is joined to the sample; past
         // that, the element starts it (loaded meanwhile) and the engine takes the next.
         play = false;
@@ -547,6 +570,16 @@ export class LocalPlayer {
   }
 
   /** Seconds into your file playing (the engine's, or the element's). */
+  /** Whether the next song may start downloading: this one is decoded, or loaded on the element, or nearly over. */
+  private roomForNext(): boolean {
+    if (this.web) return true;
+    const audio = this.audio;
+    const duration = audio.duration;
+    if (!Number.isFinite(duration) || duration - audio.currentTime < 90) return true;
+    const b = audio.buffered;
+    return b.length > 0 && b.end(b.length - 1) >= duration - 1;
+  }
+
   private fileTime(): number {
     return this.web && this.engine ? this.engine.position() : this.audio.currentTime;
   }

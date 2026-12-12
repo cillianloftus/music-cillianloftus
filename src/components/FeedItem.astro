@@ -1,0 +1,266 @@
+---
+/**
+ * One thing in the front page's endless feed (home-feed.ts): an album off
+ * the shelves as a big cover, a song as a wide card, an artist or genre's
+ * spotlight, or a finding. Signed in, albums and songs carry Play.
+ */
+import CoverArt from './CoverArt.astro';
+import CreditLine from './CreditLine.astro';
+import Findings from './Findings.astro';
+import Score from './Score.astro';
+import SpotlightCard from './SpotlightCard.astro';
+import { yearOf } from '../lib/dates';
+import { scoreTone, typeLabel } from '../lib/format';
+import type { ReleaseGroupSummary } from '../lib/catalogue';
+import type { FeedItem } from '../lib/home-feed';
+
+interface Props {
+  item: FeedItem;
+  /** Covers and credits of the albums named, by id. */
+  albums: Map<string, ReleaseGroupSummary>;
+  overall: number;
+  canPlay: boolean;
+}
+
+const { item, albums, overall, canPlay } = Astro.props;
+const album = item.kind === 'album' ? albums.get(item.albumId) : item.kind === 'song' && item.fact.albumId ? albums.get(item.fact.albumId) : undefined;
+const PLAY = 'M8 5.5v13l11-6.5z';
+---
+
+{
+  item.kind === 'album' && album ? (
+    <article class="feed-card feed-album link-host">
+      <span class="cover">
+        <CoverArt artKey={album.art_key} title={album.title} sizes="(min-width: 48rem) 22rem, 92vw" />
+      </span>
+      <div class="body">
+        <p class="why">{item.why}</p>
+        <h3>
+          <a class="link-whole" href={`/album/${album.id}`}>
+            {album.title}
+          </a>
+        </h3>
+        <p class="by">
+          <CreditLine credits={album.credits} />
+          <span class="muted"> · {[typeLabel(album.type), yearOf(album.first_release_date)].filter(Boolean).join(' · ')}</span>
+        </p>
+        <p class="best">
+          Best: <a href={`/track/${item.best.id}`}>{item.best.title}</a>{' '}
+          <b class:list={['tabular', scoreTone(item.best.score).className]} style={scoreTone(item.best.score).style}>
+            {item.best.score}
+          </b>
+        </p>
+      </div>
+      <div class="side">
+        <Score quality={album.quality_score ?? item.average} personal={album.personal_score} size="l" />
+        {canPlay && (
+          <a class="play" href={`/play?album=${album.id}`} aria-label={`Play ${album.title}`}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={PLAY} />
+            </svg>
+          </a>
+        )}
+      </div>
+    </article>
+  ) : item.kind === 'song' ? (
+    <article class="feed-card feed-song link-host">
+      <span class="thumb">
+        <CoverArt artKey={album?.art_key ?? null} title={item.fact.albumTitle ?? item.fact.title} sizes="6rem" />
+      </span>
+      <div class="body">
+        <p class="why">{item.why}</p>
+        <h3>
+          <a class="link-whole" href={`/track/${item.fact.id}`}>
+            {item.fact.title}
+          </a>
+        </h3>
+        <p class="by">
+          {item.fact.credits
+            .filter((c) => c.role === 'primary')
+            .map((c, i) => (
+              <>
+                {i > 0 && ', '}
+                <a href={`/artist/${c.id}`}>{c.name}</a>
+              </>
+            ))}
+        </p>
+        {item.fact.albumId && item.fact.albumTitle && (
+          <p class="by muted">
+            <a href={`/album/${item.fact.albumId}`}>{item.fact.albumTitle}</a>
+          </p>
+        )}
+      </div>
+      <div class="side">
+        <Score quality={item.fact.score} personal={null} size="m" />
+        {canPlay && (
+          <a class="play" href={`/play?song=${item.fact.id}`} aria-label={`Play ${item.fact.title}`}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={PLAY} />
+            </svg>
+          </a>
+        )}
+      </div>
+    </article>
+  ) : item.kind === 'spotlight' ? (
+    <div class="feed-card feed-spot">
+      <SpotlightCard spotlights={[item.spotlight]} overall={overall} />
+    </div>
+  ) : item.kind === 'finding' ? (
+    <div class="feed-card feed-finding">
+      <Findings findings={[item.finding]} show={1} moreList={false} />
+    </div>
+  ) : null
+}
+
+<style>
+  .feed-card {
+    min-width: 0;
+  }
+
+  .feed-spot {
+    padding: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l, var(--radius-m));
+    background: color-mix(in srgb, var(--accent) 6%, var(--surface-1));
+  }
+
+  .feed-album,
+  .feed-song {
+    position: relative;
+    display: grid;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l, var(--radius-m));
+    background: color-mix(in srgb, var(--surface-1) 85%, transparent);
+  }
+
+  /* An album: the cover across the card, the words and score beneath. */
+  .feed-album {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+
+  .feed-album .cover {
+    grid-column: 1 / -1;
+    overflow: hidden;
+    border-radius: var(--radius-m);
+    box-shadow: 0 14px 40px -18px rgb(0 0 0 / 0.6);
+  }
+
+  .feed-album .cover :global(.cover) {
+    display: block;
+    width: 100%;
+    transition: transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .feed-album:hover .cover :global(.cover) {
+    transform: scale(1.02);
+  }
+
+  .feed-album h3 {
+    font-size: var(--step-2);
+    font-weight: 850;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+    text-wrap: balance;
+  }
+
+  /* A song: a cover beside it. */
+  .feed-song {
+    grid-template-columns: 6rem minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .thumb {
+    overflow: hidden;
+    border-radius: var(--radius-m);
+  }
+
+  .feed-song h3 {
+    font-size: var(--step-1);
+    font-weight: 800;
+    line-height: 1.15;
+  }
+
+  .body {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  h3 a {
+    text-decoration: none;
+  }
+
+  .link-host:hover h3 a {
+    text-decoration: underline;
+  }
+
+  .why {
+    color: var(--accent);
+    font-size: 0.78rem;
+    font-weight: 700;
+  }
+
+  .by,
+  .best {
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .best {
+    margin-top: var(--space-1);
+  }
+
+  .best a,
+  .by a {
+    position: relative;
+    z-index: 1;
+  }
+
+  .best a {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .side {
+    display: grid;
+    justify-items: end;
+    gap: var(--space-2);
+  }
+
+  .play {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-ink);
+    box-shadow: 0 4px 14px -4px rgb(0 0 0 / 0.5);
+    transition: transform 0.15s;
+  }
+
+  .play:hover {
+    transform: scale(1.08);
+  }
+
+  .play svg {
+    width: 1.2rem;
+    height: 1.2rem;
+    fill: currentColor;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .feed-album .cover :global(.cover),
+    .play {
+      transition: none;
+    }
+  }
+</style>

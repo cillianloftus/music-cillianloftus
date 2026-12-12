@@ -68,6 +68,10 @@ interface Segment {
 export class Gapless {
   readonly ctx: AudioContext;
   private readonly loading = new Map<string, Promise<AudioBuffer | null>>();
+  /** Each load's download, so one let go stops downloading (a skip through five
+      songs had five whole files, 30–80 MB of FLAC each, still coming in under
+      the one playing, 12 Dec). */
+  private readonly aborts = new Map<string, AbortController>();
   private readonly ready = new Map<string, AudioBuffer>();
   /** The song playing, and the one joined on to start as it ends. */
   current: Segment | null = null;
@@ -109,14 +113,19 @@ export class Gapless {
   load(fileId: string): Promise<AudioBuffer | null> {
     const known = this.loading.get(fileId);
     if (known) return known;
-    const loading = fetch(`/audio/${fileId}`, { credentials: 'same-origin' })
+    const abort = new AbortController();
+    this.aborts.set(fileId, abort);
+    const loading = fetch(`/audio/${fileId}`, { credentials: 'same-origin', signal: abort.signal })
       .then((res) => (res.ok ? res.arrayBuffer() : null))
       .then((bytes) => (bytes ? this.ctx.decodeAudioData(bytes) : null))
       .then((buffer) => {
         if (buffer && this.loading.get(fileId) === loading) this.ready.set(fileId, buffer);
         return buffer;
       })
-      .catch(() => null);
+      .catch(() => null)
+      .finally(() => {
+        if (this.aborts.get(fileId) === abort) this.aborts.delete(fileId);
+      });
     this.loading.set(fileId, loading);
     return loading;
   }
@@ -126,11 +135,18 @@ export class Gapless {
     return this.ready.get(fileId) ?? null;
   }
 
+  /** Being fetched or decoded now, not ready yet. */
+  pending(fileId: string): boolean {
+    return this.loading.has(fileId) && !this.ready.has(fileId);
+  }
+
   /** Only these held decoded: the rest let go. */
   keepOnly(fileIds: (string | null | undefined)[]): void {
     const keep = new Set(fileIds.filter(Boolean));
     for (const id of [...this.loading.keys()]) {
       if (keep.has(id)) continue;
+      this.aborts.get(id)?.abort();
+      this.aborts.delete(id);
       this.loading.delete(id);
       this.ready.delete(id);
     }

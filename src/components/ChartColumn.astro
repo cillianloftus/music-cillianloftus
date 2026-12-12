@@ -1,0 +1,74 @@
+---
+/**
+ * One chart among several side by side: a heading (with a link to the
+ * whole list) over a short numbered list of MediaRows. The front page's
+ * Charts set albums, songs, artists, singles, EPs and mixtapes beside each
+ * other in a Shelf, one board instead of a shelf apiece.
+ */
+import RowList from './RowList.astro';
+
+interface Props {
+  heading: string;
+  /** For the heading's id. */
+  key: string;
+  href?: string | undefined;
+  linkLabel?: string | undefined;
+}
+
+const { heading, key, href, linkLabel = 'All' } = Astro.props;
+---
+
+<section class="chart" aria-labelledby={`chart-${key}`}>
+  <header>
+    <h3 id={`chart-${key}`}>{heading}</h3>
+    {href && <a href={href}>{linkLabel}<span class="visually-hidden"> {heading.toLowerCase()}</span></a>}
+  </header>
+  <RowList ordered labelledby={`chart-${key}`}>
+    <slot />
+  </RowList>
+</section>
+
+<style>
+  .chart {
+    display: grid;
+    align-content: start;
+    gap: var(--space-1);
+    height: 100%;
+    padding: var(--space-3) var(--space-4) var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l, var(--radius-m));
+    background: color-mix(in srgb, var(--surface-1) 85%, transparent);
+  }
+
+  header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  h3 {
+    font-size: var(--step-1);
+    letter-spacing: -0.02em;
+  }
+
+  header a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target);
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 600;
+  }
+
+  /* The last row needs no rule under it: the card's edge is there. */
+  .chart :global(.media-row:last-child) {
+    border-bottom: 0;
+  }
+
+  /* Number one stands out. */
+  .chart :global(.media-row:first-child .rank) {
+    color: var(--accent);
+    font-weight: 850;
+  }
+</style>

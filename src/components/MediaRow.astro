@@ -8,6 +8,7 @@
  */
 import CoverArt from './CoverArt.astro';
 import Score from './Score.astro';
+import { pictureAt } from '../lib/pictures';
 
 interface Props {
   href: string;
@@ -25,9 +26,11 @@ interface Props {
   /** Ranked lists show the impact number beside the mark. */
   ranked?: boolean;
   scoreSize?: 's' | 'm';
+  /** A person's picture (a picture key, pictures.ts), shown round, in place of a cover. */
+  picture?: string | null | undefined;
 }
 
-const { href, title, hiddenTitle, artKey = null, artTitle, rank, score = null, ranked = false, scoreSize = 'm' } = Astro.props;
+const { href, title, hiddenTitle, artKey = null, artTitle, rank, score = null, ranked = false, scoreSize = 'm', picture = null } = Astro.props;
 ---
 
 <li class:list={['media-row', 'link-host', { 'has-rank': rank !== undefined, 'has-aside': Astro.slots.has('aside') }]}>
@@ -38,8 +41,8 @@ const { href, title, hiddenTitle, artKey = null, artTitle, rank, score = null, r
       </span>
     )
   }
-  <span class="thumb">
-    <CoverArt artKey={artKey} title={artTitle ?? title} sizes="3rem" />
+  <span class:list={['thumb', { round: picture }]}>
+    {picture ? <img src={pictureAt(picture, 160)} alt="" width="96" height="96" loading="lazy" decoding="async" /> : <CoverArt artKey={artKey} title={artTitle ?? title} sizes="3rem" />}
   </span>
   <span class="row-text">
     <a class="row-title link-whole" href={href}>
@@ -109,6 +112,21 @@ const { href, title, hiddenTitle, artKey = null, artTitle, rank, score = null, r
     width: 3rem;
     border-radius: var(--radius-s);
     overflow: hidden;
+  }
+
+  /* People are round, as everywhere else. */
+  .thumb.round {
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--surface-2);
+  }
+
+  .thumb.round img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 25%;
   }
 
   .row-text {

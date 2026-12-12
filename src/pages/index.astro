@@ -1,67 +1,80 @@
 ---
-import EmptyState from '../components/EmptyState.astro';
-import { pictureAt, pictureSrcset } from '../lib/pictures';
-import CardGrid from '../components/CardGrid.astro';
 /**
- * The front page, in order: one album up front (the latest one rated
- * highly) with the shape of the library; what today brings; albums half
- * rated; what the ratings show; favourite tracks and artists; the best
- * albums, singles, EPs and mixtapes; the diary of recent ratings; and the
- * rest (played but unrated, genres, recently added).
+ * The front page, built to be taken in at a glance and then scrolled for
+ * as long as you like. In order: one album up front beside the week's
+ * pulse (rated, listened, on repeat, the best new rating); For today; what
+ * is waiting to be rated; new music and artists to bring in; what the
+ * ratings show; the charts, side by side; the latest ratings by sitting;
+ * genres; recently added; and then an endless feed from the library
+ * (home-feed.ts), a page at a time as the end comes near.
  */
 import Base from '../layouts/Base.astro';
-import Findings from '../components/Findings.astro';
-import { discover, libraryFacts } from '../lib/discover';
+import ActionRow from '../components/ActionRow.astro';
 import AlbumCard from '../components/AlbumCard.astro';
+import ArtistSuggestions from '../components/ArtistSuggestions.astro';
 import Backdrop from '../components/Backdrop.astro';
+import ChartColumn from '../components/ChartColumn.astro';
 import CoverArt from '../components/CoverArt.astro';
 import CreditLine from '../components/CreditLine.astro';
+import EmptyState from '../components/EmptyState.astro';
+import FeedItem from '../components/FeedItem.astro';
+import Findings from '../components/Findings.astro';
+import MediaRow from '../components/MediaRow.astro';
+import NewReleases from '../components/NewReleases.astro';
+import RatingSessions from '../components/RatingSessions.astro';
+import RowColumns from '../components/RowColumns.astro';
 import Score from '../components/Score.astro';
 import Shelf from '../components/Shelf.astro';
+import WeekPulse, { type Listening } from '../components/WeekPulse.astro';
+import { apart } from '../lib/apart';
+import { artistSuggestions } from '../lib/artist-suggestions';
 import { ownerId } from '../lib/auth/user';
-import { recentReleaseGroups, releaseGroupsByIds, type ReleaseGroupSummary } from '../lib/catalogue';
+import { artistLines, recentReleaseGroups, releaseGroupsByIds, type CreditPart, type ReleaseGroupSummary } from '../lib/catalogue';
 import { yearOf } from '../lib/dates';
+import { discover, libraryFacts, mean } from '../lib/discover';
 import { formatRelative, typeLabel } from '../lib/format';
-import { libraryStats, recentRatings } from '../lib/overview';
 import { inProgress, lovedArtists, lovedGenres, playedNotRated, topByType, topTracks, worthRatingInFull } from '../lib/home';
+import { feedPage } from '../lib/home-feed';
+import { ratingPulse, ratingSessions } from '../lib/home-pulse';
+import { hueOf } from '../lib/art/playlist';
+import { byLibrary } from '../lib/library-cache';
+import { waitingReleases } from '../lib/new-releases';
+import { libraryStats, recentRatings } from '../lib/overview';
 import { encodeDefinition } from '../lib/query/builder';
+import { recapFor } from '../lib/recap/load';
 import { spotifyLink } from '../lib/spotify/links';
 import { ordinal, todayIn, todayPicks, whenText, type Pick } from '../lib/today';
-import { byLibrary } from '../lib/library-cache';
-import { artistLines } from '../lib/catalogue';
-import { hueOf } from '../lib/art/playlist';
-import { apart } from '../lib/apart';
-import NewReleases from '../components/NewReleases.astro';
-import ArtistSuggestions from '../components/ArtistSuggestions.astro';
-import { waitingReleases } from '../lib/new-releases';
-import { artistSuggestions } from '../lib/artist-suggestions';
 
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
 const isOwner = Boolean(Astro.locals.user);
+const today = todayIn();
 // Everything here changes only when the library does (or, for the picks, the
 // day), so it is worked out once per change and kept: a dozen queries that
 // D1 runs one after another, about 0.7s, become one cache read.
-const [[recentAll, top, ratings, stats, picksAll, topSingles, topEps, topMixtapes, favourites, started, artistsLoved, genresLoved, unplayed, inFull], facts] = await Promise.all([
-  byLibrary(`home:v3:${todayIn()}:${isOwner ? 'owner' : 'public'}`, viewerId, () =>
+const [[recentAll, top, ratings, stats, picksAll, topSingles, topEps, topMixtapes, favourites, started, artistsLoved, genresLoved, unplayed, inFull], facts, week] = await Promise.all([
+  byLibrary(`home:v4:${today}:${isOwner ? 'owner' : 'public'}`, viewerId, () =>
     Promise.all([
       // A few spare, for any set apart (apart.ts) taken out below.
       recentReleaseGroups(viewerId, 24),
       topByType(viewerId, ['album'], 10),
-      recentRatings(viewerId, 8),
+      // Enough to gather into a few sittings (ratingSessions).
+      recentRatings(viewerId, 30),
       libraryStats(viewerId),
       todayPicks(viewerId, { includeUnrated: isOwner }),
-      topByType(viewerId, ['single'], 10),
-      topByType(viewerId, ['ep'], 10),
-      topByType(viewerId, ['mixtape'], 10),
-      topTracks(viewerId, 10),
-      isOwner && viewerId ? inProgress(viewerId, 10) : Promise.resolve([]),
-      lovedArtists(viewerId, 10),
+      topByType(viewerId, ['single'], 5),
+      topByType(viewerId, ['ep'], 5),
+      topByType(viewerId, ['mixtape'], 5),
+      topTracks(viewerId, 5),
+      isOwner && viewerId ? inProgress(viewerId, 8) : Promise.resolve([]),
+      lovedArtists(viewerId, 5),
       lovedGenres(viewerId, 12),
-      isOwner && viewerId ? playedNotRated(viewerId, 10) : Promise.resolve([]),
-      isOwner && viewerId ? worthRatingInFull(viewerId, 10) : Promise.resolve([]),
+      isOwner && viewerId ? playedNotRated(viewerId, 8) : Promise.resolve([]),
+      isOwner && viewerId ? worthRatingInFull(viewerId, 8) : Promise.resolve([]),
     ]),
   ),
   viewerId ? libraryFacts(viewerId) : Promise.resolve([]),
+  // The week's listening is yours alone (kept by the recap, recap/load.ts).
+  isOwner ? recapFor(Astro.locals.user!.id, 'last-7-days').catch(() => null) : Promise.resolve(null),
 ]);
 
 // A friend set apart (apart.ts) is never placed beside others: not in
@@ -78,6 +91,26 @@ const [newReleases, suggestions] = isOwner ? await Promise.all([waitingReleases(
 // Things the ratings show: the strongest fifteen sent, three shown, a fresh
 // three on every visit (Findings turns them over in the browser).
 const noticed = discover(facts, { limit: 15 });
+
+// The week: from the facts above, and the recap's listening.
+const pulse = ratingPulse(facts);
+const listening: Listening | null = week
+  ? (() => {
+      const r = week.recap;
+      const first = r.songs[0];
+      const name = first ? week.songs[first.key] : undefined;
+      return {
+        minutes: r.totals.minutes,
+        previous: week.previous?.minutes || null,
+        days: r.series.unit === 'day' ? r.series.buckets.map((b) => ({ day: b.from, minutes: b.minutes })) : [],
+        top:
+          first && name
+            ? { title: name.title, artist: name.artist, href: name.recordingId ? `/track/${name.recordingId}` : null, art: name.art, plays: first.plays }
+            : null,
+      };
+    })()
+  : null;
+const sessions = ratingSessions(ratings, 4);
 
 // Artist lines for the picks, so each artist links to their page.
 const pickAlbums = picks.filter((p) => ['anniversary', 'unrated', 'month', 'revisit'].includes(p.kind)).map((p) => p.id);
@@ -105,12 +138,15 @@ function pickLine(p: Pick): string {
   }
 }
 
+type Action = { label: string; href: string; external?: boolean; icon: 'spotify' | 'rate' | 'list' };
+
 /** One thing to do with a pick. */
-function pickAction(p: Pick): { label: string; href: string; external?: boolean } | null {
+function pickAction(p: Pick): Action | null {
   if (p.kind === 'birthday' || p.kind === 'formed') {
     return isOwner
       ? {
           label: `Playlist of their best`,
+          icon: 'list',
           href: `/query?d=${encodeDefinition({
             entity: 'recording',
             where: { field: 'artist', op: 'eq', value: p.title },
@@ -120,15 +156,49 @@ function pickAction(p: Pick): { label: string; href: string; external?: boolean 
           })}`,
         }
       : p.spotifyId
-        ? { label: 'Listen on Spotify', href: `https://open.spotify.com/artist/${p.spotifyId}`, external: true }
+        ? { label: 'Listen on Spotify', icon: 'spotify', href: `https://open.spotify.com/artist/${p.spotifyId}`, external: true }
         : null;
   }
-  if (p.kind === 'unrated') return { label: 'Rate it', href: `/edit/rate/release_group/${p.id}?return_to=/` };
-  if (p.kind === 'genre') return { label: 'Make a playlist', href: `/genre/${p.id}` };
-  if (p.kind === 'artist') return p.spotifyId ? { label: 'Listen on Spotify', href: `https://open.spotify.com/artist/${p.spotifyId}`, external: true } : null;
-  if (p.kind === 'favourite') return { label: p.spotifyId ? 'Listen on Spotify' : 'Find on Spotify', href: spotifyLink('track', p.spotifyId, `${p.by ?? ''} ${p.title}`), external: true };
-  return { label: p.spotifyId ? 'Listen on Spotify' : 'Find on Spotify', href: spotifyLink('album', p.spotifyId, `${p.by ?? ''} ${p.title}`), external: true };
+  if (p.kind === 'unrated') return { label: 'Rate it', icon: 'rate', href: `/edit/rate/release_group/${p.id}?return_to=/` };
+  if (p.kind === 'genre') return { label: 'Make a playlist', icon: 'list', href: `/genre/${p.id}` };
+  if (p.kind === 'artist') return p.spotifyId ? { label: 'Listen on Spotify', icon: 'spotify', href: `https://open.spotify.com/artist/${p.spotifyId}`, external: true } : null;
+  if (p.kind === 'favourite') return { label: p.spotifyId ? 'Listen on Spotify' : 'Find on Spotify', icon: 'spotify', href: spotifyLink('track', p.spotifyId, `${p.by ?? ''} ${p.title}`), external: true };
+  return { label: p.spotifyId ? 'Listen on Spotify' : 'Find on Spotify', icon: 'spotify', href: spotifyLink('album', p.spotifyId, `${p.by ?? ''} ${p.title}`), external: true };
 }
+
+/** What is waiting to be rated, as one list: albums half done, songs rated by gut, songs played a lot. */
+const toRate = [
+  ...started.map((s) => ({
+    key: `a${s.album.id}`,
+    href: `/album/${s.album.id}`,
+    title: s.album.title,
+    credits: s.album.credits,
+    artKey: s.album.art_key,
+    line: `${s.rated} of ${s.total} rated`,
+    progress: s.rated / s.total,
+    action: s.nextId ? ({ label: 'Rate the next', icon: 'rate', href: `/edit/rate/recording/${s.nextId}?return_to=/` } as Action) : null,
+  })),
+  ...unplayed.map((t) => ({
+    key: `p${t.id}`,
+    href: `/track/${t.id}`,
+    title: t.title,
+    credits: t.credits,
+    artKey: t.art_key,
+    line: `${t.plays} plays, never rated`,
+    progress: null,
+    action: { label: 'Rate it', icon: 'rate', href: `/edit/rate/recording/${t.id}?return_to=/` } as Action,
+  })),
+  ...inFull.map((t) => ({
+    key: `g${t.id}`,
+    href: `/track/${t.id}`,
+    title: t.title,
+    credits: t.credits,
+    artKey: t.art_key,
+    line: `Gut ${t.gut}${t.plays ? ` · ${t.plays} plays` : ''}: rate in full`,
+    progress: null,
+    action: { label: 'Rate in full', icon: 'rate', href: `/edit/rate/recording/${t.id}?return_to=/` } as Action,
+  })),
+];
 
 // Up front: the album most recently rated 80 or more, else the best there is.
 const lovedRating = ratings.find((r) => r.entity_type === 'release_group' && (r.quality_score ?? 0) >= 80);
@@ -141,27 +211,31 @@ if (lovedRating) {
   featuredWhen = lovedRating.rated_at;
 }
 
-/** The best of each kind of release, one ranked shelf each (shown with two or more). */
-const best = [
-  { key: 'albums', heading: 'Best albums', items: top },
-  { key: 'singles', heading: 'Best singles', items: topSingles },
-  { key: 'eps', heading: 'Best EPs', items: topEps },
-  { key: 'mixtapes', heading: 'Best mixtapes', items: topMixtapes },
-].filter((b) => b.items.length > 1);
+const names = (credits: CreditPart[]) =>
+  credits
+    .filter((c) => c.role === 'primary')
+    .map((c) => c.name)
+    .join(', ');
 
-/** A pick's one action, drawn small: Spotify's waves, a pencil, a list. */
-const ICON_SPOTIFY = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M7.5 9.5c3-1 6.5-.7 9 .8 M8 12.6c2.5-.7 5.3-.4 7.4.8 M8.6 15.4c2-.5 4-.3 5.6.6';
-const ICON_RATE = 'M4 20h4L19 9l-4-4L4 16z M13.5 6.5l4 4';
-const ICON_LIST = 'M5 7h14 M5 12h14 M5 17h9';
+/** The charts, side by side: each kind's top five (shown with two or more). */
+const releaseCharts = [
+  { key: 'singles', heading: 'Singles', items: topSingles },
+  { key: 'eps', heading: 'EPs', items: topEps },
+  { key: 'mixtapes', heading: 'Mixtapes', items: topMixtapes },
+].filter((c) => c.items.length > 1);
 
-/** For today: every pick, three to a column, the columns scrolling sideways. */
-const todays = picks;
-
-const statItems = [
-  { value: stats.albums, label: stats.albums === 1 ? 'album' : 'albums' },
-  { value: stats.tracks, label: stats.tracks === 1 ? 'track' : 'tracks' },
-  { value: stats.artists, label: stats.artists === 1 ? 'artist' : 'artists' },
-  { value: stats.ratings, label: stats.ratings === 1 ? 'rating' : 'ratings' },
+// The first page of the endless feed, drawn here so it is there at once
+// (and its cards' styles come with the page); the rest come as asked for.
+const feedSeed = today;
+const feed = feedPage(facts, feedSeed, 0);
+const feedAlbumIds = [...new Set(feed.flatMap((i) => (i.kind === 'album' ? [i.albumId] : i.kind === 'song' && i.fact.albumId ? [i.fact.albumId] : [])))];
+const feedAlbums = new Map((await releaseGroupsByIds(feedAlbumIds, viewerId)).map((a) => [a.id, a]));
+const overall = facts.length ? mean(facts.map((f) => f.score)) : 0;
+const statLine = [
+  `${stats.albums.toLocaleString('en-GB')} albums`,
+  `${stats.tracks.toLocaleString('en-GB')} tracks`,
+  `${stats.artists.toLocaleString('en-GB')} artists`,
+  `${stats.ratings.toLocaleString('en-GB')} ratings`,
 ];
 ---
 
@@ -169,104 +243,90 @@ const statItems = [
   <div class="wrap home">
     <h1 class="visually-hidden">Music, rated by Cillian Loftus</h1>
 
-    {
-      featured ? (
-        <>
-          <Backdrop artKey={featured.art_key} height="46rem" />
-          <section class="feature" aria-labelledby="feature-title">
-            <a class="feature-art" href={`/album/${featured.id}`} tabindex="-1" aria-hidden="true">
-              <CoverArt artKey={featured.art_key} title={featured.title} sizes="(min-width: 48rem) 22rem, 70vw" priority />
-            </a>
-            <div class="feature-text">
-              <p class="eyebrow">{lovedRating ? 'Lately loved' : 'Highest rated'}</p>
-              <h2 id="feature-title" data-fit-line>
-                <a href={`/album/${featured.id}`}>{featured.title}</a>
+    {featured && <Backdrop artKey={featured.art_key} height="34rem" />}
+
+    <div class="top">
+      {
+        featured && (
+          <section class="hero link-host" aria-labelledby="feature-title">
+            <span class="hero-art">
+              <CoverArt artKey={featured.art_key} title={featured.title} sizes="(min-width: 64rem) 14rem, 8.5rem" priority />
+            </span>
+            <div class="hero-text">
+              <p class="eyebrow">
+                {lovedRating ? 'Lately loved' : 'Highest rated'}
+                {featuredWhen && <span class="when"> · {formatRelative(featuredWhen)}</span>}
+              </p>
+              <h2 id="feature-title">
+                <a class="link-whole" href={`/album/${featured.id}`}>
+                  {featured.title}
+                </a>
               </h2>
-              <p class="feature-by">
+              <p class="hero-by">
                 <CreditLine credits={featured.credits} />
               </p>
-              <div class="feature-meta">
-                <span class="feature-score">
-                  <Score quality={featured.quality_score} personal={featured.personal_score} size="l" />
-                </span>
-                <span class="feature-facts">
-                  <span>{[typeLabel(featured.type), yearOf(featured.first_release_date)].filter(Boolean).join(' · ')}</span>
-                  {featuredWhen && <span class="muted">Rated {formatRelative(featuredWhen)}</span>}
-                </span>
-              </div>
-              {featuredNote && (
-                <blockquote class="note">
-                  <p>{featuredNote}</p>
-                </blockquote>
-              )}
+              <p class="hero-meta">
+                <Score quality={featured.quality_score} personal={featured.personal_score} size="l" />
+                <span>{[typeLabel(featured.type), yearOf(featured.first_release_date)].filter(Boolean).join(' · ')}</span>
+              </p>
             </div>
+            {featuredNote && (
+              <blockquote class="note">
+                <p>{featuredNote}</p>
+              </blockquote>
+            )}
           </section>
+        )
+      }
 
-          <dl class="stats" aria-label="The library">
-            {statItems.map((s) => (
-              <div>
-                <dt>{s.label}</dt>
-                <dd class="tabular">{s.value.toLocaleString('en-GB')}</dd>
-              </div>
-            ))}
-          </dl>
-          <p class="stats-link">
-            <a href="/insights">What the ratings say →</a>
-          </p>
-        </>
-      ) : null
-    }
+      {facts.length > 0 && <WeekPulse rating={pulse} listening={listening} />}
+    </div>
+
+    <p class="stat-line">
+      <span class="tabular">{statLine.join(' · ')}</span>
+      <a href="/insights">What the ratings say →</a>
+    </p>
 
     {
-      todays.length > 0 && (
+      picks.length > 0 && (
         <section aria-labelledby="today-heading">
           <div class="section-head">
             <h2 id="today-heading">For today</h2>
             <span class="muted date">{todayLabel}</span>
           </div>
-          <ul role="list" class="picks" tabindex="0" aria-label="Today’s picks, scrolling sideways">
-            {todays.map((p) => {
-              const action = pickAction(p);
-              const href = p.href ?? (p.kind === 'birthday' || p.kind === 'formed' ? `/artist/${p.id}` : `/album/${p.id}`);
-              return (
-                <li class:list={['pick', { milestone: p.milestone, round: p.kind === 'birthday' || p.kind === 'formed' || p.kind === 'artist' }]}>
-                  <span class:list={['pick-art', { genre: p.kind === 'genre' }]} style={p.kind === 'genre' ? `--h: ${hueOf(p.title)}` : undefined}>
-                    {p.kind === 'genre' ? (
-                      <span class="genre-mark" aria-hidden="true">{p.title.slice(0, 1).toUpperCase()}</span>
-                    ) : p.imageKey ? (
-                      <img src={pictureAt(p.imageKey, 320)} alt="" width="160" height="160" loading="lazy" decoding="async" />
-                    ) : (
-                      <CoverArt artKey={p.artKey} title={p.title} sizes="4.5rem" />
-                    )}
-                  </span>
-                  <span class="pick-text">
-                    <span class="pick-line">{pickLine(p)}</span>
-                    <a class="pick-title" href={href}>
-                      {p.title}
-                    </a>
-                    {pickCredits(p) ? (
-                      <span class="muted small pick-by">
-                        <CreditLine credits={pickCredits(p)!} />
-                      </span>
-                    ) : (
-                      p.by && <span class="muted small pick-by">{p.by}</span>
-                    )}
-                  </span>
-                  {action && (
-                    <a class="pick-action" href={action.href} title={action.label} {...(action.external ? { target: '_blank', rel: 'noopener' } : {})}>
-                      <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <path d={/spotify/i.test(action.label) ? ICON_SPOTIFY : /rate/i.test(action.label) ? ICON_RATE : ICON_LIST} />
-                      </svg>
-                      <span class="visually-hidden">
-                        {action.label}
-                        {action.external && ' (opens in a new tab)'}
-                      </span>
-                    </a>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+          <RowColumns label="Today’s picks, scrolling sideways">
+            {picks.map((p) => (
+              <ActionRow
+                href={p.href ?? (p.kind === 'birthday' || p.kind === 'formed' ? `/artist/${p.id}` : `/album/${p.id}`)}
+                title={p.title}
+                line={pickLine(p)}
+                credits={pickCredits(p)}
+                by={p.by}
+                artKey={p.artKey}
+                picture={p.imageKey}
+                genreHue={p.kind === 'genre' ? hueOf(p.title) : null}
+                round={p.kind === 'birthday' || p.kind === 'formed' || p.kind === 'artist'}
+                highlight={p.milestone}
+                action={pickAction(p)}
+              />
+            ))}
+          </RowColumns>
+        </section>
+      )
+    }
+
+    {
+      toRate.length > 0 && (
+        <section aria-labelledby="to-rate-heading">
+          <div class="section-head">
+            <h2 id="to-rate-heading">To rate</h2>
+            <a href="/queue">The queue</a>
+          </div>
+          <RowColumns label="Waiting to be rated, scrolling sideways">
+            {toRate.map((t) => (
+              <ActionRow href={t.href} title={t.title} line={t.line} credits={t.credits} artKey={t.artKey} progress={t.progress} action={t.action} />
+            ))}
+          </RowColumns>
         </section>
       )
     }
@@ -274,37 +334,6 @@ const statItems = [
     {/* New music from your artists, and artists worth bringing in: yours alone, signed in. */}
     {isOwner && <NewReleases releases={newReleases} />}
     {isOwner && <ArtistSuggestions suggestions={suggestions} />}
-
-    {
-      started.length > 0 && (
-        <section aria-labelledby="started-heading">
-          <div class="section-head">
-            <h2 id="started-heading">Pick up where you left off</h2>
-            <a href="/queue">Queue</a>
-          </div>
-          <Shelf label="albums in progress" item="min(17rem, 78vw)">
-            <ul role="list">
-              {started.map((s) => (
-                <li class="progress-card">
-                  <a class="progress-art" href={`/album/${s.album.id}`} tabindex="-1" aria-hidden="true">
-                    <CoverArt artKey={s.album.art_key} title={s.album.title} sizes="4.5rem" />
-                  </a>
-                  <span class="progress-text">
-                    <a class="progress-title" href={`/album/${s.album.id}`}>{s.album.title}</a>
-                    <span class="muted small progress-by"><CreditLine credits={s.album.credits} /></span>
-                    <span class="progress-bar" aria-hidden="true"><span style={`inline-size: ${Math.round((s.rated / s.total) * 100)}%`} /></span>
-                    <span class="progress-line small">
-                      <span class="tabular">{s.rated} of {s.total}</span>
-                      {s.nextId && <a href={`/edit/rate/recording/${s.nextId}?return_to=/`}>Rate the next</a>}
-                    </span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </Shelf>
-        </section>
-      )
-    }
 
     {
       noticed.length > 0 && (
@@ -319,195 +348,72 @@ const statItems = [
     }
 
     {
-      favourites.length > 1 && (
-        <section aria-labelledby="fav-heading">
+      (top.length > 1 || favourites.length > 1) && (
+        <section aria-labelledby="charts-heading">
           <div class="section-head">
-            <h2 id="fav-heading">Favourite tracks</h2>
-            <a href="/playlists">Playlists</a>
+            <h2 id="charts-heading">Charts</h2>
+            <a href="/albums">All albums</a>
           </div>
-          <Shelf label="favourite tracks" item="min(11rem, 42vw)">
-            <ol role="list">
-              {favourites.map((t, i) => (
-                <li class="track-card ranked">
-                  <span class="rank tabular" aria-hidden="true">
-                    {i + 1}
-                  </span>
-                  <a class="track-art" href={`/track/${t.id}`} tabindex="-1" aria-hidden="true">
-                    <CoverArt artKey={t.art_key} title={t.title} sizes="11rem" />
-                  </a>
-                  <a class="track-title" href={`/track/${t.id}`}>{t.title}</a>
-                  <span class="muted small track-by"><CreditLine credits={t.credits} /></span>
-                  <span class="track-foot">
-                    {t.album_id ? <a class="muted small album-link" href={`/album/${t.album_id}`}>{t.album_title}</a> : <span />}
-                    <Score quality={t.quality_score} personal={t.personal_score} size="s" />
-                  </span>
+          <Shelf label="charts" item="min(21rem, calc(100vw - 4rem))">
+            <ul role="list" class="charts">
+              {top.length > 1 && (
+                <li>
+                  <ChartColumn heading="Albums" key="albums" href="/albums">
+                    {top.slice(0, 5).map((a, i) => (
+                      <MediaRow href={`/album/${a.id}`} title={a.title} artKey={a.art_key} rank={i + 1} score={{ quality: a.quality_score, personal: a.personal_score, completeness: a.completeness }} ranked scoreSize="s">
+                        <span>{[names(a.credits), yearOf(a.first_release_date)].filter(Boolean).join(' · ')}</span>
+                      </MediaRow>
+                    ))}
+                  </ChartColumn>
+                </li>
+              )}
+              {favourites.length > 1 && (
+                <li>
+                  <ChartColumn heading="Songs" key="songs" href="/playlists" linkLabel="Playlists">
+                    {favourites.map((t, i) => (
+                      <MediaRow href={`/track/${t.id}`} title={t.title} artKey={t.art_key} artTitle={t.album_title ?? t.title} rank={i + 1} score={{ quality: t.quality_score, personal: t.personal_score }} ranked scoreSize="s">
+                        <span>{names(t.credits)}</span>
+                      </MediaRow>
+                    ))}
+                  </ChartColumn>
+                </li>
+              )}
+              {artistsLoved.length > 1 && (
+                <li>
+                  <ChartColumn heading="Artists" key="artists" href="/artists">
+                    {artistsLoved.map((a, i) => (
+                      <MediaRow href={`/artist/${a.id}`} title={a.name} artKey={a.art_key} picture={a.image_key} rank={i + 1} score={{ quality: a.average, personal: null }} scoreSize="s">
+                        <span>{a.tracks} songs rated</span>
+                      </MediaRow>
+                    ))}
+                  </ChartColumn>
+                </li>
+              )}
+              {releaseCharts.map((c) => (
+                <li>
+                  <ChartColumn heading={c.heading} key={c.key}>
+                    {c.items.map((a, i) => (
+                      <MediaRow href={`/album/${a.id}`} title={a.title} artKey={a.art_key} rank={i + 1} score={{ quality: a.quality_score, personal: a.personal_score, completeness: a.completeness }} ranked scoreSize="s">
+                        <span>{[names(a.credits), yearOf(a.first_release_date)].filter(Boolean).join(' · ')}</span>
+                      </MediaRow>
+                    ))}
+                  </ChartColumn>
                 </li>
               ))}
-            </ol>
+            </ul>
           </Shelf>
         </section>
       )
     }
 
     {
-      artistsLoved.length > 1 && (
-        <section aria-labelledby="artists-heading">
-          <div class="section-head">
-            <h2 id="artists-heading">Favourite artists</h2>
-            <a href="/artists">All artists</a>
-          </div>
-          <Shelf label="favourite artists" item="min(9rem, 36vw)">
-            <ol role="list">
-              {artistsLoved.map((a, i) => (
-                <li class="face-card ranked">
-                  <span class="rank tabular" aria-hidden="true">
-                    {i + 1}
-                  </span>
-                  <a href={`/artist/${a.id}`}>
-                    <span class="face">
-                      {a.image_key ? (
-                        <img src={pictureAt(a.image_key, 320)} srcset={pictureSrcset(a.image_key)} sizes="12rem" alt="" loading="lazy" decoding="async" width="200" height="200" />
-                      ) : (
-                        <CoverArt artKey={a.art_key} title={a.name} sizes="9rem" />
-                      )}
-                    </span>
-                    <span class="face-name">{a.name}</span>
-                  </a>
-                  <span class="muted small tabular">
-                    {Math.round(a.average)} across {a.tracks}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </Shelf>
-        </section>
-      )
-    }
-
-    {
-      best.map((b) => (
-        <section aria-labelledby={`best-${b.key}-heading`}>
-          <div class="section-head">
-            <h2 id={`best-${b.key}-heading`}>{b.heading}</h2>
-            {b.key === 'albums' && <a href="/albums">All albums</a>}
-          </div>
-          <Shelf label={b.heading.toLowerCase()}>
-            <ol role="list">
-              {b.items.map((album, i) => (
-                <li class="ranked">
-                  <span class="rank tabular" aria-hidden="true">
-                    {i + 1}
-                  </span>
-                  <AlbumCard album={album} />
-                </li>
-              ))}
-            </ol>
-          </Shelf>
-        </section>
-      ))
-    }
-
-    {
-      ratings.length > 0 && (
+      sessions.length > 0 && (
         <section aria-labelledby="ratings-heading">
           <div class="section-head">
             <h2 id="ratings-heading">Recently rated</h2>
             <a href="/diary">The whole diary</a>
           </div>
-          <ul class="ratings" role="list">
-            {ratings.map((r) => (
-              <li>
-                <span class="thumb">
-                  <CoverArt artKey={r.art_key} title={r.album_title ?? r.title} sizes="3.5rem" />
-                </span>
-                <div class="rating-text">
-                  <p class="rating-title">
-                    <a href={r.entity_type === 'recording' ? `/track/${r.entity_id}` : `/album/${r.entity_id}`}>{r.title}</a>
-                  </p>
-                  <p class="rating-by">
-                    <CreditLine credits={r.credits} />
-                    <span>
-                      {' · '}
-                      {r.entity_type === 'release_group' ? (
-                        'Album'
-                      ) : r.album_title && r.album_id ? (
-                        <>
-                          Track on <a class="credit-link" href={`/album/${r.album_id}`}>{r.album_title}</a>
-                        </>
-                      ) : (
-                        'Track'
-                      )}
-                    </span>
-                  </p>
-                  <time class="when-inline" datetime={r.rated_at}>{formatRelative(r.rated_at)}</time>
-                  {r.impact_note && <p class="rating-note">“{r.impact_note}”</p>}
-                </div>
-                <div class="rating-side">
-                  <Score quality={r.quality_score} personal={r.personal_score} size="m" />
-                  <time datetime={r.rated_at}>{formatRelative(r.rated_at)}</time>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )
-    }
-
-    {
-      /* Rated by gut, and loved or played a lot: the ones a full rating would settle. */
-      inFull.length > 0 && (
-        <section aria-labelledby="in-full-heading">
-          <div class="section-head">
-            <h2 id="in-full-heading">Worth rating in full</h2>
-          </div>
-          <Shelf label="songs rated by gut, worth a full rating" item="min(11rem, 42vw)">
-            <ul role="list">
-              {inFull.map((t) => (
-                <li class="track-card">
-                  <a class="track-art" href={`/track/${t.id}`} tabindex="-1" aria-hidden="true">
-                    <CoverArt artKey={t.art_key} title={t.title} sizes="11rem" />
-                  </a>
-                  <a class="track-title" href={`/track/${t.id}`}>{t.title}</a>
-                  <span class="muted small"><CreditLine credits={t.credits} /></span>
-                  <span class="track-foot">
-                    <span class="muted small tabular">
-                      Gut {t.gut}
-                      {t.plays ? ` · ${t.plays} ${t.plays === 1 ? 'play' : 'plays'}` : ''}
-                    </span>
-                    <a class="small rate-link" href={`/edit/rate/recording/${t.id}?return_to=/`}>Rate in full</a>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </Shelf>
-        </section>
-      )
-    }
-
-    {
-      unplayed.length > 0 && (
-        <section aria-labelledby="unplayed-heading">
-          <div class="section-head">
-            <h2 id="unplayed-heading">Played a lot, never rated</h2>
-            <a href="/manage/history">History</a>
-          </div>
-          <Shelf label="played but not rated" item="min(11rem, 42vw)">
-            <ul role="list">
-              {unplayed.map((t) => (
-                <li class="track-card">
-                  <a class="track-art" href={`/track/${t.id}`} tabindex="-1" aria-hidden="true">
-                    <CoverArt artKey={t.art_key} title={t.title} sizes="11rem" />
-                  </a>
-                  <a class="track-title" href={`/track/${t.id}`}>{t.title}</a>
-                  <span class="muted small"><CreditLine credits={t.credits} /></span>
-                  <span class="track-foot">
-                    <span class="muted small tabular">{t.plays} plays</span>
-                    <a class="small rate-link" href={`/edit/rate/recording/${t.id}?return_to=/`}>Rate it</a>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </Shelf>
+          <RatingSessions sessions={sessions} />
         </section>
       )
     }
@@ -549,45 +455,98 @@ const statItems = [
             )}
           </EmptyState>
         ) : (
-          <CardGrid>
-            {recent.map((album) => (
-              <li>
-                <AlbumCard album={album} />
-              </li>
-            ))}
-          </CardGrid>
+          <Shelf label="recently added">
+            <ul role="list">
+              {recent.map((album) => (
+                <li>
+                  <AlbumCard album={album} />
+                </li>
+              ))}
+            </ul>
+          </Shelf>
         )
       }
     </section>
+
+    {
+      feed.length > 0 && (
+        <section aria-labelledby="feed-heading" class="feed-section">
+          <div class="section-head">
+            <h2 id="feed-heading">Keep going</h2>
+            <span class="muted date">From your library</span>
+          </div>
+          <div class="feed" data-feed data-seed={feedSeed} role="feed" aria-busy="false" aria-labelledby="feed-heading">
+            <div class="feed-page">
+              {feed.map((item) => (
+                <FeedItem item={item} albums={feedAlbums} overall={overall} canPlay={isOwner} />
+              ))}
+            </div>
+          </div>
+          <p class="feed-end" data-feed-end>
+            <button type="button" class="button" data-feed-more>
+              More
+            </button>
+          </p>
+        </section>
+      )
+    }
   </div>
 </Base>
 
 <script>
-  // The featured title on one line when it nearly fits: shrunk just enough
-  // (never below two thirds of its size), else left large over balanced
-  // lines. Measured here, since each device's font is its own width: "I
-  // Didn't Mean To Haunt You" missed one line by a few pixels (15 Nov).
-  const fit = () => {
-    for (const title of document.querySelectorAll<HTMLElement>('[data-fit-line]')) {
-      title.style.fontSize = '';
-      const size = parseFloat(getComputedStyle(title).fontSize);
-      const probe = title.cloneNode(true) as HTMLElement;
-      Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'nowrap', width: 'auto' });
-      title.insertAdjacentElement('afterend', probe as unknown as Element);
-      const needed = probe.getBoundingClientRect().width;
-      probe.remove();
-      const room = title.getBoundingClientRect().width;
-      if (needed <= room) continue;
-      const ratio = room / needed;
-      if (ratio >= 2 / 3) title.style.fontSize = `${Math.floor(size * ratio * 0.98 * 10) / 10}px`;
-    }
-  };
-  void document.fonts.ready.then(fit);
-  let wait = 0;
-  addEventListener('resize', () => {
-    clearTimeout(wait);
-    wait = window.setTimeout(fit, 100);
-  });
+  // The endless feed: when its end comes within a couple of screens, the
+  // next page is fetched (/home-feed) and added, laid out in columns of its
+  // own (masonry, without the earlier cards reflowing). Each visit deals its own
+  // order (a seed of its own after the first page, which the cached page
+  // shares); "More" is there too, for when the automatic one fails.
+  const feed = document.querySelector<HTMLElement>('[data-feed]');
+  const end = document.querySelector<HTMLElement>('[data-feed-end]');
+  const more = document.querySelector<HTMLButtonElement>('[data-feed-more]');
+  if (feed && end && more) {
+    const seed = Math.random().toString(36).slice(2, 10);
+    let page = 1;
+    let busy = false;
+    let failures = 0;
+    const load = async () => {
+      if (busy) return;
+      busy = true;
+      feed.setAttribute('aria-busy', 'true');
+      more.disabled = true;
+      more.textContent = 'Loading…';
+      try {
+        const res = await fetch(`/home-feed?seed=${seed}&page=${page}`, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(String(res.status));
+        const html = (await res.text()).trim();
+        if (!html) {
+          observer.disconnect();
+          end.hidden = true;
+          return;
+        }
+        // Each page its own block of columns: what is already there never moves.
+        const block = document.createElement('div');
+        block.className = 'feed-page';
+        block.innerHTML = html;
+        feed.appendChild(block);
+        page += 1;
+        failures = 0;
+      } catch {
+        failures += 1;
+      } finally {
+        busy = false;
+        feed.setAttribute('aria-busy', 'false');
+        more.disabled = false;
+        more.textContent = failures ? 'Try again' : 'More';
+      }
+      // Still in view (a tall screen, or a fast flick): keep going.
+      if (!failures && end.getBoundingClientRect().top < innerHeight * 2) void load();
+    };
+    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && failures < 3 && void load(), { rootMargin: '0px 0px 1600px 0px' });
+    observer.observe(end);
+    more.addEventListener('click', () => {
+      failures = 0;
+      void load();
+    });
+  }
 </script>
 
 <style>
@@ -598,127 +557,136 @@ const statItems = [
     gap: var(--space-7);
   }
 
-  /* Featured album */
-  .feature {
+  /* The top: the album up front and the week, together on one screen. */
+  .top {
     display: grid;
-    gap: var(--space-5);
-    align-items: end;
-    padding-top: var(--space-4);
+    gap: var(--space-4);
+    padding-top: var(--space-3);
   }
 
-  .feature-art {
+  @media (min-width: 64rem) {
+    .top {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      align-items: stretch;
+      gap: var(--space-6);
+      padding-top: var(--space-5);
+    }
+  }
+
+  .hero {
+    position: relative;
+    display: grid;
+    grid-template-columns: 8.5rem minmax(0, 1fr);
+    align-items: end;
+    gap: var(--space-3) var(--space-4);
+  }
+
+  .hero-art {
     display: block;
-    width: min(22rem, 72vw);
+    overflow: hidden;
     border-radius: var(--radius-m);
     box-shadow:
       0 2px 4px rgb(0 0 0 / 0.3),
-      0 30px 70px -16px rgb(0 0 0 / 0.6);
+      0 24px 50px -16px rgb(0 0 0 / 0.6);
     transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
   }
 
-  .feature-art:hover {
-    transform: translateY(-3px) scale(1.01);
+  .hero:hover .hero-art {
+    transform: translateY(-2px) scale(1.01);
   }
 
-  .feature-text {
+  .hero-text {
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-1);
     min-width: 0;
   }
 
-  .when {
+  .eyebrow .when {
     font-weight: 500;
     letter-spacing: 0;
     text-transform: none;
   }
 
-  .feature h2 {
-    font-size: clamp(2.4rem, 1.4rem + 4vw, 5rem);
+  .hero h2 {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: clamp(1.55rem, 1.1rem + 2.2vw, 3.4rem);
     font-weight: 850;
-    letter-spacing: -0.04em;
-    line-height: 0.95;
+    letter-spacing: -0.035em;
+    line-height: 1;
     text-wrap: balance;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
   }
 
-  .feature h2 a {
+  .hero h2 a {
     text-decoration: none;
   }
 
-  .feature h2 a:hover {
+  .hero:hover h2 a {
     text-decoration: underline;
     text-decoration-thickness: 2px;
   }
 
-  .feature-by {
-    font-size: var(--step-1);
+  .hero-by {
+    overflow: hidden;
     font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .feature-meta {
+  .hero-by :global(a) {
+    position: relative;
+    z-index: 1;
+  }
+
+  .hero-meta {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--space-4);
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    margin-top: var(--space-1);
     color: var(--text-muted);
+    font-size: var(--step--1);
   }
 
   .note {
-    margin: var(--space-2) 0 0;
+    grid-column: 1 / -1;
+    display: -webkit-box;
+    margin: 0;
     padding-left: var(--space-4);
+    overflow: hidden;
     border-left: 2px solid var(--accent);
-    max-width: 34rem;
-    font-size: var(--step-1);
     font-style: italic;
     line-height: 1.4;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
   }
 
-  @media (min-width: 48rem) {
-    .feature {
-      grid-template-columns: 22rem minmax(0, 1fr);
-      gap: var(--space-7);
-      padding-top: var(--space-6);
+  @media (min-width: 64rem) {
+    .hero {
+      grid-template-columns: 14rem minmax(0, 1fr);
+      align-content: center;
+      gap: var(--space-4) var(--space-6);
+    }
+
+    .note {
+      font-size: var(--step-1);
     }
   }
 
-  /* Stats */
-  .stats {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    margin: 0;
-    border-block: 1px solid var(--border);
-  }
-
-  .stats div {
+  .stat-line {
     display: flex;
-    flex-direction: column-reverse;
-    gap: 2px;
-    padding: var(--space-4) var(--space-3);
-  }
-
-  .stats div + div {
-    border-left: 1px solid var(--border);
-  }
-
-  .stats dd {
-    margin: 0;
-    font-size: clamp(1.4rem, 1rem + 2vw, 2.25rem);
-    font-weight: 800;
-    letter-spacing: -0.03em;
-    line-height: 1;
-  }
-
-  .stats dt {
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 var(--space-4);
+    margin-top: calc(var(--space-7) * -1 + var(--space-3));
     color: var(--text-muted);
     font-size: var(--step--1);
   }
 
-  .stats-link {
-    margin-top: calc(var(--space-7) * -1 + var(--space-3));
-    text-align: right;
-    font-size: var(--step--1);
-  }
-
-  .stats-link a {
+  .stat-line a {
     display: inline-flex;
     align-items: center;
     min-height: var(--target);
@@ -749,433 +717,13 @@ const statItems = [
     font-weight: 600;
   }
 
-  /* For today: cards in a sideways shelf. */
   .date {
     font-size: var(--step--1);
   }
 
-  /* For today: each pick a row (picture, what it marks and what it is, one
-     thing to do with it), three rows to a column, and the columns scroll
-     sideways, so every pick is there however many, in the height of three.
-     The next column peeks in at the edge to say there is more. */
-  .picks {
+  /* The charts: columns as tall as the tallest. */
+  .charts > li {
     display: grid;
-    grid-auto-flow: column;
-    grid-template-rows: repeat(3, auto);
-    /* Sized by the list's own width (not vw, which a wide page feeds back into). */
-    grid-auto-columns: min(calc(100% - 2.5rem), 24rem);
-    gap: var(--space-2) var(--space-3);
-    /* Edge to edge, the first and last columns lined up with the page. */
-    margin: 0 calc(var(--gutter) * -1);
-    padding: 0 var(--gutter) var(--space-1);
-    overflow-x: auto;
-    /* Positioned, so the screen-reader-only labels inside (absolutely
-       placed) are clipped with it rather than stretching the page. */
-    position: relative;
-    overscroll-behavior-x: contain;
-    scroll-snap-type: x mandatory;
-    scroll-padding-inline: var(--gutter);
-    scrollbar-width: none;
-    list-style: none;
-  }
-
-  .picks::-webkit-scrollbar {
-    display: none;
-  }
-
-  .picks > li {
-    scroll-snap-align: start;
-  }
-
-  .pick {
-    display: grid;
-    grid-template-columns: 3.5rem minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-2);
-    padding-right: var(--space-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-m);
-    background: color-mix(in srgb, var(--surface-1) 80%, transparent);
-  }
-
-  /* Round numbers: 1, 5, 10, 25 years. */
-  .pick.milestone {
-    border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
-    background: color-mix(in srgb, var(--accent) 8%, var(--surface-1));
-  }
-
-  .pick-art {
-    display: block;
-    width: 3.5rem;
-    aspect-ratio: 1;
-    overflow: hidden;
-    border-radius: var(--radius-s);
-    background: var(--surface-2);
-  }
-
-  /* People are round, as everywhere else. */
-  .pick.round .pick-art {
-    border-radius: 50%;
-  }
-
-  .pick-art img,
-  .pick-art :global(.cover) {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: 50% 25%;
-  }
-
-  .pick-text {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    min-width: 0;
-    line-height: 1.3;
-  }
-
-  .pick-by {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  /* One line each, so every row is the same short height. */
-  .pick-title,
-  .pick-line {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .pick-line {
-    color: var(--accent);
-    font-size: 0.78rem;
-    font-weight: 700;
-  }
-
-  .pick-title {
-    font-weight: 750;
-    text-decoration: none;
-  }
-
-  .pick-title:hover {
-    text-decoration: underline;
-  }
-
-  /* The one thing to do, as a small round icon at the row's end (its words
-     for screen readers and as a tooltip), so the title has the width. */
-  .pick-action {
-    display: grid;
-    place-items: center;
-    width: var(--target);
-    height: var(--target);
-    border: 1px solid var(--border);
-    border-radius: 50%;
-    color: var(--text-muted);
-  }
-
-  .pick-action svg {
-    width: 1.15rem;
-    height: 1.15rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.7;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
-  .pick-action:hover {
-    color: var(--text);
-  }
-
-  /* Highest rated: a sideways shelf (Shelf.astro); the rank sits on the cover. */
-  .ranked {
-    position: relative;
-  }
-
-  .rank {
-    position: absolute;
-    top: -0.35rem;
-    left: -0.35rem;
-    z-index: 1;
-    display: grid;
-    place-items: center;
-    min-width: 2rem;
-    height: 2rem;
-    padding-inline: 0.4rem;
-    border-radius: 999px;
-    background: var(--accent);
-    color: var(--accent-ink);
-    font-weight: 800;
-    font-size: var(--step--1);
-    box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
-  }
-
-  /* Recently rated */
-  .ratings {
-    display: grid;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .ratings li {
-    display: grid;
-    grid-template-columns: 3.5rem minmax(0, 1fr) auto;
-    align-items: start;
-    gap: var(--space-4);
-    padding: var(--space-4) 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .ratings li:first-child {
-    border-top: 1px solid var(--border);
-  }
-
-  .thumb {
-    width: 3.5rem;
-    border-radius: var(--radius-s);
-    overflow: hidden;
-  }
-
-  .rating-text {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .rating-title {
-    font-weight: 700;
-  }
-
-  .rating-title a {
-    text-decoration: none;
-  }
-
-  .rating-title a:hover {
-    text-decoration: underline;
-  }
-
-  .rating-by {
-    color: var(--text-muted);
-    font-size: var(--step--1);
-  }
-
-  .rating-note {
-    margin-top: var(--space-1);
-    font-style: italic;
-    text-wrap: pretty;
-  }
-
-  .rating-side {
-    display: grid;
-    justify-items: end;
-    gap: var(--space-1);
-  }
-
-  time {
-    color: var(--text-subtle);
-    font-size: var(--step--1);
-    white-space: nowrap;
-  }
-
-  /* Phones: the time under the title, the score alone at the side. */
-  .when-inline {
-    display: none;
-  }
-
-  @media (max-width: 39.99rem) {
-    .rating-side time {
-      display: none;
-    }
-
-    .when-inline {
-      display: block;
-    }
-
-    .ratings li {
-      gap: var(--space-3);
-    }
-  }
-
-  /* Recently added */
-
-  /* A genre has no cover: its initial on its family's colour. */
-  .pick-art.genre {
-    display: grid;
-    place-items: center;
-    background: radial-gradient(circle at 30% 25%, oklch(0.78 0.09 var(--h)), oklch(0.5 0.1 var(--h)));
-  }
-
-  .genre-mark {
-    color: oklch(0.98 0.02 var(--h));
-    font-size: 2rem;
-    font-weight: 800;
-  }
-
-  /* Albums half-rated: a small cover beside the title, progress, and the
-     next track to rate. Short, so the shelf takes little of the page. */
-  .progress-card {
-    display: grid;
-    grid-template-columns: 4.5rem minmax(0, 1fr);
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-m);
-    background: color-mix(in srgb, var(--surface-1) 80%, transparent);
-  }
-
-  .progress-art {
-    display: block;
-    overflow: hidden;
-    border-radius: var(--radius-s);
-  }
-
-  .progress-text {
-    display: grid;
-    gap: 1px;
-    min-width: 0;
-    line-height: 1.3;
-  }
-
-  .progress-by {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .progress-title,
-  .track-title {
-    overflow: hidden;
-    font-weight: 750;
-    text-decoration: none;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .progress-title:hover,
-  .track-title:hover {
-    text-decoration: underline;
-  }
-
-  .progress-bar {
-    display: block;
-    height: 4px;
-    margin-top: var(--space-1);
-    border-radius: 999px;
-    background: var(--surface-2);
-    overflow: hidden;
-  }
-
-  .progress-bar > span {
-    display: block;
-    height: 100%;
-    background: var(--accent);
-  }
-
-  .progress-line {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--space-2);
-    color: var(--text-muted);
-  }
-
-  .progress-line a,
-  .rate-link {
-    color: var(--accent);
-    font-weight: 700;
-  }
-
-  /* A favourite track: its cover, title, artists, album and score. */
-  /* Cards in a row share a height; the album and score keep to the
-     bottom of each, so they line up however long a title runs. */
-  .track-card {
-    position: relative;
-    display: grid;
-    grid-template-rows: auto auto auto 1fr;
-    gap: 2px;
-  }
-
-  .track-foot {
-    align-self: end;
-  }
-
-  .track-by {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .track-art {
-    display: block;
-    margin-bottom: var(--space-2);
-    overflow: hidden;
-    border-radius: var(--radius-m);
-  }
-
-  .track-foot {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-2);
-    min-width: 0;
-  }
-
-  .album-link {
-    overflow: hidden;
-    text-decoration: none;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .album-link:hover {
-    text-decoration: underline;
-  }
-
-  /* Artists you love: faces in a row. */
-  .face-card {
-    display: grid;
-    justify-items: center;
-    gap: 2px;
-    text-align: center;
-  }
-
-  .face-card a {
-    display: grid;
-    justify-items: center;
-    gap: var(--space-2);
-    color: inherit;
-    text-decoration: none;
-  }
-
-  .face {
-    display: block;
-    width: 100%;
-    aspect-ratio: 1;
-    overflow: hidden;
-    border-radius: 50%;
-    background: var(--surface-2);
-    box-shadow: 0 2px 10px rgb(0 0 0 / 0.18);
-  }
-
-  .face img,
-  .face :global(.cover) {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-
-  .face-name {
-    font-weight: 750;
-  }
-
-  .face-card a:hover .face-name {
-    text-decoration: underline;
   }
 
   /* Genres you love, each in its family's colour with its average. */
@@ -1211,32 +759,31 @@ const statItems = [
     font-weight: 700;
   }
 
-  /* The score and what it is, side by side, divided by a hairline. */
-  .feature-meta {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    margin-top: var(--space-4);
-  }
-
-  .feature-facts {
+  /* The feed: one column on a phone, more where there is room, each card
+     its own height. */
+  .feed {
     display: grid;
-    gap: 2px;
-    padding-left: var(--space-4);
-    border-left: 1px solid var(--border);
-    font-size: var(--step--1);
   }
 
-  .feature-facts .muted {
-    color: var(--text-muted);
+  .feed :global(.feed-page) {
+    columns: 21rem auto;
+    column-gap: var(--space-4);
   }
 
-  /* Phones: the art fills the column, left edge with the text; capped on
-     tablets so a square cover never outgrows the screen. */
-  @media (max-width: 47.99rem) {
-    .feature-art {
-      width: 100%;
-      max-width: 30rem;
+  .feed :global(.feed-page > *) {
+    break-inside: avoid;
+    margin-bottom: var(--space-4);
+  }
+
+  .feed-end {
+    display: flex;
+    justify-content: center;
+    padding-block: var(--space-4) var(--space-8, 4rem);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hero-art {
+      transition: none;
     }
   }
 </style>

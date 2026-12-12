@@ -65,7 +65,7 @@ function seeded(seed: string) {
   };
 }
 
-export function spotlights(facts: TrackFact[], { seed, count = 10 }: { seed: string; count?: number }): Spotlight[] {
+export function spotlights(facts: TrackFact[], { seed, count = 10, skip = 0 }: { seed: string; count?: number; skip?: number }): Spotlight[] {
   const artists = new Map<string, { name: string; tracks: TrackFact[] }>();
   const genres = new Map<string, { name: string; tracks: TrackFact[] }>();
   for (const f of facts) {
@@ -95,7 +95,9 @@ export function spotlights(facts: TrackFact[], { seed, count = 10 }: { seed: str
     const j = Math.floor(random() * (i + 1));
     [pool[i], pool[j]] = [pool[j]!, pool[i]!];
   }
-  return pool.slice(0, count).map((s) => {
+  // Past the end, round again: an endless feed asks for as many as it likes.
+  const chosen = pool.length === 0 ? [] : Array.from({ length: Math.min(count, pool.length) }, (_, i) => pool[(skip + i) % pool.length]!);
+  return chosen.map((s) => {
     const sorted = [...s.tracks].sort((a, b) => b.score - a.score);
     const pick = (f: TrackFact) => ({ id: f.id, title: f.title, score: f.score });
     const findings = discover(s.tracks, { ...(s.kind === 'artist' ? { artistId: s.id } : { genreId: s.id }), limit: 6, hunches: false })
