@@ -19,6 +19,7 @@
  * batch runs as one transaction: an import lands completely or not at all.
  */
 
+import { tidyVersionCase } from '../version-case';
 import { env } from 'cloudflare:workers';
 import type { ImportPlan } from './plan';
 
@@ -188,13 +189,15 @@ export async function writePlan(plan: ImportPlan, options: WriteOptions = {}): P
   }
   const recordings = plan.recordings.map((r) => ({
     ...r,
-    title: styled.get(r.key) ?? r.title,
+    // Version words in lower case capitalised: "(remix)" reads "(Remix)" (version-case.ts).
+    title: tidyVersionCase(styled.get(r.key) ?? r.title),
     id: idFor('recording', r.key),
     work_id: r.work_key ? idFor('work', r.work_key) : null,
     source,
   }));
   const tracks = plan.tracks.map((t) => ({
     ...t,
+    title_on_release: t.title_on_release ? tidyVersionCase(t.title_on_release) : t.title_on_release,
     id: crypto.randomUUID(),
     release_id: releaseId,
     recording_id: idFor('recording', t.recording_key),
@@ -286,7 +289,7 @@ export async function writePlan(plan: ImportPlan, options: WriteOptions = {}): P
        ON CONFLICT DO NOTHING`,
     ).bind(
       releaseGroupId,
-      plan.releaseGroup.title,
+      tidyVersionCase(plan.releaseGroup.title),
       plan.releaseGroup.type,
       plan.releaseGroup.status,
       plan.releaseGroup.first_release_date,
@@ -312,7 +315,7 @@ export async function writePlan(plan: ImportPlan, options: WriteOptions = {}): P
     ).bind(
       releaseId,
       releaseGroupId,
-      plan.release.title,
+      tidyVersionCase(plan.release.title),
       plan.release.date,
       plan.release.date_precision,
       plan.release.country,
