@@ -374,7 +374,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
         <p class="eyebrow">Artist</p>
         <h1>{artist.name}</h1>
         {/* The score first after the name: it is what the site is for. Then
-            who they are, who is in them, other names, and their genres. */}
+            who is in them, who they are, other names, and their genres. */}
           {(average !== null || count || togetherFacts) && (
             <div class="verdict">
               {average !== null && (
@@ -397,11 +397,6 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
               </span>
             </div>
           )}
-        {
-          (identity.length > 0 || artist.disambiguation) && (
-            <p class="identity">{[...identity, artist.disambiguation].filter(Boolean).join(' · ')}</p>
-          )
-        }
         <MemberList members={about.members} roles={memberRolesOf} />
         {
           about.memberOf.length > 0 && (
@@ -415,6 +410,11 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
                 </>
               ))}
             </p>
+          )
+        }
+        {
+          (identity.length > 0 || artist.disambiguation) && (
+            <p class="identity">{[...identity, artist.disambiguation].filter(Boolean).join(' · ')}</p>
           )
         }
         {
@@ -1384,7 +1384,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
   .verdict {
     display: flex;
     align-items: center;
-    gap: var(--space-4);
+    gap: var(--space-6);
   }
 
   .verdict-facts {
@@ -1394,8 +1394,14 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
     font-size: var(--step--1);
   }
 
+  /* The rule midway between number and words: the room the score keeps
+     for an impact mark is given back when it has none. */
+  .verdict-score :global(.score:not(:has(.mark))) {
+    padding-right: 0;
+  }
+
   .verdict-score + .verdict-facts {
-    padding-left: var(--space-4);
+    padding-left: var(--space-6);
     border-left: 1px solid var(--border);
   }
 
