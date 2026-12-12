@@ -373,25 +373,8 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
         {refreshed === 'failed' && <p role="alert" class="muted small">That lookup failed; try again shortly.</p>}
         <p class="eyebrow">Artist</p>
         <h1>{artist.name}</h1>
-        {
-          (identity.length > 0 || artist.disambiguation) && (
-            <p class="identity">{[...identity, artist.disambiguation].filter(Boolean).join(' · ')}</p>
-          )
-        }
-        {
-          knownAs.length > 0 && (
-            <p class="muted aka">
-              Also known as{' '}
-              {knownAs.map((k, i) => (
-                <>
-                  {i > 0 && ', '}
-                  {k.id ? <a href={`/artist/${k.id}`}>{k.name}</a> : k.name}
-                </>
-              ))}
-            </p>
-          )
-        }
-        {/* The score first after the name: it is what the site is for. */}
+        {/* The score first after the name: it is what the site is for. Then
+            who they are, who is in them, other names, and their genres. */}
           {(average !== null || count || togetherFacts) && (
             <div class="verdict">
               {average !== null && (
@@ -414,10 +397,11 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
               </span>
             </div>
           )}
-        <GenreChips genres={genres} />
-        </div>
-        {(about.members.length > 0 || about.memberOf.length > 0) && (
-        <div class="what">
+        {
+          (identity.length > 0 || artist.disambiguation) && (
+            <p class="identity">{[...identity, artist.disambiguation].filter(Boolean).join(' · ')}</p>
+          )
+        }
         <MemberList members={about.members} roles={memberRolesOf} />
         {
           about.memberOf.length > 0 && (
@@ -433,8 +417,21 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
             </p>
           )
         }
+        {
+          knownAs.length > 0 && (
+            <p class="muted aka">
+              Also known as{' '}
+              {knownAs.map((k, i) => (
+                <>
+                  {i > 0 && ', '}
+                  {k.id ? <a href={`/artist/${k.id}`}>{k.name}</a> : k.name}
+                </>
+              ))}
+            </p>
+          )
+        }
+        <GenreChips genres={genres} />
         </div>
-        )}
       </div>
     </header>
 
@@ -1012,10 +1009,11 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
     min-width: 0;
   }
 
-  .who,
-  .what {
+  /* Each row of the header (score, years, members, other names, genres)
+     with room around it, the same between every pair. */
+  .who {
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-5);
   }
 
   .portrait {
