@@ -1,0 +1,88 @@
+---
+/**
+ * Two tracklists lined up song against song (review-compare.ts alignTracks):
+ * matched rows plain, another version of the song amber, a song on one
+ * only red.
+ */
+import type { TrackRow } from '../lib/review-compare';
+
+interface Props {
+  tracks: TrackRow[];
+}
+
+const { tracks } = Astro.props;
+const MATCH: Record<string, string> = { record: 'the same record', isrc: 'the same ISRC', title: 'the same title and length', version: 'another version' };
+---
+
+<table class="tracks">
+  <thead>
+    <tr>
+      <th scope="col">A</th>
+      <th scope="col">B</th>
+    </tr>
+  </thead>
+  <tbody>
+    {tracks.map((t) => (
+      <tr class:list={[t.match ?? 'alone']} title={t.match ? `Matched by ${MATCH[t.match]}` : 'On one only'}>
+        {[t.a, t.b].map((x) =>
+          x ? (
+            <td>
+              <span class="pos tabular">{x.position}</span>
+              <span class="t">{x.title}</span>
+              {x.length && <span class="len tabular">{x.length}</span>}
+            </td>
+          ) : (
+            <td class="none">—</td>
+          ),
+        )}
+      </tr>
+    ))}
+  </tbody>
+</table>
+
+<style>
+  .tracks {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--step--1);
+    table-layout: fixed;
+    margin-top: var(--space-2);
+  }
+
+  .tracks th {
+    padding: var(--space-1) var(--space-2);
+    color: var(--text-muted);
+    font-weight: 400;
+    text-align: left;
+  }
+
+  .tracks td {
+    padding: var(--space-1) var(--space-2);
+    vertical-align: top;
+  }
+
+  .tracks td:not(.none) {
+    display: grid;
+    grid-template-columns: 1.8em minmax(0, 1fr) auto;
+    gap: var(--space-2);
+  }
+
+  .tracks tr {
+    border-top: 1px solid var(--border);
+  }
+
+  .tracks .pos,
+  .tracks .len,
+  .tracks .none {
+    color: var(--text-muted);
+  }
+
+  .tracks tr.version {
+    background: color-mix(in srgb, #e0a030 14%, transparent);
+  }
+
+  .tracks tr.alone {
+    background: color-mix(in srgb, var(--danger) 11%, transparent);
+  }
+
+</style>

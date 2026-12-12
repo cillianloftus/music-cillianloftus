@@ -191,7 +191,7 @@ export function songVerdict(a: SongFacts, b: SongFacts, { versionPair = false } 
   const reasons: Reason[] = [];
   const sameIsrc = a.isrc !== null && a.isrc === b.isrc;
   if (sameIsrc) reasons.push({ text: `Same ISRC (${a.isrc}): the same recording`, sign: 'same' });
-  else if (a.isrc && b.isrc) reasons.push({ text: 'Different ISRCs: two recordings', sign: 'differs' });
+  else if (a.isrc && b.isrc) reasons.push({ text: 'Different ISRCs (a re-release can carry a new one)', sign: 'differs' });
 
   const sameWork = a.work_id !== null && a.work_id === b.work_id;
   if (sameWork) reasons.push({ text: 'The same composition on MusicBrainz', sign: 'same' });

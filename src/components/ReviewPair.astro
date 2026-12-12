@@ -1,15 +1,19 @@
 ---
 /**
- * One pair in the review queue, laid out to be judged (review-compare.ts):
- * the two side by side in one table, the rows where they differ marked;
- * the reasons for and against them being one thing; for albums, the two
- * tracklists lined up song against song; and the answers, the one the
- * evidence suggests first.
+ * One pair in the review queue, laid out to be judged quickly (12 Dec,
+ * Cillian: "make it so easy and actually fun to review stuff"):
+ * the suggested answer and its reasons first; the two side by side with
+ * their covers, the words their titles do not share marked, and a Play
+ * for each to hear them; then the facts, a row given once where both
+ * agree and both values, marked, where they do not; for albums the two
+ * tracklists lined up. The answers sit under the two, the suggested one
+ * first, each with its key (1, 2, 3; S to skip; A and B to play).
  */
 import CoverArt from './CoverArt.astro';
 import Disclosure from './Disclosure.astro';
+import ReviewTracks from './ReviewTracks.astro';
 import { pictureAt } from '../lib/pictures';
-import type { Comparison, Verdict } from '../lib/review-compare';
+import type { Comparison, CompareRow, Side, Verdict } from '../lib/review-compare';
 import type { Anomaly } from '../lib/review';
 
 interface Props {
@@ -24,11 +28,11 @@ interface Props {
 const { anomaly: a, comparison: c, question, artist, q } = Astro.props;
 
 const SAYS: Record<string, Partial<Record<Verdict, string>>> = {
-  release_group: { identical: 'Looks identical', edition: 'Looks like an edition of the other', different: 'Looks like two albums', unsure: 'Hard to tell: look closer' },
-  recording: { identical: 'Looks like one recording', version: 'Looks like another version', different: 'Looks like two songs', unsure: 'Hard to tell: look closer' },
-  artist: { identical: 'Looks like one artist', different: 'Looks like two artists', unsure: 'Hard to tell: look closer' },
+  release_group: { identical: 'Looks identical', edition: 'Looks like an edition of the other', different: 'Looks like two albums', unsure: 'Hard to tell' },
+  recording: { identical: 'Looks like one recording', version: 'Looks like another version', different: 'Looks like two songs', unsure: 'Hard to tell' },
+  artist: { identical: 'Looks like one artist', different: 'Looks like two artists', unsure: 'Hard to tell' },
 };
-const says = SAYS[a.entity_type]?.[c.verdict] ?? 'Hard to tell: look closer';
+const says = SAYS[a.entity_type]?.[c.verdict] ?? 'Hard to tell';
 
 // The answers each kind offers, and the one the evidence suggests.
 type Action = { intent: string; label: string };
@@ -61,124 +65,176 @@ const SUGGESTS: Partial<Record<Verdict, string>> =
 const suggested = SUGGESTS[c.verdict];
 const ordered = suggested ? [...actions.filter((x) => x.intent === suggested), ...actions.filter((x) => x.intent !== suggested)] : actions;
 
-const rows = c.rows.filter((r) => r.a || r.b);
 // Rows that tell the two apart are marked where they disagree; rows that
 // differ between any two entries (ratings, plays, links) are only shown.
-const UNJUDGED = new Set(['Rated', 'Played', 'Linked to', 'Source', 'Editions', 'On', 'Albums', 'Songs', 'Credited for', 'Works with', 'Genres']);
-const differs = (r: { label: string; a: string; b: string }) => !UNJUDGED.has(r.label) && r.a.trim().toLowerCase() !== r.b.trim().toLowerCase();
+const UNJUDGED = new Set(['Rated', 'Played', 'Linked to', 'Source', 'Editions', 'On', 'Albums', 'Songs', 'Credited for', 'Works with', 'Genres', 'Your file']);
+const fold = (x: string) => x.trim().toLowerCase();
+const rows = c.rows.filter((r) => r.a || r.b);
+const agree = (r: CompareRow) => fold(r.a) === fold(r.b);
+const judged = (r: CompareRow) => !UNJUDGED.has(r.label) && !agree(r);
+const differing = rows.filter(judged).length;
+
+// The words of each title the other lacks, marked: "Friends (Remix)" beside "Friends".
+const words = (t: string) => t.split(/(\s+)/);
+const bare = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const marked = (mine: string, theirs: string) => {
+  const other = new Set(words(theirs).map(bare).filter(Boolean));
+  return words(mine).map((w) => ({ w, odd: bare(w) !== '' && !other.has(bare(w)) }));
+};
+
+const playable = a.entity_type === 'recording' || a.entity_type === 'release_group';
+const playHref = (s: Side) => (a.entity_type === 'recording' ? `/play?song=${s.id}` : `/play?album=${s.id}`);
+const picture = (s: Side) => (s.artKind === 'picture' && s.art ? pictureAt(s.art, 160) : null);
+
 const shared = c.tracks?.filter((t) => t.match && t.match !== 'version').length ?? 0;
+const versions = c.tracks?.filter((t) => t.match === 'version').length ?? 0;
 const onlyA = c.tracks?.filter((t) => t.a && !t.b).length ?? 0;
 const onlyB = c.tracks?.filter((t) => t.b && !t.a).length ?? 0;
-const MATCH: Record<string, string> = { record: 'the same record', isrc: 'the same ISRC', title: 'the same title and length', version: 'another version' };
-const art = (s: Comparison['a']) => (s.artKind === 'picture' && s.art ? pictureAt(s.art, 160) : null);
+const trackNote = [`${shared} shared`, versions && `${versions} other version${versions === 1 ? '' : 's'}`, onlyA && `${onlyA} only on A`, onlyB && `${onlyB} only on B`]
+  .filter(Boolean)
+  .join(' · ');
+// Short tracklists are shown outright: for an edition they are the whole question.
+const tracksOpen = (c.tracks?.length ?? 0) > 0 && (c.tracks?.length ?? 0) <= 16;
+const sides = [
+  { s: c.a, letter: 'A', other: c.b },
+  { s: c.b, letter: 'B', other: c.a },
+];
 ---
 
-<li class="item pair" id={`a-${a.id}`}>
-  <p class="question">
-    {question}
-    <span class:list={['verdict', `v-${c.verdict}`]}>{says}</span>
-    {a.skipped_at && <span class="skipped">skipped before</span>}
-  </p>
-
-  <div class="table-wrap">
-    <table class="compare">
-      <thead>
-        <tr>
-          <td></td>
-          {[c.a, c.b].map((s, i) => (
-            <th scope="col">
-              <a class="head" href={s.href}>
-                <span class="art">
-                  {s.artKind === 'picture' && s.art ? (
-                    <img src={art(s)!} alt="" width="48" height="48" loading="lazy" />
-                  ) : (
-                    <CoverArt artKey={s.art} title={s.title} sizes="3rem" />
-                  )}
-                </span>
-                <span class="name">
-                  <span class="letter">{i === 0 ? 'A' : 'B'}</span>
-                  {s.title}
-                </span>
-              </a>
-            </th>
+<li class="item pair" id={`a-${a.id}`} data-pair data-title={c.a.title} data-verdict={c.verdict}>
+  <header class="top">
+    <p class="question">
+      {question}
+      {a.skipped_at && <span class="skipped">skipped before</span>}
+    </p>
+    <p class:list={['verdict', `v-${c.verdict}`]}>
+      <span class="says">{says}</span>
+      <span class="tally">
+        {differing === 0 ? 'Nothing that tells them apart' : `${differing} ${differing === 1 ? 'thing differs' : 'things differ'}`}
+      </span>
+    </p>
+    {
+      c.reasons.length > 0 && (
+        <ul role="list" class="reasons" aria-label="What the comparison shows">
+          {c.reasons.map((r) => (
+            <li class={r.sign}>
+              <span class="mark" aria-hidden="true">
+                {r.sign === 'same' ? '✓' : '✗'}
+              </span>
+              <span class="visually-hidden">{r.sign === 'same' ? 'Alike: ' : 'Differs: '}</span>
+              {r.text}
+            </li>
           ))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr class:list={[{ differs: differs(r) }]}>
-            <th scope="row">{r.label}</th>
-            <td>{r.a || '—'}</td>
-            <td>{r.b || '—'}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+        </ul>
+      )
+    }
+  </header>
+
+  <div class="sides">
+    {
+      sides.map(({ s, letter, other }) => (
+        <section class="side" aria-label={`${letter}: ${s.title}`}>
+          <a class="art" href={s.href} tabindex="-1" aria-hidden="true">
+            {picture(s) ? <img src={picture(s)!} alt="" width="96" height="96" loading="lazy" /> : <CoverArt artKey={s.art} title={s.title} sizes="6rem" />}
+            <span class="letter">{letter}</span>
+          </a>
+          <h3 class="name">
+            <a href={s.href}>{marked(s.title, other.title).map((p) => (p.odd ? <mark>{p.w}</mark> : p.w))}</a>
+          </h3>
+          {playable && (
+            <a class="button button--small play" href={playHref(s)} data-play-side={letter.toLowerCase()} aria-keyshortcuts={letter.toLowerCase()}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+              Play {letter}
+              <kbd>{letter}</kbd>
+            </a>
+          )}
+        </section>
+      ))
+    }
   </div>
-
-  {
-    c.reasons.length > 0 && (
-      <ul role="list" class="reasons" aria-label="What the comparison shows">
-        {c.reasons.map((r) => (
-          <li class={r.sign}>
-            <span class="mark" aria-hidden="true">
-              {r.sign === 'same' ? '=' : '≠'}
-            </span>
-            <span class="visually-hidden">{r.sign === 'same' ? 'Alike: ' : 'Differs: '}</span>
-            {r.text}
-          </li>
-        ))}
-      </ul>
-    )
-  }
-
-  {
-    c.tracks && c.tracks.length > 0 && (
-      <Disclosure heading="Tracklists side by side" note={[`${shared} shared`, onlyA && `${onlyA} only on A`, onlyB && `${onlyB} only on B`].filter(Boolean).join(' · ')} quiet>
-        <table class="tracks">
-          <thead>
-            <tr>
-              <th scope="col">A</th>
-              <th scope="col">B</th>
-            </tr>
-          </thead>
-          <tbody>
-            {c.tracks.map((t) => (
-              <tr class:list={[t.match ?? 'alone']} title={t.match ? `Matched by ${MATCH[t.match]}` : 'On one only'}>
-                {[t.a, t.b].map((x) =>
-                  x ? (
-                    <td>
-                      <span class="pos tabular">{x.position}</span>
-                      <span class="t">{x.title}</span>
-                      {x.length && <span class="len tabular">{x.length}</span>}
-                    </td>
-                  ) : (
-                    <td class="none">—</td>
-                  ),
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p class="key muted small">Unmarked rows match; amber rows are another version of the song; red rows are on one only.</p>
-      </Disclosure>
-    )
-  }
 
   <form method="post" action="/api/write/review" class="actions" data-row>
     <input type="hidden" name="id" value={a.id} />
     <input type="hidden" name="kind" value={a.kind} />
     {artist && <input type="hidden" name="artist" value={artist} />}
     {q && <input type="hidden" name="q" value={q} />}
-    {ordered.map((x, i) => (
-      <button class:list={['button', { 'button--primary': i === 0 && Boolean(suggested) }]} type="submit" name="intent" value={x.intent}>
-        {x.label}
-      </button>
-    ))}
-    <button class="button button--quiet" type="submit" name="intent" value="skip">
-      Skip
+    {
+      ordered.map((x, i) => (
+        <button
+          class:list={['button', { 'button--primary': i === 0 && Boolean(suggested) }]}
+          type="submit"
+          name="intent"
+          value={x.intent}
+          aria-keyshortcuts={String(i + 1)}
+          data-key={String(i + 1)}
+        >
+          {x.label}
+          <kbd>{i + 1}</kbd>
+        </button>
+      ))
+    }
+    <button class="button button--quiet" type="submit" name="intent" value="skip" aria-keyshortcuts="s" data-key="s">
+      Skip <kbd>S</kbd>
     </button>
   </form>
+
+  <div class="table-wrap">
+    <table class="compare">
+      <caption class="visually-hidden">
+        {c.a.title} (A) beside {c.b.title} (B)
+      </caption>
+      <colgroup>
+        <col class="label-col" />
+        <col />
+        <col />
+      </colgroup>
+      <tbody>
+        {
+          rows.map((r) =>
+            agree(r) ? (
+              <tr class="agree">
+                <th scope="row">{r.label}</th>
+                <td colspan="2">
+                  <span class="both" aria-hidden="true">
+                    A = B
+                  </span>
+                  <span class="visually-hidden">Both: </span>
+                  {r.a}
+                </td>
+              </tr>
+            ) : (
+              <tr class:list={[{ differs: judged(r) }]}>
+                <th scope="row">{r.label}</th>
+                <td>{r.a || '—'}</td>
+                <td>{r.b || '—'}</td>
+              </tr>
+            ),
+          )
+        }
+      </tbody>
+    </table>
+  </div>
+
+  {
+    c.tracks && c.tracks.length > 0 && tracksOpen && (
+      <section class="tracklists" aria-label="Tracklists side by side">
+        <p class="tracks-head">
+          Tracklists <span class="muted">{trackNote}</span>
+        </p>
+        <ReviewTracks tracks={c.tracks} />
+      </section>
+    )
+  }
+  {
+    c.tracks && c.tracks.length > 0 && !tracksOpen && (
+      <Disclosure heading="Tracklists side by side" note={trackNote} quiet>
+        <ReviewTracks tracks={c.tracks} />
+      </Disclosure>
+    )
+  }
+
 </li>
 
 <style>
@@ -191,22 +247,43 @@ const art = (s: Comparison['a']) => (s.artKind === 'picture' && s.art ? pictureA
     background: var(--surface-1);
   }
 
+  .top {
+    display: grid;
+    gap: var(--space-2);
+  }
+
   .question {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--space-2) var(--space-3);
     font-size: var(--step-1);
     font-weight: 750;
   }
 
-  .verdict {
-    padding: 2px var(--space-3);
-    border-radius: 999px;
+  .skipped {
+    margin-left: var(--space-2);
+    color: var(--text-muted);
     font-size: var(--step--1);
-    font-weight: 600;
-    background: var(--bg);
-    border: 1px solid var(--border);
+    font-weight: 400;
+  }
+
+  /* The suggestion: a band in its colour, with how many things differ. */
+  .verdict {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border-left: 4px solid currentColor;
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, currentColor 10%, transparent);
+  }
+
+  .says {
+    font-weight: 700;
+  }
+
+  .tally {
+    color: var(--text-muted);
+    font-size: var(--step--1);
   }
 
   .v-identical,
@@ -220,97 +297,7 @@ const art = (s: Comparison['a']) => (s.artKind === 'picture' && s.art ? pictureA
   }
 
   .v-unsure {
-    color: var(--text-muted);
-  }
-
-  .skipped {
-    color: var(--text-muted);
-    font-size: var(--step--1);
-    font-weight: 400;
-  }
-
-  .table-wrap {
-    overflow-x: auto;
-  }
-
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--step--1);
-  }
-
-  .compare {
-    table-layout: fixed;
-  }
-
-  .compare thead td {
-    width: 5.5rem;
-  }
-
-  .compare th,
-  .compare td {
-    padding: var(--space-2) var(--space-2);
-    text-align: left;
-    vertical-align: top;
-    white-space: pre-line;
-    overflow-wrap: anywhere;
-  }
-
-  .compare thead th {
-    vertical-align: bottom;
-  }
-
-  .head {
-    display: grid;
-    gap: var(--space-2);
-    color: var(--text);
-    text-decoration: none;
-  }
-
-  .head .art {
-    width: 3rem;
-  }
-
-  .head .art img {
-    width: 3rem;
-    height: 3rem;
-    border-radius: var(--radius-s);
-    object-fit: cover;
-  }
-
-  .head .name {
-    font-size: var(--step-0);
-    font-weight: 650;
-    line-height: 1.25;
-  }
-
-  .head:hover .name {
-    text-decoration: underline;
-  }
-
-  .letter {
-    display: inline-block;
-    margin-right: var(--space-1);
-    color: var(--text-muted);
-    font-size: var(--step--1);
-  }
-
-  .compare tbody th {
-    color: var(--text-muted);
-    font-weight: 400;
-  }
-
-  .compare tbody tr {
-    border-top: 1px solid var(--border);
-  }
-
-  /* Where the two disagree: a tint, and the label in full colour. */
-  .compare tr.differs {
-    background: color-mix(in srgb, var(--danger) 9%, transparent);
-  }
-
-  .compare tr.differs th {
-    color: var(--text);
+    color: #e0a030;
   }
 
   .reasons {
@@ -339,51 +326,159 @@ const art = (s: Comparison['a']) => (s.artKind === 'picture' && s.art ? pictureA
     color: var(--danger);
   }
 
-  .tracks {
-    table-layout: fixed;
-    margin-top: var(--space-2);
-  }
-
-  .tracks th {
-    padding: var(--space-1) var(--space-2);
-    color: var(--text-muted);
-    font-weight: 400;
-    text-align: left;
-  }
-
-  .tracks td {
-    padding: var(--space-1) var(--space-2);
-    vertical-align: top;
-  }
-
-  .tracks td:not(.none) {
+  /* The two, face to face. */
+  .sides {
     display: grid;
-    grid-template-columns: 2.2em minmax(0, 1fr) auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .side {
+    display: grid;
+    align-content: start;
+    justify-items: start;
     gap: var(--space-2);
   }
 
-  .tracks tr {
+  .art {
+    position: relative;
+    display: block;
+    width: 6rem;
+  }
+
+  .art img,
+  .art :global(img) {
+    width: 6rem;
+    height: 6rem;
+    border-radius: var(--radius-s);
+    object-fit: cover;
+  }
+
+  .letter {
+    position: absolute;
+    top: -0.4rem;
+    left: -0.4rem;
+    display: grid;
+    place-items: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    border-radius: 50%;
+    background: var(--text);
+    color: var(--bg);
+    font-size: var(--step--1);
+    font-weight: 800;
+  }
+
+  .name {
+    font-size: var(--step-0);
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  .name a {
+    color: var(--text);
+    text-decoration: none;
+  }
+
+  .name a:hover {
+    text-decoration: underline;
+  }
+
+  mark {
+    padding: 0 0.15em;
+    border-radius: 3px;
+    background: color-mix(in srgb, #e0a030 35%, transparent);
+    color: inherit;
+  }
+
+  .play {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .play svg {
+    width: 1em;
+    height: 1em;
+    fill: currentColor;
+  }
+
+  /* The facts. */
+  .table-wrap {
+    overflow-x: auto;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--step--1);
+  }
+
+  .compare {
+    table-layout: fixed;
+  }
+
+  .label-col {
+    width: 5.5rem;
+  }
+
+  .compare th,
+  .compare td {
+    padding: var(--space-2);
+    text-align: left;
+    vertical-align: top;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+  }
+
+  .compare tr {
     border-top: 1px solid var(--border);
   }
 
-  .tracks .pos,
-  .tracks .len,
-  .tracks .none {
+  .compare th {
+    color: var(--text-muted);
+    font-weight: 400;
+  }
+
+  /* Agreed: once, quiet. */
+  .agree td {
     color: var(--text-muted);
   }
 
-  .tracks tr.version {
-    background: color-mix(in srgb, #f0a030 12%, transparent);
+  .both {
+    display: inline-block;
+    margin-right: var(--space-2);
+    padding: 0 var(--space-1);
+    border-radius: 3px;
+    background: var(--surface-2);
+    font-size: 0.85em;
+    font-weight: 600;
+    white-space: nowrap;
   }
 
-  .tracks tr.alone {
-    background: color-mix(in srgb, var(--danger) 9%, transparent);
+  /* Where the two disagree: tinted, in full colour. */
+  .compare tr.differs {
+    background: color-mix(in srgb, var(--danger) 11%, transparent);
   }
 
-  .key {
-    margin-top: var(--space-2);
+  .compare tr.differs th,
+  .compare tr.differs td {
+    color: var(--text);
+    font-weight: 600;
   }
 
+  .tracklists {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .tracks-head {
+    font-size: var(--step--1);
+    font-weight: 600;
+  }
+
+  /* The answers, straight under the two: the facts below are there to look closer. */
   .actions {
     display: flex;
     flex-wrap: wrap;
@@ -392,5 +487,23 @@ const art = (s: Comparison['a']) => (s.artKind === 'picture' && s.art ? pictureA
 
   .actions .button--quiet {
     margin-left: auto;
+  }
+
+  kbd {
+    display: none;
+    margin-left: var(--space-1);
+    padding: 0 0.35em;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    font: inherit;
+    font-size: 0.75em;
+    opacity: 0.6;
+  }
+
+  /* Key hints only where there is a keyboard to speak of. */
+  @media (hover: hover) and (pointer: fine) {
+    kbd {
+      display: inline-block;
+    }
   }
 </style>
