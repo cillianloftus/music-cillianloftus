@@ -8,8 +8,8 @@
  * A role tells by how much more often this member holds it, on the songs
  * they are on, than the others do on theirs: Raul Cubina engineers most of
  * Glory Sound Prep's songs and the others now and then, so Recording
- * engineer is his. Those come first; then what they do most, shared or
- * not (all three write), so each member reads as what they bring.
+ * engineer is his. Those come first; then what they do on most of their
+ * songs, shared or not (all three write), so each reads as what they bring.
  */
 
 import { env } from 'cloudflare:workers';
@@ -17,8 +17,17 @@ import { collectiveKey, collectiveSongIds } from './collective';
 import { SAME_AS, importance, roleName, type RoleRank } from './collective-about';
 import { byLibrary } from './library-cache';
 
-/** The most roles shown for one member. */
-export const ROLES_SHOWN = 3;
+/** The most roles shown for one member: all of a small group's, a long tail cut. */
+export const ROLES_SHOWN = 6;
+
+/** The most of their own (what they do far more than the others) among them. */
+const OWN_SHOWN = 4;
+
+/** On at least this share of their songs, a role is part of what they do, shared or not (Jon Bellion writes). */
+const CORE_SHARE = 0.5;
+
+/** Below this share of their songs, a role of their own is a one-off. */
+const OWN_SHARE = 0.15;
 
 /** How much more often than the others a member must hold a role for it to be theirs. */
 const TELLING_LEAD = 0.15;
@@ -86,10 +95,14 @@ export function telling(rows: ({ artist_id: string; role: string; n: number } & 
       return { role, mine, lead: mine - theirs, rank: importance(role, ranks.get(role)) };
     });
     const byRank = (a: (typeof scored)[number], b: (typeof scored)[number]) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.role.localeCompare(b.role);
-    const own = scored.filter((x) => x.lead >= TELLING_LEAD).sort((a, b) => b.lead - a.lead || byRank(a, b));
-    const shared = scored.filter((x) => x.lead < TELLING_LEAD).sort((a, b) => b.mine - a.mine || byRank(a, b));
-    // What only they do, then what they do most: both say what they bring.
-    const chosen = [...own, ...shared];
+    // What they do far more than the others (Raul Cubina's drums and
+    // engineering), then what they do on most of their songs, shared or not
+    // (all three write). Both say what they bring; a one-off says neither.
+    const own = scored.filter((x) => x.lead >= TELLING_LEAD && x.mine >= OWN_SHARE).sort((a, b) => b.lead - a.lead || byRank(a, b)).slice(0, OWN_SHOWN);
+    const core = scored.filter((x) => !own.includes(x) && x.mine >= CORE_SHARE).sort((a, b) => b.mine - a.mine || byRank(a, b));
+    // Someone with neither still did something: their commonest.
+    const rest = own.length + core.length > 0 ? [] : [...scored].sort((a, b) => b.mine - a.mine || byRank(a, b));
+    const chosen = [...own, ...core, ...rest];
     out.set(member, chosen.slice(0, ROLES_SHOWN).map((x) => roleName(x.role)));
   }
   return out;

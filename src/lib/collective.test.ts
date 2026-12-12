@@ -90,7 +90,7 @@ describe('what each member brings', () => {
     rows.push(row('c', 'drums', 10, 'performance', 5), row('c', 'handclaps', 1, 'performance', 90));
     const roles = telling(rows, new Map(['a', 'b', 'c', 'd'].map((m) => [m, 10])));
     // What only they do first, then what they do most; never a one-off.
-    expect(roles.get('a')).toEqual(['Lead vocals', 'Guitar', 'Writer']);
+    expect(roles.get('a')).toEqual(['Lead vocals', 'Guitar', 'Writer', 'Producer']);
     expect(roles.get('b')).toEqual(['Guitar', 'Writer', 'Producer']);
     expect(roles.get('c')).toEqual(['Drums', 'Writer', 'Producer']);
     expect(roles.get('d')).toEqual(['Writer', 'Producer']);

@@ -276,6 +276,16 @@ h1 {
 }
 
 /*
+ * A filled panel, as the Albums / EPs / Singles tiles are: sets a section
+ * apart without a rule or a border. Used sparingly (a band's members).
+ */
+.panel {
+  padding: var(--space-4);
+  border-radius: var(--radius-m);
+  background: color-mix(in srgb, var(--surface-1) 85%, transparent);
+}
+
+/*
  * Label | value pairs (a member and what they did, "Citizen of" and where):
  * a <dl class="pairs"> of <div><dt/><dd/></div>, every value starting on
  * one line however long the labels. A long label wraps rather than
