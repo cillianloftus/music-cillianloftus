@@ -407,7 +407,7 @@ export interface FeaturedTrack {
 export async function artistFeatures(artistId: string, viewerId: string | null): Promise<FeaturedTrack[]> {
   const { results } = await env.DB.prepare(
     `SELECT r.id, r.title, r.first_release_date AS released,
-            (SELECT group_concat(a.name, ', ') FROM artist_credit p JOIN artist a ON a.id = p.artist_id
+            (SELECT group_concat(coalesce(p.credited_as, a.name), ', ') FROM artist_credit p JOIN artist a ON a.id = p.artist_id
              WHERE p.entity_type = 'recording' AND p.entity_id = r.id AND p.role = 'primary') AS lead
      FROM artist_credit c JOIN recording r ON r.id = c.entity_id
      WHERE c.artist_id = ?1 AND c.entity_type = 'recording' AND c.role = 'featured'

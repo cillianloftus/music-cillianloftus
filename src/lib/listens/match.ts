@@ -69,7 +69,7 @@ async function namesOf(ids: string[]): Promise<Record<string, Names>> {
     statements.push(
       env.DB.prepare(
         `SELECT r.value AS id,
-                (SELECT json_group_array(a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+                (SELECT json_group_array(coalesce(c.credited_as, a.name)) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
                  WHERE c.entity_type = 'recording' AND c.entity_id = r.value AND c.role IN ('primary', 'featured')) AS artists,
                 (SELECT json_group_array(g.title) FROM track t JOIN release x ON x.id = t.release_id
                  JOIN release_group g ON g.id = x.release_group_id WHERE t.recording_id = r.value) AS albums

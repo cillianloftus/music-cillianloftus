@@ -30,7 +30,7 @@ async function reviewIndex(kind: AnomalyKind): Promise<Index> {
                 ELSE (SELECT title FROM release_group WHERE id = a.entity_a) END AS t,
               CASE a.entity_type
                 WHEN 'artist' THEN (SELECT json_group_array(json_array(id, name)) FROM artist WHERE id = a.entity_a)
-                ELSE (SELECT json_group_array(json_array(ar.id, ar.name)) FROM artist_credit c JOIN artist ar ON ar.id = c.artist_id
+                ELSE (SELECT json_group_array(json_array(ar.id, coalesce(c.credited_as, ar.name))) FROM artist_credit c JOIN artist ar ON ar.id = c.artist_id
                       WHERE c.entity_type = a.entity_type AND c.entity_id = a.entity_a AND c.role = 'primary') END AS a
        FROM anomaly a WHERE a.status = 'open' AND a.kind = ?`,
     )

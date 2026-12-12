@@ -155,7 +155,7 @@ export async function unofficialGroups(): Promise<UnofficialGroup[]> {
         FROM artist_credit c JOIN artist a ON a.id = c.artist_id
         WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary'
         ORDER BY c.position) AS artist,
-       (SELECT json_group_array(json_array(a.id, a.name)) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+       (SELECT json_group_array(json_array(a.id, coalesce(c.credited_as, a.name))) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
         WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary') AS artists,
        (SELECT r.art_key FROM release r WHERE r.release_group_id = g.id AND r.art_key IS NOT NULL LIMIT 1) AS art_key,
        CASE
@@ -266,7 +266,7 @@ export async function removeReleaseGroup(id: string, reason: 'unofficial' | 'not
     field_override: await each('field_override'),
   };
   const artist = await env.DB.prepare(
-    `SELECT group_concat(a.name, ', ') AS name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+    `SELECT group_concat(coalesce(c.credited_as, a.name), ', ') AS name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
      WHERE c.entity_type = 'release_group' AND c.entity_id = ? AND c.role = 'primary'`,
   )
     .bind(id)

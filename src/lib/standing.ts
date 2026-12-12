@@ -118,7 +118,7 @@ export async function albumStandings(userId: string): Promise<StandingAlbum[]> {
     // Rated for itself only: a single borrowing its album's score has no standing of its own.
     const ids = Object.keys(scores).filter((id) => scores[id]!.quality != null && scores[id]!.own);
     const { results } = await env.DB.prepare(
-      `SELECT c.entity_id AS id, c.artist_id, a.name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+      `SELECT c.entity_id AS id, c.artist_id, coalesce(c.credited_as, a.name) AS name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
        WHERE c.entity_type = 'release_group' AND c.role = 'primary' AND c.entity_id IN (SELECT value FROM json_each(?1))
        ORDER BY c.position`,
     )

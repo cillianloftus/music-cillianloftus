@@ -1,0 +1,100 @@
+---
+/**
+ * Who an artist is, in labelled rows: Born or Formed, Died or Disbanded,
+ * From, Member of, Also known as. On its own panel for a person; inside a
+ * group's members panel (MemberList's slot) for a group, under a hairline,
+ * its values in line with the members' roles.
+ */
+import Disclosure from './Disclosure.astro';
+
+interface Props {
+  words: { begin: string; end: string };
+  born: string | null;
+  age: number | null;
+  died: string | null;
+  area: string | null;
+  memberOf: { id: string; name: string; years: string | null }[];
+  /** Their other pages (with an id) first, then other names. */
+  knownAs: { name: string; id?: string }[];
+  /** A panel of its own, not inside the members'. */
+  panel?: boolean;
+}
+
+const { words, born, age, died, area, memberOf, knownAs, panel = false } = Astro.props;
+/** A long list of names shows the first few, the rest a tap away. */
+const SHOWN = 4;
+const first = knownAs.length > SHOWN + 1 ? knownAs.slice(0, SHOWN) : knownAs;
+const rest = knownAs.slice(first.length);
+const any = born || died || area || memberOf.length > 0 || knownAs.length > 0;
+---
+
+{
+  any && (
+    <dl class:list={['pairs', 'facts', { panel }]}>
+      {born && (
+        <div>
+          <dt>{words.begin}</dt>
+          <dd>
+            {born}
+            {age !== null && <span class="muted"> ({age})</span>}
+          </dd>
+        </div>
+      )}
+      {died && (
+        <div>
+          <dt>{words.end}</dt>
+          <dd>{died}</dd>
+        </div>
+      )}
+      {area && (
+        <div>
+          <dt>From</dt>
+          <dd>{area}</dd>
+        </div>
+      )}
+      {memberOf.length > 0 && (
+        <div>
+          <dt>Member of</dt>
+          <dd>
+            {memberOf.map((m, i) => (
+              <>
+                {i > 0 && ', '}
+                <a href={`/artist/${m.id}`}>{m.name}</a>
+                {m.years && <span class="muted"> ({m.years})</span>}
+              </>
+            ))}
+          </dd>
+        </div>
+      )}
+      {knownAs.length > 0 && (
+        <div>
+          <dt>Also known as</dt>
+          <dd>
+            {first.map((k, i) => (
+              <>
+                {i > 0 && ', '}
+                {k.id ? <a href={`/artist/${k.id}`}>{k.name}</a> : k.name}
+              </>
+            ))}
+            {rest.length > 0 && (
+              <Disclosure heading={`${rest.length} more`} quiet>
+                {rest.map((k, i) => (
+                  <>
+                    {i > 0 && ', '}
+                    {k.id ? <a href={`/artist/${k.id}`}>{k.name}</a> : k.name}
+                  </>
+                ))}
+              </Disclosure>
+            )}
+          </dd>
+        </div>
+      )}
+    </dl>
+  )
+}
+
+<style>
+  .muted {
+    color: var(--text-muted);
+  }
+</style>

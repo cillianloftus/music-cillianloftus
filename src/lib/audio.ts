@@ -282,7 +282,7 @@ export interface PlayableTrack {
 
 const PLAYABLE = `
   SELECT f.id AS fileId, r.id AS recordingId, coalesce(t.title_on_release, r.title) AS title,
-         (SELECT group_concat(a.name, ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+         (SELECT group_concat(coalesce(c.credited_as, a.name), ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
           WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role = 'primary') AS artist,
          g.title AS album, g.id AS albumId, coalesce(x.art_key, (SELECT y.art_key FROM release y WHERE y.release_group_id = g.id AND y.art_key IS NOT NULL LIMIT 1)) AS artKey,
          r.length_ms AS lengthMs, r.spotify_id AS spotifyId, f.loudness_lufs AS loudness`;
@@ -417,7 +417,7 @@ export async function audioTotals(): Promise<{ files: number; bytes: number }> {
 export async function logLocalPlay(userId: string, recordingId: string, playedAt: string, msPlayed: number): Promise<boolean> {
   const song = await env.DB.prepare(
     `SELECT r.title, r.spotify_id, r.mbid,
-            (SELECT group_concat(a.name, ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+            (SELECT group_concat(coalesce(c.credited_as, a.name), ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
              WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role = 'primary') AS artist,
             (SELECT g.title FROM v_recording_album ra JOIN release_group g ON g.id = ra.release_group_id WHERE ra.recording_id = r.id) AS album
      FROM recording r WHERE r.id = ?`,

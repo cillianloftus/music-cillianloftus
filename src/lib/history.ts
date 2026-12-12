@@ -169,7 +169,7 @@ async function divergenceNow(userId: string, limit: number): Promise<{ underplay
      )
      SELECT k.recording_id, r.title, k.plays, k.quality_score, k.play_rank, k.score_rank,
             ra.release_group_id AS album_id, g.title AS album_title,
-            (SELECT a.name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+            (SELECT coalesce(c.credited_as, a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
              WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role = 'primary'
              ORDER BY c.position LIMIT 1) AS artist
      FROM ranked k

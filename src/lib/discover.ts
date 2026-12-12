@@ -157,7 +157,7 @@ export async function trackFactsDirect(userId: string): Promise<TrackFact[]> {
             t.position, (SELECT count(*) FROM track t2 WHERE t2.release_id = cn.release_id) AS size,
             (t.recording_id IS NOT NULL) AS on_album,
             (SELECT x.label FROM release x WHERE x.id = cn.release_id) AS label,
-            (SELECT json_group_array(json_object('id', a.id, 'name', a.name, 'role', ac.role, 'label', cr.label, 'family', cr.family,
+            (SELECT json_group_array(json_object('id', a.id, 'name', coalesce(ac.credited_as, a.name), 'role', ac.role, 'label', cr.label, 'family', cr.family,
                                                  'position', ac.position, 'born', CASE WHEN a.kind = 'person' THEN a.begin_date END))
              FROM artist_credit ac JOIN artist a ON a.id = ac.artist_id JOIN credit_role cr ON cr.id = ac.role
              WHERE ac.entity_type = 'recording' AND ac.entity_id = r.id) AS credits,
@@ -243,7 +243,7 @@ async function trackParts(ids: string[]): Promise<Record<string, TrackPart>> {
             t.position, (SELECT count(*) FROM track t2 WHERE t2.release_id = cn.release_id) AS size,
             (t.recording_id IS NOT NULL) AS on_album,
             (SELECT x.label FROM release x WHERE x.id = cn.release_id) AS label,
-            (SELECT json_group_array(json_object('id', a.id, 'name', a.name, 'role', ac.role, 'label', cr.label, 'family', cr.family,
+            (SELECT json_group_array(json_object('id', a.id, 'name', coalesce(ac.credited_as, a.name), 'role', ac.role, 'label', cr.label, 'family', cr.family,
                                                  'position', ac.position, 'born', CASE WHEN a.kind = 'person' THEN a.begin_date END))
              FROM artist_credit ac JOIN artist a ON a.id = ac.artist_id JOIN credit_role cr ON cr.id = ac.role
              WHERE ac.entity_type = 'recording' AND ac.entity_id = r.id) AS credits,

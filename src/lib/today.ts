@@ -174,7 +174,7 @@ export async function todayPicks(
     ).bind(monthDays),
     env.DB.prepare(
       `SELECT g.id, g.title, g.type, g.first_release_date AS date, g.spotify_id, r.art_key,
-              (SELECT group_concat(a.name, ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+              (SELECT group_concat(coalesce(c.credited_as, a.name), ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
                WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary') AS by,
               (SELECT c.artist_id FROM artist_credit c
                WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary' ORDER BY c.position LIMIT 1) AS artist_id
@@ -274,7 +274,7 @@ export async function todayPicks(
   const u = chosen
     ? await env.DB.prepare(
         `SELECT g.id, g.title, g.type, g.spotify_id, r.art_key,
-                (SELECT group_concat(a.name, ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+                (SELECT group_concat(coalesce(c.credited_as, a.name), ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
                  WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary') AS by
          FROM release_group g
          LEFT JOIN v_release_group_canonical gc ON gc.release_group_id = g.id
@@ -319,7 +319,7 @@ async function fillers(viewerId: string | null, today: string): Promise<Pick[]> 
     // Out this month in another year, further off than the week's window.
     env.DB.prepare(
       `SELECT g.id, g.title, g.type, g.first_release_date AS date, g.spotify_id, r.art_key,
-              (SELECT group_concat(a.name, ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+              (SELECT group_concat(coalesce(c.credited_as, a.name), ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
                WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary') AS by
        FROM release_group g
        LEFT JOIN v_release_group_canonical gc ON gc.release_group_id = g.id
@@ -331,7 +331,7 @@ async function fillers(viewerId: string | null, today: string): Promise<Pick[]> 
     env.DB.prepare(
       `SELECT g.id, g.title, g.type, g.spotify_id, r.art_key, s.quality_score AS score,
               (SELECT max(x.rated_at) FROM rating x WHERE x.user_id = ?1 AND x.entity_type = 'release_group' AND x.entity_id = g.id) AS rated_at,
-              (SELECT group_concat(a.name, ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+              (SELECT group_concat(coalesce(c.credited_as, a.name), ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
                WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary') AS by
        FROM v_release_score s JOIN release_group g ON g.id = s.release_group_id
        LEFT JOIN v_release_group_canonical gc ON gc.release_group_id = g.id
@@ -342,7 +342,7 @@ async function fillers(viewerId: string | null, today: string): Promise<Pick[]> 
     // Favourite tracks.
     env.DB.prepare(
       `SELECT r.id, r.title, r.spotify_id, x.art_key, s.quality_score AS score, ra.release_group_id AS album_id,
-              (SELECT group_concat(a.name, ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+              (SELECT group_concat(coalesce(c.credited_as, a.name), ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
                WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role = 'primary') AS by
        FROM v_recording_own_score s JOIN recording r ON r.id = s.recording_id
        LEFT JOIN v_recording_album ra ON ra.recording_id = r.id

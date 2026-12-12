@@ -315,8 +315,8 @@ export async function fillCreditsFromGenius({
 
   const { results } = await env.DB.prepare(
     `SELECT r.id, r.title,
-            (SELECT json_group_array(a.name) FROM (
-               SELECT a.name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+            (SELECT json_group_array(name) FROM (
+               SELECT coalesce(c.credited_as, a.name) AS name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
                WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role = 'primary' ORDER BY c.position)
              a) AS artists,
             (SELECT json_group_array(x.name) FROM artist_credit c JOIN artist_alias x ON x.artist_id = c.artist_id
@@ -388,7 +388,7 @@ export async function fillSongLinks({
        AND NOT EXISTS (SELECT 1 FROM lookup_log l WHERE l.source = 'genius-links' AND l.entity_id = r.id)`;
   const { results } = await env.DB.prepare(
     `SELECT r.id, r.title, r.genius_url,
-            (SELECT json_group_array(a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+            (SELECT json_group_array(coalesce(c.credited_as, a.name)) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
              WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role = 'primary') AS artists,
             (SELECT json_group_array(x.name) FROM artist_credit c JOIN artist_alias x ON x.artist_id = c.artist_id
              WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role = 'primary') AS aliases
@@ -423,7 +423,7 @@ export async function fillSongLinks({
 async function fillAlbumPage(token: string, albumId: string, fetcher: typeof fetch): Promise<void> {
   const row = await env.DB.prepare(
     `SELECT r.id, r.title,
-            (SELECT json_group_array(a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+            (SELECT json_group_array(coalesce(c.credited_as, a.name)) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
              WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role = 'primary') AS artists
      FROM release_group g
      JOIN v_release_group_canonical v ON v.release_group_id = g.id

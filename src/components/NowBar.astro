@@ -275,6 +275,12 @@ const onNow = Astro.url.pathname === '/now';
 </script>
 
 <style>
+  /* No cover yet: the box stays, empty, never a broken image. */
+  .nb-art:not([src]),
+  .nb-art[src=''] {
+    visibility: hidden;
+  }
+
   now-bar {
     position: fixed;
     z-index: 44;

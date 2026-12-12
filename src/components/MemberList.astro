@@ -4,7 +4,8 @@
  * (members.ts: Jon Bellion, Artist; someone else, Lead vocals and
  * Guitar). A big band shows six, the rest a tap away, so the header stays
  * a header. A group whose members have no credits on its songs, or all
- * the same ones, lists them by name, on one line.
+ * the same ones, lists them by name, on one line. Anything in its slot
+ * (the group's facts) follows in the same panel, in line with it.
  */
 import Disclosure from './Disclosure.astro';
 
@@ -55,9 +56,10 @@ const rest = ordered.slice(first.length);
           </dl>
         </Disclosure>
       )}
+      <slot />
     </div>
   ) : (
-    members.length > 0 && (
+    <div class="members panel">
       <p class="muted">
         Members:{' '}
         {members.map((m, i) => (
@@ -68,14 +70,32 @@ const rest = ordered.slice(first.length);
           </>
         ))}
       </p>
-    )
+      <slot />
+    </div>
   )
 }
 
 <style>
+  /* One column grid for the members and what comes after them (the
+     group's own facts, ArtistFacts), so their values line up. */
   .members {
     display: grid;
-    gap: var(--space-2);
+    grid-template-columns: fit-content(45%) minmax(0, 1fr);
+    gap: var(--space-3) var(--space-5);
+  }
+
+  .members > :global(*) {
+    grid-column: 1 / -1;
+  }
+
+  .members > :global(dl) {
+    grid-template-columns: subgrid;
+  }
+
+  .members > :global(.facts) {
+    border-top: 1px solid var(--border);
+    padding-top: var(--space-4);
+    margin-top: var(--space-1);
   }
 
   dt a {

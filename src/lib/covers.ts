@@ -69,7 +69,7 @@ async function geniusCover(releaseId: string): Promise<string | null> {
   if (!token) return null;
   const row = await env.DB.prepare(
     `SELECT g.title,
-            (SELECT a.name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+            (SELECT coalesce(c.credited_as, a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
              WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary' ORDER BY c.position LIMIT 1) AS artist,
             (SELECT json_group_array(title) FROM (SELECT r.title FROM track t JOIN recording r ON r.id = t.recording_id
                                                  WHERE t.release_id = x.id ORDER BY t.disc, t.position LIMIT 3)) AS tracks
@@ -121,7 +121,7 @@ export async function findCover(releaseId: string, { replace }: { replace: boole
 
   // Apple's cover, at full size, for the album this edition belongs to.
   const names = await env.DB.prepare(
-    `SELECT x.title, (SELECT a.name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+    `SELECT x.title, (SELECT coalesce(c.credited_as, a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
                       WHERE c.entity_type = 'release_group' AND c.entity_id = x.release_group_id AND c.role = 'primary' ORDER BY c.position LIMIT 1) AS artist
      FROM release x WHERE x.id = ?`,
   )

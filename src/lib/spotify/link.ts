@@ -82,7 +82,7 @@ async function albumsToLink(limit: number, only?: string): Promise<Album[]> {
   const which = only ? 'g.id = ?2' : '?2 IS NULL';
   const { results } = await env.DB.prepare(
     `SELECT g.id, g.title, g.first_release_date, c.release_id,
-            (SELECT a.name FROM artist_credit ac JOIN artist a ON a.id = ac.artist_id
+            (SELECT coalesce(ac.credited_as, a.name) FROM artist_credit ac JOIN artist a ON a.id = ac.artist_id
              WHERE ac.entity_type = 'release_group' AND ac.entity_id = g.id AND ac.role = 'primary'
              ORDER BY ac.position LIMIT 1) AS artist,
             (SELECT count(*) FROM track t WHERE t.release_id = c.release_id) AS track_count
@@ -190,7 +190,7 @@ export async function linkAlbumsToSpotify(spotify: SpotifyClient, { limit = 20, 
 export async function findEditionOnSpotify(spotify: SpotifyClient, releaseId: string): Promise<string | null> {
   const edition = await env.DB.prepare(
     `SELECT r.id, r.spotify_id, r.note, r.release_group_id, g.title,
-            (SELECT a.name FROM artist_credit ac JOIN artist a ON a.id = ac.artist_id
+            (SELECT coalesce(ac.credited_as, a.name) FROM artist_credit ac JOIN artist a ON a.id = ac.artist_id
              WHERE ac.entity_type = 'release_group' AND ac.entity_id = g.id AND ac.role = 'primary' ORDER BY ac.position LIMIT 1) AS artist,
             (SELECT count(*) FROM track t WHERE t.release_id = r.id) AS track_count
      FROM release r JOIN release_group g ON g.id = r.release_group_id WHERE r.id = ?`,
@@ -245,7 +245,7 @@ export async function findEditionOnSpotify(spotify: SpotifyClient, releaseId: st
 export async function preferExplicitEditions(spotify: SpotifyClient, { limit = 10 }: { limit?: number } = {}): Promise<number> {
   const { results } = await env.DB.prepare(
     `SELECT g.id, g.title, g.first_release_date, g.spotify_id, c.release_id,
-            (SELECT a.name FROM artist_credit ac JOIN artist a ON a.id = ac.artist_id
+            (SELECT coalesce(ac.credited_as, a.name) FROM artist_credit ac JOIN artist a ON a.id = ac.artist_id
              WHERE ac.entity_type = 'release_group' AND ac.entity_id = g.id AND ac.role = 'primary'
              ORDER BY ac.position LIMIT 1) AS artist,
             (SELECT count(*) FROM track t WHERE t.release_id = c.release_id) AS track_count

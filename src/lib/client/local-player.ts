@@ -477,6 +477,29 @@ export class LocalPlayer {
     this.describe(t);
     this.broadcast();
     if (play) void this.play();
+    if (!t.artKey) void this.freshenArt(t);
+  }
+
+  /**
+   * A cover found after the queue was made (an album uploaded, its cover
+   * fetched a minute later, 12 Dec): asked for again when its song starts,
+   * and given to every song of that album in the queue.
+   */
+  private async freshenArt(t: LocalTrack): Promise<void> {
+    try {
+      const res = await fetch(`/api/play-queue?track=${encodeURIComponent(t.recordingId)}`, { credentials: 'same-origin' });
+      if (!res.ok) return;
+      const { queue } = (await res.json()) as { queue: LocalTrack[] };
+      const artKey = queue.find((q) => q.recordingId === t.recordingId)?.artKey;
+      if (!artKey) return;
+      for (const q of this.queue) if (q === t || (t.albumId && q.albumId === t.albumId && !q.artKey)) q.artKey = artKey;
+      if (this.queue[this.index] === t) {
+        this.describe(t);
+        this.broadcast();
+      }
+    } catch {
+      // Offline: the song plays on without its cover.
+    }
   }
 
   /** The song on, for the lock screen, headphones and car. */

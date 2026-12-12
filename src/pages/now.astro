@@ -33,7 +33,7 @@ const local = localId ? (await songQueue(localId, { spotify: true }))[0] ?? null
 const localArtists = local
   ? (
       await env.DB.prepare(
-        `SELECT a.name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+        `SELECT coalesce(c.credited_as, a.name) AS name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
          WHERE c.entity_type = 'recording' AND c.entity_id = ? AND c.role = 'primary' ORDER BY c.position`,
       )
         .bind(local.recordingId)
@@ -108,7 +108,7 @@ const [history, weights, creditRows] = here
       ratingHistory(user.id, 'recording', here.id),
       activeWeights(user.id),
       env.DB.prepare(
-        `SELECT cr.label, a.id, a.name
+        `SELECT cr.label, a.id, coalesce(ac.credited_as, a.name) AS name
          FROM artist_credit ac JOIN artist a ON a.id = ac.artist_id JOIN credit_role cr ON cr.id = ac.role
          WHERE ac.entity_type = 'recording' AND ac.entity_id = ?
          ORDER BY cr.family = 'artist' DESC, cr.label, ac.position`,
@@ -131,9 +131,12 @@ for (const c of creditRows?.results ?? []) credits.set(c.label, [...(credits.get
 const known = song
   ? (
       await env.DB.prepare(
+        // The song's credits under the names they carry (Doc D, not Logic).
         `SELECT a.id, a.name, a.spotify_id FROM artist a
          WHERE a.spotify_id IN (SELECT value FROM json_each(?1))
-            OR a.id IN (SELECT artist_id FROM artist_credit WHERE entity_type = 'recording' AND entity_id = ?2)`,
+         UNION
+         SELECT a.id, coalesce(c.credited_as, a.name), a.spotify_id FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+         WHERE c.entity_type = 'recording' AND c.entity_id = ?2`,
       )
         .bind(JSON.stringify(song.artistIds), here?.id ?? null)
         .all<{ id: string; name: string; spotify_id: string | null }>()
@@ -844,6 +847,12 @@ const ICON = {
 </script>
 
 <style>
+  /* No cover yet: the box stays, empty, never a broken image. */
+  .cover:not([src]),
+  .cover[src=''] {
+    visibility: hidden;
+  }
+
   .now {
     display: grid;
     gap: var(--space-5);

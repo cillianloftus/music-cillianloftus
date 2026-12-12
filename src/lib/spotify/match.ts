@@ -85,7 +85,7 @@ export function sameAlbum(recording: Pick<Candidate, 'album_title'>, track: Spot
 export async function resolveSpotifyIds(spotify: SpotifyClient, recordingIds: string[]): Promise<MatchResult> {
   const { results } = await env.DB.prepare(
     `SELECT rec.id, rec.title, rec.isrc, rec.spotify_id,
-            (SELECT a.name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+            (SELECT coalesce(c.credited_as, a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
              WHERE c.entity_type = 'recording' AND c.entity_id = rec.id AND c.role = 'primary'
              ORDER BY c.position LIMIT 1) AS artist,
             g.id AS album_id, g.title AS album_title, g.spotify_id AS album_spotify_id

@@ -68,9 +68,9 @@ export async function albumSheet(albumId: string): Promise<Sheet> {
               coalesce((SELECT kind FROM recording_kind k WHERE k.recording_id = p.id), 'song') AS kind,
               (SELECT json_group_array(g.name) FROM genre_tag gt JOIN genre g ON g.id = gt.genre_id
                WHERE gt.entity_type = 'recording' AND gt.entity_id = p.id AND gt.source = 'manual') AS genres,
-              (SELECT json_group_array(a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+              (SELECT json_group_array(coalesce(c.credited_as, a.name)) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
                WHERE c.entity_type = 'recording' AND c.entity_id = p.id AND c.role IN ('writer', 'composer', 'lyricist')) AS writers,
-              (SELECT json_group_array(a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+              (SELECT json_group_array(coalesce(c.credited_as, a.name)) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
                WHERE c.entity_type = 'recording' AND c.entity_id = p.id AND c.role IN ('producer', 'co_producer')) AS producers
        FROM placed p JOIN recording r ON r.id = p.id
        WHERE p.n = 1

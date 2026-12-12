@@ -32,7 +32,7 @@ export async function describeJobs(jobs: JobRow[]): Promise<Map<string, ShownJob
       : (
           await env.DB.prepare(
             `SELECT g.id, g.title, r.art_key,
-                    (SELECT a.name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+                    (SELECT coalesce(c.credited_as, a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
                      WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary' ORDER BY c.position LIMIT 1) AS artist
              FROM release_group g
              LEFT JOIN v_release_group_canonical v ON v.release_group_id = g.id

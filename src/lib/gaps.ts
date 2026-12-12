@@ -38,7 +38,7 @@ const RATED_FIRST = `g.id IN (SELECT entity_id FROM rating WHERE entity_type = '
                                   WHERE x.entity_type = 'recording') DESC`;
 
 /** An album's artists, for the few rows shown (p.id), not every album counted. */
-const albumArtist = `(SELECT group_concat(a.name, ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+const albumArtist = `(SELECT group_concat(coalesce(c.credited_as, a.name), ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
                       WHERE c.entity_type = 'release_group' AND c.entity_id = p.id AND c.role = 'primary')`;
 
 /**

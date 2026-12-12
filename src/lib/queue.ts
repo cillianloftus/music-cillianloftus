@@ -80,7 +80,7 @@ albums AS (
     -- Counted apart and passed in (?7): v_release_score joined here, beside
     -- everything else, is more than D1 lets one statement expand.
     json_extract(?7, '$."' || g.id || '"') AS rated_track_count,
-    (SELECT a.name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+    (SELECT coalesce(c.credited_as, a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
      WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary'
      ORDER BY c.position LIMIT 1) AS artist_name,
     -- Each artist's average and each album's plays, worked out once and

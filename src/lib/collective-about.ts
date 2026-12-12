@@ -113,7 +113,7 @@ interface Credits {
 
 /** What the credits say: kept per library state (an import can add a credit), keyed by members and years. */
 async function credits(groupId: string, key: string): Promise<Credits | null> {
-  return byLibrary(`collective-about:v5:${groupId}:${key}`, null, async () => {
+  return byLibrary(`collective-about:v6:${groupId}:${key}`, null, async () => {
     const ids = await collectiveSongIds(groupId);
     if (ids.length === 0) return null;
     const list = JSON.stringify(ids);
@@ -147,7 +147,7 @@ async function credits(groupId: string, key: string): Promise<Credits | null> {
          JOIN release_group g ON g.id = ra.release_group_id
          WHERE ra.release_group_id IS NOT NULL
          GROUP BY ra.release_group_id
-         ORDER BY released`,
+         ORDER BY n DESC, released`,
       ).bind(list),
       env.DB.prepare(
         `SELECT l.artist_id AS id, a.name FROM artist_link l JOIN artist a ON a.id = l.artist_id

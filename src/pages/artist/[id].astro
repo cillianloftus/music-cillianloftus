@@ -27,6 +27,7 @@ import {
 } from '../../lib/catalogue';
 import FavouriteTracks from '../../components/FavouriteTracks.astro';
 import MemberList from '../../components/MemberList.astro';
+import ArtistFacts from '../../components/ArtistFacts.astro';
 import { memberRoles } from '../../lib/members';
 import RowList from '../../components/RowList.astro';
 import MediaRow from '../../components/MediaRow.astro';
@@ -168,11 +169,7 @@ const knownAs: { name: string; id?: string }[] = [
     .sort((a, b) => Number(b.kind === 'legal') - Number(a.kind === 'legal'))
     .map((a) => ({ name: a.name })),
 ];
-// A long list of names shows the first few, the rest a tap away.
-const KNOWN_SHOWN = 4;
-const knownFirst = knownAs.length > KNOWN_SHOWN + 1 ? knownAs.slice(0, KNOWN_SHOWN) : knownAs;
-const knownRest = knownAs.slice(knownFirst.length);
-const hasFacts = born || died || about.area || about.memberOf.length > 0 || knownAs.length > 0;
+const whoFacts = { words, born, age, died, area: about.area, memberOf: about.memberOf, knownAs };
 const firstImage = images[0];
 // "Photo: Name, CC BY-SA 4.0 · Wikimedia Commons", without saying the source twice.
 const captionOf = (img: (typeof images)[number]) =>
@@ -402,67 +399,14 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
               </span>
             </div>
           )}
-        <MemberList members={about.members} roles={memberRolesOf} />
-        {/* Who they are, in labelled rows on one panel, as a group's members are. */}
+        {/* Who they are, in labelled rows: inside a group's members panel, else on a panel of their own. */}
         {
-          hasFacts && (
-            <dl class:list={["pairs facts", { panel: about.members.length === 0 }]}>
-              {born && (
-                <div>
-                  <dt>{words.begin}</dt>
-                  <dd>{born}{age !== null && <span class="muted"> ({age})</span>}</dd>
-                </div>
-              )}
-              {died && (
-                <div>
-                  <dt>{words.end}</dt>
-                  <dd>{died}</dd>
-                </div>
-              )}
-              {about.area && (
-                <div>
-                  <dt>From</dt>
-                  <dd>{about.area}</dd>
-                </div>
-              )}
-              {about.memberOf.length > 0 && (
-                <div>
-                  <dt>Member of</dt>
-                  <dd>
-                    {about.memberOf.map((m, i) => (
-                      <>
-                        {i > 0 && ', '}
-                        <a href={`/artist/${m.id}`}>{m.name}</a>
-                        {m.years && <span class="years"> ({m.years})</span>}
-                      </>
-                    ))}
-                  </dd>
-                </div>
-              )}
-              {knownAs.length > 0 && (
-                <div>
-                  <dt>Also known as</dt>
-                  <dd>
-                    {knownFirst.map((k, i) => (
-                      <>
-                        {i > 0 && ', '}
-                        {k.id ? <a href={`/artist/${k.id}`}>{k.name}</a> : k.name}
-                      </>
-                    ))}
-                    {knownRest.length > 0 && (
-                      <Disclosure heading={`${knownRest.length} more`} quiet>
-                        {knownRest.map((k, i) => (
-                          <>
-                            {i > 0 && ', '}
-                            {k.id ? <a href={`/artist/${k.id}`}>{k.name}</a> : k.name}
-                          </>
-                        ))}
-                      </Disclosure>
-                    )}
-                  </dd>
-                </div>
-              )}
-            </dl>
+          about.members.length > 0 ? (
+            <MemberList members={about.members} roles={memberRolesOf}>
+              <ArtistFacts {...whoFacts} />
+            </MemberList>
+          ) : (
+            <ArtistFacts {...whoFacts} panel />
           )
         }
         <GenreChips genres={genres} />
@@ -1187,19 +1131,6 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
 
   .credit a {
     color: inherit;
-  }
-
-  .facts dt {
-    color: var(--text-muted);
-  }
-
-  /* Under a group's members panel: no second panel, but in line with its text. */
-  .facts:not(.panel) {
-    padding-inline: var(--space-4);
-  }
-
-  .facts .years {
-    color: var(--text-muted);
   }
 
   /* The tight display name hangs its descenders low: room beneath it. */
