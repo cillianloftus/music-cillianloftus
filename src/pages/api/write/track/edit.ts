@@ -25,7 +25,7 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
         }
         if (form.genres !== undefined) {
           await editTrackGenres(id, form.genres);
-          await deriveAlbumGenres();
+          await deriveAlbumGenres(undefined, { recordings: [id] });
         }
         return redirect(`/track/${id}?edited=1`, 303);
       }

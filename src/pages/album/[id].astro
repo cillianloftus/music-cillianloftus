@@ -60,14 +60,30 @@ if (!album) {
   return Astro.rewrite('/404');
 }
 
-const allEditions = await editions(album.id);
-const standardId = album.canonical_release_id;
+// Everything that needs only the album, started together now and awaited
+// where it is used: one after another they were a dozen round trips.
+const ownerP = ownerId();
+const ratingP = viewerId ? ratingHistory(viewerId, 'release_group', album.id) : Promise.resolve([]);
+const holdingsP = user ? holdingsFor(user.id, album.id) : Promise.resolve([]);
+const standingsP = viewerId && album.quality_score !== null ? albumStandings(viewerId) : Promise.resolve(null);
+const albumOnlyP = Promise.all([
+  genresFor('release_group', album.id),
+  viewerId ? trackFacts(viewerId, { albumId: album.id }) : Promise.resolve([]),
+  albumExtras(album.id),
+  albumDescriptors(album.id),
+]);
+const similarP = similarAlbums(album.id, viewerId, 10);
+const apartP = apart();
 
+const standardId = album.canonical_release_id;
 // Straight to the album on Spotify when its id is known; a search otherwise.
 // And your edition (0084), the one this page opens on.
-const albumLinks = await env.DB.prepare('SELECT spotify_id, genius_url, listen_release_id FROM release_group WHERE id = ?')
-  .bind(album.id)
-  .first<{ spotify_id: string | null; genius_url: string | null; listen_release_id: string | null }>();
+const [allEditions, albumLinks] = await Promise.all([
+  editions(album.id),
+  env.DB.prepare('SELECT spotify_id, genius_url, listen_release_id FROM release_group WHERE id = ?')
+    .bind(album.id)
+    .first<{ spotify_id: string | null; genius_url: string | null; listen_release_id: string | null }>(),
+]);
 const yoursId = allEditions.some((e) => e.id === albumLinks?.listen_release_id) ? albumLinks!.listen_release_id : null;
 // The edition opened on: your edition when you have one, else the standard.
 const defaultId = yoursId ?? standardId;
@@ -81,7 +97,13 @@ const isStandard = releaseId === standardId;
 // The cover of the edition shown: Side B's own, not the original's (28 Nov).
 const shownArt = shown?.art_key ?? album.art_key;
 // Its back, booklet and disc, named for the gallery: "Booklet 3" where there are several.
-const pictureRows = releaseId ? await releaseImages(releaseId) : [];
+// The edition's pictures and tracks, and the standard's to compare, together.
+const [pictureRows, tracks, standardTracks, people] = await Promise.all([
+  releaseId ? releaseImages(releaseId) : Promise.resolve([]),
+  releaseId ? tracklist(releaseId, viewerId) : Promise.resolve([]),
+  standardId && !isStandard ? tracklist(standardId, viewerId) : Promise.resolve([]),
+  releaseId ? contributors(releaseId) : Promise.resolve([]),
+]);
 const pictures = pictureRows.map((p, _, all) => {
   const same = all.filter((q) => q.kind === p.kind);
   return { art_key: p.art_key, label: p.comment || (same.length > 1 ? `${KIND_LABELS[p.kind]} ${same.indexOf(p) + 1}` : KIND_LABELS[p.kind]) };
@@ -102,25 +124,18 @@ const links = [
 const listenHref = spotifyLink('album', shownSpotifyId, `${album.credits[0]?.name ?? ''} ${album.title}${!isStandard && shown?.note ? ` ${shown.note}` : ''}`);
 
 // The latest album rating, for the axes on the score panel.
-const albumRating = viewerId ? ((await ratingHistory(viewerId, 'release_group', album.id))[0] ?? null) : null;
+const albumRating = (await ratingP)[0] ?? null;
 
 // The collection is private: only the signed-in owner of it sees it.
-const holdings = user ? await holdingsFor(user.id, album.id) : [];
+const holdings = await holdingsP;
 const holdingError = user ? Astro.url.searchParams.get('holding_error') : null;
 // Just made by hand (Add by hand): say so, so the page reads as the result.
 const added = user && Astro.url.searchParams.get('added') === '1';
 
-const [tracks, standardTracks, genres, people, albumFacts, extras, descriptors] = await Promise.all([
-  releaseId ? tracklist(releaseId, viewerId) : Promise.resolve([]),
-  standardId && !isStandard ? tracklist(standardId, viewerId) : Promise.resolve([]),
-  genresFor('release_group', album.id),
-  releaseId ? contributors(releaseId) : Promise.resolve([]),
-  viewerId ? trackFacts(viewerId, { albumId: album.id }) : Promise.resolve([]),
-  albumExtras(album.id),
-  albumDescriptors(album.id),
-]);
+const [genres, albumFacts, extras, descriptors] = await albumOnlyP;
 // What stands out on this album: found in its tracks' ratings, not chosen.
-const albumLines = viewerId && album.quality_score !== null ? albumStanding(await albumStandings(viewerId), album.id) : [];
+const standings = await standingsP;
+const albumLines = standings ? albumStanding(standings, album.id) : [];
 const albumFindings = discover(albumFacts, { albumId: album.id, limit: 4, minGroup: 2 }).filter((f) => f.kind !== 'habit');
 
 // Tracks on this edition but not the standard one, which do not count
@@ -164,8 +179,15 @@ const editionHref = (e: Edition) =>
 
 // Listening history is private too: play counts only for the signed-in listener.
 // Your own uploaded audio for any of its songs: Play (the owner only, local-player.ts).
-const isOwner = Boolean(user && user.id === (await ownerId()));
-const uploaded = isOwner ? await playableSongs([...tracks, ...standardTracks].map((t) => t.recording_id)) : new Set<string>();
+const isOwner = Boolean(user && user.id === (await ownerP));
+// Files, plays, kinds and depths of the songs shown, together.
+const [uploaded, plays, kinds, depths] = await Promise.all([
+  isOwner ? playableSongs([...tracks, ...standardTracks].map((t) => t.recording_id)) : Promise.resolve(new Set<string>()),
+  user ? playCounts(user.id, tracks.map((t) => t.recording_id)) : Promise.resolve(new Map<string, number>()),
+  kindsOf(tracks.map((t) => t.recording_id)),
+  // Which scores are by gut only, or borrowed from a version: marked under the title.
+  ratingDepths(viewerId, tracks.map((t) => t.recording_id)),
+]);
 // Play plays the edition shown, as it runs; the plain album (the standard, then other
 // editions' songs) only when neither another edition nor yours is in question.
 const playHref = uploaded.size > 0 ? (shown && (!isStandard || yoursId) ? `/play?edition=${shown.id}` : `/play?album=${album.id}`) : null;
@@ -177,12 +199,6 @@ const uploadedState: 'all' | 'some' | 'none' | null = !isOwner
     : tracks.some((t) => uploaded.has(t.recording_id))
       ? 'some'
       : 'none';
-const [plays, kinds, depths] = await Promise.all([
-  user ? playCounts(user.id, tracks.map((t) => t.recording_id)) : Promise.resolve(new Map<string, number>()),
-  kindsOf(tracks.map((t) => t.recording_id)),
-  // Which scores are by gut only, or borrowed from a version: marked under the title.
-  ratingDepths(viewerId, tracks.map((t) => t.recording_id)),
-]);
 const totalPlays = [...plays.values()].reduce((a, b) => a + b, 0);
 
 const discs = [...new Set(tracks.map((t) => t.disc))];
@@ -264,7 +280,7 @@ if (totalPlays > 0) {
 }
 const standingLines = [...albumLines, ...albumNotes];
 
-const similar = await similarAlbums(album.id, viewerId, 10);
+const similar = await similarP;
 const albumArtistKey = album.credits.map((c) => c.artist_id).join();
 const totalMs = tracks.reduce((sum, t) => sum + (t.length_ms ?? 0), 0);
 
@@ -286,7 +302,7 @@ const creditFamilies = groupCredits([...byRole], ([, list]) => list[0]!).map((g)
 
 const here = Astro.url.pathname + Astro.url.search;
 // A friend set apart (apart.ts): their pages open, but nothing on them asks for a rating.
-const setApart = await apart();
+const setApart = await apartP;
 const canRate = Boolean(user) && !setApart.albums.has(album.id);
 const rateHref = (type: string, entityId: string) =>
   `/edit/rate/${type}/${entityId}?return_to=${encodeURIComponent(here)}`;

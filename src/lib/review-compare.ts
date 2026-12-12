@@ -16,6 +16,7 @@ import type { Anomaly } from './review';
 import { formatDuration } from './format';
 import { splitVersion } from './versions';
 import { normaliseName } from './text';
+import { byLibraryMap } from './library-cache';
 
 /** What the evidence points to. */
 export type Verdict = 'identical' | 'edition' | 'version' | 'different' | 'unsure';
@@ -329,7 +330,7 @@ export async function compareAll(anomalies: Anomaly[]): Promise<Map<string, Comp
   const out = new Map<string, Comparison>();
   if (pairs.length === 0) return out;
 
-  const [groupRows, editionRows, trackRows, songRows, songAlbumRows, artistRows, artistAlbumRows] = await env.DB.batch([
+  const [[groupRows, editionRows, trackRows, songRows, songAlbumRows, artistAlbumRows], artistFacts] = await Promise.all([env.DB.batch([
     // Albums: their facts, and the edition the score comes from.
     env.DB.prepare(
       `SELECT g.id, g.title, g.type, g.source, g.mbid, g.spotify_id, g.first_release_date AS date, g.genius_url,
@@ -372,8 +373,19 @@ export async function compareAll(anomalies: Anomaly[]): Promise<Map<string, Comp
        FROM track t JOIN release x ON x.id = t.release_id JOIN release_group g ON g.id = x.release_group_id
        WHERE t.recording_id IN (SELECT value FROM json_each(?1))`,
     ).bind(ids('recording')),
-    // Artists.
     env.DB.prepare(
+      `SELECT c.artist_id, g.id, g.title, g.type, substr(g.first_release_date, 1, 4) AS year
+       FROM artist_credit c JOIN release_group g ON g.id = c.entity_id
+       WHERE c.entity_type = 'release_group' AND c.role = 'primary' AND c.artist_id IN (SELECT value FROM json_each(?1))
+       ORDER BY g.first_release_date`,
+    ).bind(ids('artist')),
+  ]),
+    // Artists: kept per artist for this library state (review sides are
+    // asked for again as pairs are answered); their collaborators walk
+    // every credit on 80 songs, about 1,000 rows an artist.
+    byLibraryMap('review-artist:v1', null, JSON.parse(ids('artist')) as string[], async (missing) => {
+      if (missing.length === 0) return {};
+      const { results } = await env.DB.prepare(
       `SELECT a.id, a.name AS title, a.source, a.mbid, a.spotify_id, a.disambiguation, a.area, a.kind, substr(a.begin_date, 1, 4) AS begin,
               (SELECT i.key FROM artist_image i WHERE i.artist_id = a.id AND NOT i.hidden ORDER BY i.position LIMIT 1) AS art,
               (SELECT count(*) FROM artist_credit c WHERE c.artist_id = a.id AND c.entity_type = 'recording') AS songs,
@@ -387,13 +399,11 @@ export async function compareAll(anomalies: Anomaly[]): Promise<Map<string, Comp
                  SELECT ge.name, count(*) AS n FROM artist_credit c JOIN genre_tag gt ON gt.entity_type = 'release_group' AND gt.entity_id = c.entity_id JOIN genre ge ON ge.id = gt.genre_id
                  WHERE c.artist_id = a.id AND c.entity_type = 'release_group' GROUP BY ge.id ORDER BY n DESC LIMIT 4)) AS genres
        FROM artist a WHERE a.id IN (SELECT value FROM json_each(?1))`,
-    ).bind(ids('artist')),
-    env.DB.prepare(
-      `SELECT c.artist_id, g.id, g.title, g.type, substr(g.first_release_date, 1, 4) AS year
-       FROM artist_credit c JOIN release_group g ON g.id = c.entity_id
-       WHERE c.entity_type = 'release_group' AND c.role = 'primary' AND c.artist_id IN (SELECT value FROM json_each(?1))
-       ORDER BY g.first_release_date`,
-    ).bind(ids('artist')),
+      )
+        .bind(JSON.stringify(missing))
+        .all<Row>();
+      return Object.fromEntries(results.map((r) => [text(r.id), r]));
+    }),
   ]);
 
   const byId = (rows: D1Result | undefined) => new Map(((rows?.results ?? []) as Row[]).map((r) => [text(r.id), r]));
@@ -407,7 +417,7 @@ export async function compareAll(anomalies: Anomaly[]): Promise<Map<string, Comp
   const tracks = groupOf(trackRows, 'group_id');
   const songs = byId(songRows);
   const songAlbums = groupOf(songAlbumRows, 'recording_id');
-  const artists = byId(artistRows);
+  const artists = new Map(Object.entries(artistFacts).filter((e): e is [string, Row] => e[1] !== null));
   const artistAlbums = groupOf(artistAlbumRows, 'artist_id');
 
   const side = (r: Row, href: string, art: string | null, artKind: Side['artKind']): Side => ({

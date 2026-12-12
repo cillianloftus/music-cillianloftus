@@ -6,7 +6,7 @@
 import { collectiveKey, collectiveSongIds } from './collective';
 import { env } from 'cloudflare:workers';
 import { albumScores, withScores, type Completeness } from './album-scores';
-import { byLibrary, byLibraryMap, byScoresAndPlays } from './library-cache';
+import { byLibrary, byLibraryMap, byScores, byScoresAndPlays } from './library-cache';
 import { splitVersion } from './versions';
 import type { DatePrecision } from './dates';
 import type { CreditEntity, CreditRole, ReleaseGroupType } from './import/plan';
@@ -199,7 +199,11 @@ export async function tracklist(releaseId: string, viewerId: string | null): Pro
             s.quality_score, s.personal_score, s.depth
      FROM track t
      JOIN recording rec ON rec.id = t.recording_id
-     LEFT JOIN v_recording_score s ON s.recording_id = rec.id AND s.user_id = ?2
+     -- Narrowed inside, so the filter reaches both halves of the view's
+     -- UNION: joined plainly, the view was built whole (6,500 rows a page).
+     LEFT JOIN (SELECT * FROM v_recording_score
+                WHERE user_id = ?2 AND recording_id IN (SELECT recording_id FROM track WHERE release_id = ?1)) s
+       ON s.recording_id = rec.id
      WHERE t.release_id = ?1
      ORDER BY t.disc, t.position`,
   )
@@ -397,6 +401,27 @@ export interface FeaturedTrack {
   art_key: string | null;
 }
 
+export interface SongScore {
+  quality_score: number | null;
+  personal_score: number | null;
+}
+
+/**
+ * Every score of the viewer's, by song (v_recording_score), kept while
+ * scores stand (byScores: a rating, the weights, kinds, conversions and
+ * borrowed scores all move it). Read whole on each artist page it was
+ * about 5,600 rows, twice.
+ */
+export async function recordingScoreMap(userId: string): Promise<Map<string, SongScore>> {
+  const kept = await byScores('recording-score-map:v1', userId, async () => {
+    const { results } = await env.DB.prepare(`SELECT recording_id, quality_score, personal_score FROM v_recording_score WHERE user_id = ?1`)
+      .bind(userId)
+      .all<{ recording_id: string; quality_score: number | null; personal_score: number | null }>();
+    return results.map((r) => [r.recording_id, r.quality_score, r.personal_score] as const);
+  });
+  return new Map(kept.map(([id, quality_score, personal_score]) => [id, { quality_score, personal_score }]));
+}
+
 /**
  * The songs an artist is featured on: rated ones best first, then the
  * rest newest first. Neither their releases nor their favourite tracks
@@ -421,12 +446,7 @@ export async function artistFeatures(artistId: string, viewerId: string | null):
   if (results.length === 0) return [];
   const [places, scores] = await Promise.all([
     trackPlaces(results.map((r) => r.id)),
-    viewerId
-      ? env.DB.prepare(`SELECT recording_id, quality_score, personal_score FROM v_recording_score WHERE user_id = ?`)
-          .bind(viewerId)
-          .all<{ recording_id: string; quality_score: number | null; personal_score: number | null }>()
-          .then((r) => new Map(r.results.map((s) => [s.recording_id, s])))
-      : Promise.resolve(new Map<string, { quality_score: number | null; personal_score: number | null }>()),
+    viewerId ? recordingScoreMap(viewerId) : Promise.resolve(new Map<string, SongScore>()),
   ]);
   return results
     .map((r) => {
@@ -587,7 +607,7 @@ async function rankArtistTracks(
   // The artist's songs, and every score of the viewer's, apart, then
   // matched here. Joined, the score view was worked out again for each of
   // the artist's songs: 153,000 rows for Logic's 502. Apart: about 7,000.
-  const [songs, scores] = await env.DB.batch([
+  const [[songs], scored] = await Promise.all([env.DB.batch([
     env.DB.prepare(
       `SELECT r.id, r.title, r.work_id,
               (SELECT i.from_recording_id FROM inherited_score i WHERE i.user_id = ?1 AND i.recording_id = r.id) AS borrowed_from,
@@ -600,11 +620,7 @@ async function rankArtistTracks(
        WHERE r.id IN (SELECT c.entity_id FROM artist_credit c WHERE c.entity_type = 'recording' AND c.artist_id = ?2 AND c.role = ?4)
           OR r.id IN (SELECT value FROM json_each(?3))`,
     ).bind(viewerId, artistId, JSON.stringify(together), role),
-    env.DB.prepare(`SELECT recording_id, quality_score, personal_score FROM v_recording_score WHERE user_id = ?1`).bind(viewerId),
-  ]);
-  const scored = new Map(
-    (scores!.results as { recording_id: string; quality_score: number | null; personal_score: number | null }[]).map((s) => [s.recording_id, s]),
-  );
+  ]), viewerId ? recordingScoreMap(viewerId) : Promise.resolve(new Map<string, SongScore>())]);
   type Song = { id: string; title: string; work_id: string | null; borrowed_from: string | null; plays: number; streamable: number };
   const rows = songs!.results as Song[];
   // One row a song: its versions (the single, the live take, the album's)

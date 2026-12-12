@@ -7,7 +7,7 @@ import Segmented from '../components/Segmented.astro';
  */
 import Base from '../layouts/Base.astro';
 import PageHeader from '../components/PageHeader.astro';
-import CoverArt from '../components/CoverArt.astro';
+import { isStandInKey } from '../lib/stand-in-art';
 import { hueOf } from '../lib/art/playlist';
 import { ownerId } from '../lib/auth/user';
 import { scoreTone } from '../lib/format';
@@ -61,7 +61,7 @@ const meta = (a: RosterArtist) =>
 ---
 
 <Base title="Artists" description={`All ${artists.length} artists in the catalogue.`}>
-  <div class="wrap page">
+  <div class="wrap artists-page">
     <PageHeader title="Artists" count={artists.length} />
 
     <div class="tools">
@@ -102,7 +102,15 @@ const meta = (a: RosterArtist) =>
                       {a.image_key ? (
                         <img src={pictureAt(a.image_key, 320)} alt="" loading={i < 12 ? 'eager' : 'lazy'} decoding="async" width="240" height="240" />
                       ) : a.art_key ? (
-                        <CoverArt artKey={a.art_key} title={a.name} sizes="10rem" />
+                        <img
+                          class:list={['cover', { 'cover--stand-in': isStandInKey(a.art_key) }]}
+                          src={`/${a.art_key}/250.webp`}
+                          alt=""
+                          loading={i < 12 ? 'eager' : 'lazy'}
+                          decoding="async"
+                          width="250"
+                          height="250"
+                        />
                       ) : (
                         <span class="initials" style={`--h: ${hueOf(a.name)}`} aria-hidden="true">
                           {a.name
@@ -168,13 +176,15 @@ const meta = (a: RosterArtist) =>
   }
 </script>
 
-<style>
-  .page {
+<style is:global>
+  /* Global, under the page's class: scoped, every one of the thousands of
+     elements on the wall carried its own attribute (465 KB of the page). */
+  .artists-page {
     display: grid;
     gap: var(--space-5);
   }
 
-  .tools {
+  .artists-page .tools {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -182,24 +192,24 @@ const meta = (a: RosterArtist) =>
     gap: var(--space-3);
   }
 
-  .filter {
+  .artists-page .filter {
     flex: 0 1 18rem;
   }
 
   /* On a phone the filter takes the whole row, under the sorts. */
   @media (max-width: 40rem) {
-    .filter {
+    .artists-page .filter {
       flex-basis: 100%;
     }
   }
 
-  .letters {
+  .artists-page .letters {
     display: flex;
     flex-wrap: wrap;
     gap: 2px;
   }
 
-  .letters a {
+  .artists-page .letters a {
     display: grid;
     place-items: center;
     min-width: 2.25rem;
@@ -210,7 +220,7 @@ const meta = (a: RosterArtist) =>
     text-decoration: none;
   }
 
-  .letters a:hover {
+  .artists-page .letters a:hover {
     background: var(--surface-2);
     color: var(--text);
   }
@@ -218,21 +228,21 @@ const meta = (a: RosterArtist) =>
   /* A thousand artists: groups off screen are not laid out or painted
      until they come near (the size stands in meanwhile, so the scrollbar
      and jumps to a letter still land right). */
-  .group {
+  .artists-page .group {
     display: grid;
     gap: var(--space-3);
     content-visibility: auto;
     contain-intrinsic-size: auto 900px;
   }
 
-  .letter {
+  .artists-page .letter {
     scroll-margin-top: var(--space-5);
     padding-bottom: var(--space-2);
     border-bottom: 1px solid var(--border);
     font-size: var(--step-2);
   }
 
-  .grid {
+  .artists-page .grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
     gap: var(--space-5) var(--space-4);
@@ -242,19 +252,19 @@ const meta = (a: RosterArtist) =>
   }
 
   @media (min-width: 48rem) {
-    .grid {
+    .artists-page .grid {
       grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
     }
   }
 
-  .card {
+  .artists-page .card {
     display: grid;
     gap: var(--space-1);
     color: inherit;
     text-decoration: none;
   }
 
-  .face {
+  .artists-page .face {
     display: block;
     aspect-ratio: 1;
     margin-bottom: var(--space-2);
@@ -265,8 +275,8 @@ const meta = (a: RosterArtist) =>
     transition: transform 0.2s ease;
   }
 
-  .face img,
-  .face :global(.cover) {
+  .artists-page .face img,
+  .artists-page .face .cover {
     display: block;
     width: 100%;
     height: 100%;
@@ -274,7 +284,7 @@ const meta = (a: RosterArtist) =>
   }
 
   /* No picture and no cover: their initials on a colour of their own. */
-  .initials {
+  .artists-page .initials {
     display: grid;
     place-items: center;
     width: 100%;
@@ -286,23 +296,23 @@ const meta = (a: RosterArtist) =>
     letter-spacing: -0.03em;
   }
 
-  .card:hover .face,
-  .card:focus-visible .face {
+  .artists-page .card:hover .face,
+  .artists-page .card:focus-visible .face {
     transform: scale(1.03);
   }
 
-  .name {
+  .artists-page .name {
     overflow: hidden;
     font-weight: 750;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .card:hover .name {
+  .artists-page .card:hover .name {
     text-decoration: underline;
   }
 
-  .meta {
+  .artists-page .meta {
     display: flex;
     align-items: baseline;
     gap: var(--space-2);
@@ -310,18 +320,30 @@ const meta = (a: RosterArtist) =>
     font-size: var(--step--1);
   }
 
-  .avg {
+  .artists-page .avg {
     margin-left: auto;
     font-weight: 750;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .face {
+    .artists-page .face {
       transition: none;
     }
   }
 
-  .credited {
+  /* Not their own cover: borrowed, and looks it (as CoverArt draws it). */
+  .artists-page .face .cover--stand-in {
+    filter: saturate(0.35) brightness(0.92);
+  }
+
+  /* Off screen, a face is not laid out or painted until it comes near, in
+     any order (the groups only split the wall A to Z). */
+  .artists-page .grid > li {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 13rem;
+  }
+
+  .artists-page .credited {
     font-size: var(--step--1);
   }
 </style>

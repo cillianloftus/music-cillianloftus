@@ -517,14 +517,59 @@ export const DERIVE_THRESHOLD = 0.4;
  * tag to write them again moved the library's cache stamp each time, so
  * every page was worked out afresh after a run that changed nothing.
  */
-export async function deriveAlbumGenres(threshold = DERIVE_THRESHOLD): Promise<number> {
-  const [canonRows, trackRows, recordingTags, albumTagRows, skitRows] = await env.DB.batch([
-    env.DB.prepare(`SELECT release_group_id AS a, release_id AS x FROM v_release_group_canonical`),
-    env.DB.prepare(`SELECT t.release_id AS x, t.recording_id AS r, rl.release_group_id AS a FROM track t JOIN release rl ON rl.id = t.release_id`),
-    env.DB.prepare(`SELECT entity_id AS r, genre_id AS g, source = 'manual' AS manual FROM genre_tag WHERE entity_type = 'recording' AND source <> 'derived'`),
-    env.DB.prepare(`SELECT entity_id AS a, genre_id AS g, source, weight FROM genre_tag WHERE entity_type = 'release_group'`),
-    env.DB.prepare(`SELECT recording_id AS r FROM recording_kind WHERE kind = 'skit'`),
-  ]);
+/**
+ * Which albums to derive: all of them (nightly, after imports), or only
+ * some, after an edit to one album or song. The whole library reads about
+ * 350,000 rows; one album about 250.
+ */
+export type DeriveScope = { albums: string[] } | { recordings: string[] };
+
+/** The albums a song is on, to derive after its genres are edited. */
+async function albumsOf(scope: DeriveScope): Promise<string[]> {
+  if ('albums' in scope) return scope.albums;
+  const { results } = await env.DB.prepare(
+    `SELECT DISTINCT rl.release_group_id AS a FROM track t JOIN release rl ON rl.id = t.release_id
+     WHERE t.recording_id IN (SELECT value FROM json_each(?1))`,
+  )
+    .bind(JSON.stringify(scope.recordings))
+    .all<{ a: string }>();
+  return results.map((r) => r.a);
+}
+
+function deriveReads(albums: string[] | null): D1PreparedStatement[] {
+  if (albums === null) {
+    return [
+      env.DB.prepare(`SELECT release_group_id AS a, release_id AS x FROM v_release_group_canonical`),
+      env.DB.prepare(`SELECT t.release_id AS x, t.recording_id AS r, rl.release_group_id AS a FROM track t JOIN release rl ON rl.id = t.release_id`),
+      env.DB.prepare(`SELECT entity_id AS r, genre_id AS g, source = 'manual' AS manual FROM genre_tag WHERE entity_type = 'recording' AND source <> 'derived'`),
+      env.DB.prepare(`SELECT entity_id AS a, genre_id AS g, source, weight FROM genre_tag WHERE entity_type = 'release_group'`),
+      env.DB.prepare(`SELECT recording_id AS r FROM recording_kind WHERE kind = 'skit'`),
+    ];
+  }
+  const ids = JSON.stringify(albums);
+  const songs = `SELECT t.recording_id FROM release rl JOIN track t ON t.release_id = rl.id WHERE rl.release_group_id IN (SELECT value FROM json_each(?1))`;
+  return [
+    env.DB.prepare(`SELECT release_group_id AS a, release_id AS x FROM v_release_group_canonical WHERE release_group_id IN (SELECT value FROM json_each(?1))`).bind(ids),
+    env.DB.prepare(
+      `SELECT t.release_id AS x, t.recording_id AS r, rl.release_group_id AS a FROM release rl JOIN track t ON t.release_id = rl.id
+       WHERE rl.release_group_id IN (SELECT value FROM json_each(?1))`,
+    ).bind(ids),
+    env.DB.prepare(
+      `SELECT entity_id AS r, genre_id AS g, source = 'manual' AS manual FROM genre_tag
+       WHERE entity_type = 'recording' AND source <> 'derived' AND entity_id IN (${songs})`,
+    ).bind(ids),
+    env.DB.prepare(
+      `SELECT entity_id AS a, genre_id AS g, source, weight FROM genre_tag
+       WHERE entity_type = 'release_group' AND entity_id IN (SELECT value FROM json_each(?1))`,
+    ).bind(ids),
+    env.DB.prepare(`SELECT recording_id AS r FROM recording_kind WHERE kind = 'skit' AND recording_id IN (${songs})`).bind(ids),
+  ];
+}
+
+export async function deriveAlbumGenres(threshold = DERIVE_THRESHOLD, scope?: DeriveScope): Promise<number> {
+  const albums = scope ? await albumsOf(scope) : null;
+  if (albums && albums.length === 0) return 0;
+  const [canonRows, trackRows, recordingTags, albumTagRows, skitRows] = await env.DB.batch(deriveReads(albums));
   // Albums whose songs all carry genres set by hand: those decide, and the
   // album's imported tags (MusicBrainz, Genius, Spotify) step aside, so
   // what Cillian filled in is used, not mixed with a placeholder (10 Dec:

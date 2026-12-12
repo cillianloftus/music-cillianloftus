@@ -41,7 +41,7 @@ const SHOW = 12;
  */
 async function withReleases(): Promise<{ names: Set<string>; mbids: Set<string> }> {
   const { results } = await env.DB.prepare(
-    `WITH here AS (SELECT DISTINCT artist_id FROM artist_credit WHERE entity_type = 'release_group' AND role = 'primary')
+    `WITH here AS (SELECT DISTINCT artist_id FROM artist_credit WHERE entity_type = 'release_group' AND +role = 'primary')
      SELECT a.name, a.mbid FROM here h JOIN artist a ON a.id = h.artist_id
      UNION ALL SELECT x.name, NULL FROM here h JOIN artist_alias x ON x.artist_id = h.artist_id`,
   ).all<{ name: string; mbid: string | null }>();

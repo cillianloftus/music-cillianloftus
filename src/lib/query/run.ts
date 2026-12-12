@@ -6,6 +6,7 @@
 
 import { env } from 'cloudflare:workers';
 import { artistLines, releaseGroupsByIds, type CreditPart, type ReleaseGroupSummary } from '../catalogue';
+import { byStamp, libraryStamp } from '../library-cache';
 import { compile, type CompileOptions } from './compile';
 import { ENTITIES } from './fields';
 import type { Definition } from './schema';
@@ -49,6 +50,29 @@ export async function selectIds(definition: Definition, options: CompileOptions)
   return results.map((row) => row.id);
 }
 
+/**
+ * The same ids, kept for a page: a definition over the whole library (the
+ * starter, every song by score) read about 680,000 rows each time /query
+ * was opened, and again at every step of editing a chip. Kept by the
+ * library's stamp (ratings, plays, imports, edits) and the day (ages in
+ * days count from today), and for ten minutes at most, since owned editions
+ * and songs linked as versions move no stamp. A push, the art and the play
+ * queue read selectIds itself, never this.
+ */
+async function selectIdsKept(definition: Definition, options: CompileOptions): Promise<string[]> {
+  const { sql, params } = compile(definition, options);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([sql, params])));
+  const key = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+  const now = new Date();
+  const window = `${now.toISOString().slice(0, 10)}:${Math.floor(now.getTime() / 600_000)}`;
+  return byStamp(`query-ids:v1:${key}`, `${await libraryStamp(options.userId)}:${window}`, async () => {
+    const { results } = await env.DB.prepare(sql)
+      .bind(...params)
+      .all<{ id: string }>();
+    return results.map((row) => row.id);
+  });
+}
+
 function inOrder<T extends { id: string }>(ids: string[], rows: T[]): T[] {
   const byId = new Map(rows.map((row) => [row.id, row]));
   return ids.map((id) => byId.get(id)).filter((row): row is T => row !== undefined);
@@ -61,7 +85,9 @@ export async function hydrateTracks(ids: string[], userId: string | null): Promi
             ag.id AS album_id, ag.title AS album_title, coalesce(fa.art_key, r.art_key) AS art_key
      FROM recording e
      LEFT JOIN v_recording_first_art fa ON fa.recording_id = e.id
-     LEFT JOIN v_recording_score s ON s.recording_id = e.id AND s.user_id = ?1
+     -- Narrowed inside, so the filter reaches both halves of the view's UNION.
+     LEFT JOIN (SELECT * FROM v_recording_score WHERE user_id = ?1 AND recording_id IN (SELECT value FROM json_each(?2))) s
+       ON s.recording_id = e.id
      LEFT JOIN v_recording_album ra ON ra.recording_id = e.id
      LEFT JOIN release_group ag ON ag.id = ra.release_group_id
      LEFT JOIN v_release_group_canonical c ON c.release_group_id = ag.id
@@ -92,7 +118,7 @@ async function hydrateArtists(ids: string[], userId: string | null): Promise<Art
 }
 
 export async function runDefinition(definition: Definition, options: CompileOptions): Promise<QueryResult[]> {
-  const ids = await selectIds(definition, options);
+  const ids = await selectIdsKept(definition, options);
   if (ids.length === 0) return [];
 
   switch (definition.entity) {

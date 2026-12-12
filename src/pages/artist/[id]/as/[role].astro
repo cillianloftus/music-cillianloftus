@@ -33,7 +33,11 @@ const { results } = await env.DB.prepare(
    LEFT JOIN v_release_group_canonical v ON v.release_group_id = g.id
    LEFT JOIN release x ON x.id = v.release_id
    LEFT JOIN track t ON t.release_id = v.release_id AND t.recording_id = r.id
-   LEFT JOIN v_recording_score s ON s.recording_id = r.id AND s.user_id = ?3
+   -- Narrowed inside, so the filter reaches both halves of the view's UNION.
+   LEFT JOIN (SELECT * FROM v_recording_score
+              WHERE user_id = ?3 AND recording_id IN (SELECT entity_id FROM artist_credit
+                                                       WHERE entity_type = 'recording' AND artist_id = ?1 AND role = ?2)) s
+     ON s.recording_id = r.id
    WHERE c.entity_type = 'recording' AND c.artist_id = ?1 AND c.role = ?2
    -- The album's own order; tracks only on another edition (a deluxe's
    -- extras) follow, in that edition's order.

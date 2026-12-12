@@ -47,15 +47,18 @@ const id = Astro.params.id!;
 const user = Astro.locals.user;
 const viewerId = user?.id ?? (await ownerId());
 // Your own uploaded audio for it: Play (the owner only, local-player.ts).
-const playHref = user && user.id === (await ownerId()) && (await playableSongs([id])).size > 0 ? `/play?track=${id}` : null;
-const track = await trackDetail(id, viewerId);
+const [track, playable] = await Promise.all([
+  trackDetail(id, viewerId),
+  user ? ownerId().then(async (owner) => user.id === owner && (await playableSongs([id])).size > 0) : Promise.resolve(false),
+]);
+const playHref = playable ? `/play?track=${id}` : null;
 if (!track) {
   const merged = await redirectFor('recording', id);
   if (merged) return Astro.redirect(`/track/${merged}`, 301);
   return Astro.rewrite('/404');
 }
 
-const [appearances, credits, versions, genres, history, plays, songLinks, candidates, albumChoices] = await Promise.all([
+const [appearances, credits, versions, genres, history, plays, songLinks, candidates, albumChoices, setApartSong, facts] = await Promise.all([
   trackAppearances(id, viewerId),
   trackCredits(id),
   otherVersions(id, track.work_id, viewerId),
@@ -67,6 +70,8 @@ const [appearances, credits, versions, genres, history, plays, songLinks, candid
   user ? versionCandidates(id) : Promise.resolve([]),
   // Its artist's albums it is not on, to add it to one here (signed in).
   user ? albumsForSong(id) : Promise.resolve([]),
+  isApart('recording', id),
+  viewerId && track.quality_score !== null ? libraryFacts(viewerId) : Promise.resolve(null),
 ]);
 // What it takes from and what takes from it, each kind only when there is some.
 const linkGroups = [
@@ -124,13 +129,15 @@ const links = [
 ].filter((l): l is { label: string; href: string; icon: string } => l !== null);
 const listenHref = spotifyLink('track', track.spotify_id, `${track.credits[0]?.name ?? ''} ${track.title}`);
 // A friend set apart (apart.ts): the page opens, but never asks for a rating.
-const rateHref = (await isApart('recording', id)) ? null : `/edit/rate/recording/${id}?return_to=${encodeURIComponent(`/track/${id}`)}`;
+const rateHref = setApartSong ? null : `/edit/rate/recording/${id}?return_to=${encodeURIComponent(`/track/${id}`)}`;
 const playCount = plays.get(id) ?? 0;
-const listening = user && playCount > 0 ? await trackListening(user.id, id) : null;
+// Its listening, and its album's run (where it falls, when the album has a shape to show), together.
+const [listening, homeTracks] = await Promise.all([
+  user && playCount > 0 ? trackListening(user.id, id) : Promise.resolve(null),
+  home ? standardTracklist(home.album.id, viewerId) : Promise.resolve([]),
+]);
 // Where it stands among everything else rated: only the notable is said.
-const standingLines = viewerId && track.quality_score !== null ? standing(await libraryFacts(viewerId), id) : [];
-// Where it falls in its album's run, when the album has a shape to show.
-const homeTracks = home ? await standardTracklist(home.album.id, viewerId) : [];
+const standingLines = facts ? standing(facts, id) : [];
 const homeOrder = homeTracks.map((t) => ({ id: t.recording_id, position: t.position, title: t.title, score: t.quality_score ?? null }));
 const homeShape = homeOrder.some((t) => t.id === id) && hasShape(homeOrder.map((t) => t.score)) ? shapeOf(homeOrder.map((t) => t.score)) : null;
 const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' });

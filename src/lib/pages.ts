@@ -4,6 +4,7 @@
  * its own inherits its album's).
  */
 
+import { albumArtistRows, albumGenreWeights, albumTagRows } from './album-genres';
 import { artistRank } from './artist-rank';
 import { env } from 'cloudflare:workers';
 import { artistLines, releaseGroupsByIds, type CreditPart, type ReleaseGroupSummary } from './catalogue';
@@ -50,7 +51,8 @@ export async function trackDetail(id: string, viewerId: string | null): Promise<
             s.quality_score, s.personal_score, s.depth
      FROM recording r
      LEFT JOIN work w ON w.id = r.work_id
-     LEFT JOIN v_recording_score s ON s.recording_id = r.id AND s.user_id = ?2
+     -- Narrowed inside: joined plainly, the view (a UNION) was built whole.
+     LEFT JOIN (SELECT * FROM v_recording_score WHERE recording_id = ?1 AND user_id = ?2) s ON s.recording_id = r.id
      WHERE r.id = ?1`,
   )
     .bind(id, viewerId)
@@ -165,7 +167,9 @@ export async function otherVersions(id: string, workId: string | null, viewerId:
      LEFT JOIN release_group g ON g.id = ra.release_group_id
      LEFT JOIN v_release_group_canonical gc ON gc.release_group_id = g.id
      LEFT JOIN release x ON x.id = gc.release_id
-     LEFT JOIN v_recording_score s ON s.recording_id = r.id AND s.user_id = ?3
+     LEFT JOIN (SELECT * FROM v_recording_score
+                WHERE user_id = ?3 AND recording_id IN (SELECT id FROM recording WHERE work_id = ?2)) s
+       ON s.recording_id = r.id
      WHERE r.work_id = ?2 AND r.id <> ?1
      ORDER BY s.personal_score IS NULL, s.personal_score DESC, r.title`,
   )
@@ -384,14 +388,12 @@ interface AlbumProfiles {
  * v_release_group_genre was built whole each time: 14,000 rows a page.
  */
 function albumProfiles(): Promise<AlbumProfiles> {
-  return byDay('album-profiles:v1', async () => {
-    const [genres, artists] = await env.DB.batch([
-      env.DB.prepare(`SELECT release_group_id AS id, genre_id AS g, weight AS w FROM v_release_group_genre`),
-      env.DB.prepare(`SELECT entity_id AS id, artist_id AS a FROM artist_credit WHERE entity_type = 'release_group' AND role = 'primary'`),
-    ]);
-    const profiles: AlbumProfiles = { genres: {}, artists: {} };
-    for (const r of genres!.results as { id: string; g: string; w: number }[]) (profiles.genres[r.id] ??= {})[r.g] = r.w;
-    for (const r of artists!.results as { id: string; a: string }[]) (profiles.artists[r.id] ??= []).push(r.a);
+  // From the raw tags, by the view's rule in code (album-genres.ts): the
+  // view asked for whole read about 460,000 rows, the tags about 38,000.
+  return byDay('album-profiles:v2', async () => {
+    const [tags, credits] = await Promise.all([albumTagRows(), albumArtistRows()]);
+    const profiles: AlbumProfiles = { genres: albumGenreWeights(tags), artists: {} };
+    for (const r of credits) (profiles.artists[r.a] ??= []).push(r.artist);
     return profiles;
   });
 }
@@ -401,6 +403,9 @@ function albumProfiles(): Promise<AlbumProfiles> {
  * genre the smaller of the two weights, plus 1.5 for the same main artist.
  * Pure, over the profiles.
  */
+/** Every album's genres and main artists, worked out ahead (the nightly run warms it). */
+export const warmAlbumProfiles = () => albumProfiles();
+
 export function rankSimilar(id: string, profiles: AlbumProfiles, limit: number): string[] {
   const mine = profiles.genres[id] ?? {};
   const myArtists = new Set(profiles.artists[id] ?? []);

@@ -28,7 +28,10 @@ const SQL = {
              (SELECT vg.genre_id FROM v_recording_genre vg WHERE vg.recording_id = e.id
               ORDER BY vg.weight DESC, vg.genre_id LIMIT 1) AS genre_id
       FROM recording e
-      LEFT JOIN v_recording_score s ON s.recording_id = e.id AND s.user_id = ?1
+      -- Narrowed inside, so the filter reaches both halves of the view's UNION.
+      LEFT JOIN (SELECT * FROM v_recording_score
+                 WHERE user_id = ?1 AND recording_id IN (SELECT value FROM json_each(?2))) s
+        ON s.recording_id = e.id
       LEFT JOIN v_recording_album ra ON ra.recording_id = e.id
       LEFT JOIN release_group ag ON ag.id = ra.release_group_id
       WHERE e.id IN (SELECT value FROM json_each(?2))

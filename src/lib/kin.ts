@@ -5,6 +5,7 @@
  * Each comes with the reason, so "close to" is never unexplained.
  */
 
+import { albumArtistRows, albumTagRows, artistGenreCounts } from './album-genres';
 import { env } from 'cloudflare:workers';
 import { byDay } from './library-cache';
 import { apart } from './apart';
@@ -58,17 +59,11 @@ interface GenreVectors {
  * with their whole profile) it was 186,000 rows for each artist page.
  */
 function genreVectors(): Promise<GenreVectors> {
-  return byDay('artist-genre-vectors:v1', async () => {
-    const { results } = await env.DB.prepare(
-      `SELECT c.artist_id, gt.genre_id, count(*) AS n
-       FROM artist_credit c
-       JOIN genre_tag gt ON gt.entity_type = 'release_group' AND gt.entity_id = c.entity_id
-       WHERE c.entity_type = 'release_group' AND c.role = 'primary'
-       GROUP BY c.artist_id, gt.genre_id`,
-    ).all<{ artist_id: string; genre_id: string; n: number }>();
-    const vectors: GenreVectors['vectors'] = {};
-    for (const r of results) (vectors[r.artist_id] ??= {})[r.genre_id] = r.n;
-    const ids = [...new Set(results.map((r) => r.genre_id))];
+  // From the raw album tags (album-genres.ts): the join read about 214,000 rows.
+  return byDay('artist-genre-vectors:v2', async () => {
+    const [tags, credits] = await Promise.all([albumTagRows(), albumArtistRows()]);
+    const vectors = artistGenreCounts(tags, credits);
+    const ids = [...new Set(tags.map((t) => t.g))];
     const names = Object.fromEntries(
       (await env.DB.prepare(`SELECT id, name FROM genre WHERE id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(ids)).all<{ id: string; name: string }>()).results.map(
         (g) => [g.id, g.name],
@@ -77,6 +72,9 @@ function genreVectors(): Promise<GenreVectors> {
     return { vectors, names };
   });
 }
+
+/** Every artist's genres, worked out ahead (the nightly run warms it). */
+export const warmGenreVectors = () => genreVectors();
 
 async function findKin(artistId: string, limit: number): Promise<Kin[]> {
   // Who works on this artist's recordings, other than the artist.

@@ -9,6 +9,7 @@
 import { env } from 'cloudflare:workers';
 import { albumScores, byRank } from './album-scores';
 import { discover, libraryFacts, type Finding } from './discover';
+import { byLibrary } from './library-cache';
 
 export interface YearReview {
   year: number;
@@ -44,7 +45,16 @@ export interface YearReview {
   };
 }
 
-export async function yearInReview(userId: string, year: number): Promise<YearReview> {
+/**
+ * Kept for this library state: it moves with ratings, plays and imports, all
+ * in the library stamp. Worked out on every visit it read about 225,000 rows
+ * (each first rating found by grouping every rating, several times over).
+ */
+export function yearInReview(userId: string, year: number): Promise<YearReview> {
+  return byLibrary(`year-review:v1:${year}`, userId, () => workOutYear(userId, year));
+}
+
+async function workOutYear(userId: string, year: number): Promise<YearReview> {
   const from = `${year}-01-01`;
   const to = `${year + 1}-01-01`;
   const scores = await albumScores(userId);

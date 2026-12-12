@@ -119,6 +119,20 @@ describe('deriving album genres', () => {
     expect(albumTags()).toContainEqual({ genre_id: 'g-rock', source: 'derived' });
   });
 
+  it('derives only the albums a song is on when asked, as a whole run would', async () => {
+    insert(db, 'genre_tag', [tag('a1', 'g-rock'), tag('a2', 'g-rock'), tag('a3', 'g-bedroom')]);
+    // Only Album A's songs were edited: Album B is left as it was (nothing derived yet).
+    await deriveAlbumGenres(undefined, { recordings: ['a1'] });
+    expect(derived()).toEqual([{ entity_id: 'rg-a', genre_id: 'g-rock', weight: 0.667 }]);
+    // The rest of the library, then, agrees with a whole run.
+    await deriveAlbumGenres(undefined, { albums: ['rg-b'] });
+    const scoped = derived();
+    await deriveAlbumGenres();
+    expect(derived()).toEqual(scoped);
+    // A song on no album asks for nothing.
+    expect(await deriveAlbumGenres(undefined, { recordings: ['nowhere'] })).toBe(0);
+  });
+
   it('counts songs, not skits, and needs two of them', () => {
     const canon = [{ a: 'x', x: 'rx' }, { a: 'y', x: 'ry' }];
     const tracks = [{ x: 'rx', r: 's1' }, { x: 'rx', r: 's2' }, { x: 'rx', r: 'skit' }, { x: 'ry', r: 'only' }];

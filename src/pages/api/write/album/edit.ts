@@ -85,7 +85,7 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
     if (typeof form.album_types === 'string') await setAlbumDescriptors(id, 'type', form.album_types);
     if (typeof form.moods === 'string') await setAlbumDescriptors(id, 'mood', form.moods);
     // Albums that borrow their genres from this one's tracks follow at once.
-    await deriveAlbumGenres();
+    await deriveAlbumGenres(undefined, { albums: [id] });
     return redirect(`/album/${id}?edited=1`, 303);
   } catch (error) {
     if (error instanceof EditError || error instanceof ReviewError) return back({ error: error.message });

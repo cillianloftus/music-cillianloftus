@@ -152,7 +152,7 @@ export async function saveSheet(userId: string, albumId: string, input: SheetCha
     if (!onAlbum.has(change.track)) throw new EditError('That track is not on this album.');
     latest.set(`${change.track} ${change.field}`, change);
   }
-  let genresChanged = false;
+  const genresChanged: string[] = [];
   for (const change of latest.values()) {
     touched.add(change.track);
     if (change.field === 'title') await editTrackTitle(userId, change.track, change.value);
@@ -161,7 +161,7 @@ export async function saveSheet(userId: string, albumId: string, input: SheetCha
       await setKind(change.track, change.value);
     } else {
       await editTrackGenres(change.track, change.value.join(', '));
-      genresChanged = true;
+      genresChanged.push(change.track);
     }
   }
   let credited: number | undefined;
@@ -171,7 +171,8 @@ export async function saveSheet(userId: string, albumId: string, input: SheetCha
     for (const t of tracks) touched.add(t);
   }
   // Albums take their genres from their songs: once, after the whole batch.
-  if (genresChanged) await deriveAlbumGenres();
+  // Every album the songs are on (a single too), not only this one.
+  if (genresChanged.length) await deriveAlbumGenres(undefined, { recordings: genresChanged });
   const sheet = await albumSheet(albumId);
   return { tracks: sheet.tracks.filter((t) => touched.has(t.id)), albumGenres: sheet.albumGenres, credited };
 }

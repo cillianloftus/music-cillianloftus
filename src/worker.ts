@@ -12,6 +12,8 @@ import { fillArtistsFromWiki } from './lib/sources/wikipedia';
 import { fillAlbumsMoreFromMusicBrainz } from './lib/sources/musicbrainz-more';
 import { ownerId } from './lib/auth/user';
 import { deriveAlbumGenres } from './lib/genres';
+import { warmGenreVectors } from './lib/kin';
+import { warmAlbumProfiles } from './lib/pages';
 import { connection, spotifyFor } from './lib/spotify/client';
 import { linkAlbumsToSpotify, preferExplicitEditions } from './lib/spotify/link';
 import { detectAnomalies } from './lib/review';
@@ -147,6 +149,10 @@ export default {
             // index on entity_type (62,000 rows for 2,000). Only tables whose
             // statistics have drifted are looked at again.
             ['Planner statistics', async () => void (await env.DB.exec('PRAGMA optimize'))],
+            // Last, after the night's genre changes: the day's whole-library
+            // readings, so no visitor waits on them (or works them out at
+            // once with others in the minute before the first copy spreads).
+            ['Album and artist genre profiles for the day', async () => void (await Promise.all([warmAlbumProfiles(), warmGenreVectors()]))],
           ]);
           // What /manage/health shows of the night.
           await recordNightly(runs).catch((error) => console.error('Recording the night failed', error));

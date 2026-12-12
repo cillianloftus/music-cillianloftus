@@ -78,7 +78,10 @@ export async function recentRatings(userId: string | null, limit = 8): Promise<R
      LEFT JOIN release_group ag ON ag.id = ra.release_group_id
      LEFT JOIN v_release_group_canonical ac ON ac.release_group_id = ag.id
      LEFT JOIN release ar ON ar.id = ac.release_id
-     LEFT JOIN v_recording_score rs ON rs.recording_id = rec.id AND rs.user_id = ?1
+     -- Narrowed inside, so the filter reaches both halves of the view's UNION.
+     LEFT JOIN (SELECT * FROM v_recording_score
+                WHERE user_id = ?1 AND recording_id IN (SELECT entity_id FROM latest WHERE entity_type = 'recording')) rs
+       ON rs.recording_id = rec.id
      LEFT JOIN v_recording_first_art fa ON fa.recording_id = rec.id
      ORDER BY l.rated_at DESC`,
   )
