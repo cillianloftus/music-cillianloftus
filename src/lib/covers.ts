@@ -195,3 +195,145 @@ export async function coverSources(releaseId: string): Promise<{ asked: string[]
 export function listOf(items: string[]): string {
   return items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : (items[0] ?? '');
 }
+
+// ---------------------------------------------------------------------------
+// Choosing a cover (12 Dec): every source's cover for an edition, side by
+// side, on the review queue's Cover art tab; the one tapped is stored.
+
+export type CoverOptionSource = 'cover art archive' | 'itunes' | 'spotify' | 'deezer' | 'genius';
+
+export interface CoverOption {
+  source: CoverOptionSource;
+  /** A small copy to show. */
+  preview: string;
+}
+
+/** Each source's name on a tile ("Cover Art Archive", not "the Cover Art Archive"). */
+export const COVER_OPTION_NAMES: Record<CoverOptionSource, string> = {
+  'cover art archive': 'Cover Art Archive',
+  itunes: 'Apple Music',
+  spotify: 'Spotify',
+  deezer: 'Deezer',
+  genius: 'Genius',
+};
+
+interface CoverTarget {
+  mbid: string | null;
+  group_mbid: string | null;
+  spotify_id: string | null;
+  title: string;
+  artist: string | null;
+}
+
+async function coverTarget(releaseId: string): Promise<CoverTarget | null> {
+  return env.DB.prepare(
+    `SELECT x.mbid, g.mbid AS group_mbid, coalesce(x.spotify_id, CASE WHEN k.release_id = x.id THEN g.spotify_id END) AS spotify_id, g.title,
+            (SELECT coalesce(c.credited_as, a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+             WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary' ORDER BY c.position LIMIT 1) AS artist
+     FROM release x JOIN release_group g ON g.id = x.release_group_id
+     LEFT JOIN v_release_group_canonical k ON k.release_group_id = g.id
+     WHERE x.id = ?`,
+  )
+    .bind(releaseId)
+    .first<CoverTarget>();
+}
+
+/** Deezer's album cover at a size, from its search: the same artist and title. */
+async function deezerCover(artist: string, title: string): Promise<((size: number) => string) | null> {
+  const res = await fetch(`https://api.deezer.com/search/album?${new URLSearchParams({ q: `artist:"${artist}" album:"${title}"`, limit: '5' })}`).catch(() => null);
+  if (!res?.ok) return null;
+  const { data } = (await res.json()) as { data?: { title: string; cover_xl?: string; artist?: { name: string } }[] };
+  const fold = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const hit = data?.find((d) => d.cover_xl && fold(d.title) === fold(title) && fold(d.artist?.name ?? '') === fold(artist));
+  if (!hit?.cover_xl) return null;
+  const xl = hit.cover_xl;
+  return (size: number) => xl.replace(/\/\d+x\d+-/, `/${size}x${size}-`);
+}
+
+/** Cover Art Archive's front for a release, or for its album: the address if there is one. */
+async function archiveFront(path: string): Promise<string | null> {
+  const url = `https://coverartarchive.org/${path}/front-250`;
+  const res = await fetch(url, { method: 'HEAD', redirect: 'manual' }).catch(() => null);
+  return res && (res.status === 307 || res.status === 302 || res.ok) ? url : null;
+}
+
+/** Each source's cover for this edition, asked all at once; those with none left out. */
+export async function coverOptions(releaseId: string): Promise<CoverOption[]> {
+  const t = await coverTarget(releaseId);
+  if (!t) return [];
+  const owner = await ownerId();
+  const spotifyOn = Boolean(t.spotify_id && owner && (await connection(owner)));
+  const asks: Promise<CoverOption | null>[] = [
+    (async () => {
+      const own = t.mbid ? await archiveFront(`release/${t.mbid}`) : null;
+      const any = own ?? (t.group_mbid ? await archiveFront(`release-group/${t.group_mbid}`) : null);
+      return any ? { source: 'cover art archive', preview: any } : null;
+    })(),
+    (async () => {
+      const template = t.artist ? await itunesCover(t.artist, t.title).catch(() => null) : null;
+      return template ? { source: 'itunes', preview: template(300) } : null;
+    })(),
+    (async () => {
+      if (!spotifyOn) return null;
+      const album = await fetchSpotifyAlbum(spotifyFor(owner!, { patient: false }), t.spotify_id!).catch(() => null);
+      const image = album?.images.find((i) => (i.width ?? 0) >= 250) ?? album?.images[0];
+      return image ? { source: 'spotify', preview: image.url } : null;
+    })(),
+    (async () => {
+      const template = t.artist ? await deezerCover(t.artist, t.title).catch(() => null) : null;
+      return template ? { source: 'deezer', preview: template(250) } : null;
+    })(),
+    (async () => {
+      const url = await geniusCover(releaseId).catch(() => null);
+      return url ? { source: 'genius', preview: url } : null;
+    })(),
+  ];
+  return (await Promise.all(asks)).filter((o): o is CoverOption => o !== null);
+}
+
+/**
+ * Stores the cover from one source as the edition's own, in place of none
+ * or a stand-in (or the one it has, if asked again). True when stored.
+ */
+export async function storeCoverFrom(releaseId: string, source: CoverOptionSource): Promise<boolean> {
+  const t = await coverTarget(releaseId);
+  if (!t) return false;
+  const had = await env.DB.prepare(`SELECT art_key FROM release WHERE id = ?`).bind(releaseId).first<string | null>('art_key');
+  // Each store sets art_key only where there is none; the old one comes back if this fails.
+  if (had) await env.DB.prepare(`UPDATE release SET art_key = NULL WHERE id = ?`).bind(releaseId).run();
+  let stored = false;
+  try {
+    if (source === 'cover art archive' && t.mbid && t.group_mbid) {
+      stored = Boolean(await storeCoverArt({ releaseId, releaseMbid: t.mbid, releaseGroupMbid: t.group_mbid }));
+    } else if (source === 'cover art archive' && t.group_mbid) {
+      const url = await archiveFront(`release-group/${t.group_mbid}`);
+      stored = Boolean(url && (await storeFromTemplate(releaseId, (size) => url.replace(/front-250$/, `front-${size}`))));
+    } else if (source === 'itunes' && t.artist) {
+      const template = await itunesCover(t.artist, t.title);
+      stored = Boolean(template && (await storeFromTemplate(releaseId, template)));
+    } else if (source === 'deezer' && t.artist) {
+      const template = await deezerCover(t.artist, t.title);
+      stored = Boolean(template && (await storeFromTemplate(releaseId, template)));
+    } else if (source === 'spotify' && t.spotify_id) {
+      const owner = await ownerId();
+      if (owner && (await connection(owner))) {
+        await storeSpotifyArt(releaseId, await fetchSpotifyAlbum(spotifyFor(owner), t.spotify_id));
+        stored = Boolean(await env.DB.prepare(`SELECT art_key FROM release WHERE id = ?`).bind(releaseId).first<string | null>('art_key'));
+      }
+    } else if (source === 'genius') {
+      const url = await geniusCover(releaseId);
+      if (url) {
+        // Resized when Images can; else the one picture at each size.
+        stored = await storeCoverFromImage(releaseId, url).then(
+          () => true,
+          () => storeFromTemplate(releaseId, () => url),
+        );
+      }
+    }
+  } catch (error) {
+    console.warn('Chosen cover could not be stored', releaseId, source, error);
+    stored = false;
+  }
+  if (!stored && had) await env.DB.prepare(`UPDATE release SET art_key = ? WHERE id = ? AND art_key IS NULL`).bind(had, releaseId).run();
+  return stored;
+}

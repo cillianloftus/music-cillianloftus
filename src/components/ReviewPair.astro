@@ -13,7 +13,7 @@ import CoverArt from './CoverArt.astro';
 import Disclosure from './Disclosure.astro';
 import ReviewTracks from './ReviewTracks.astro';
 import { pictureAt } from '../lib/pictures';
-import type { Comparison, CompareRow, Side, Verdict } from '../lib/review-compare';
+import { suggestedIntent, type Comparison, type CompareRow, type Side, type Verdict } from '../lib/review-compare';
 import type { Anomaly } from '../lib/review';
 
 interface Props {
@@ -58,11 +58,7 @@ const actions: Action[] =
             { intent: 'same', label: 'Same: merge them' },
             { intent: 'dismiss', label: 'Different' },
           ];
-const SUGGESTS: Partial<Record<Verdict, string>> =
-  a.kind === 'near_duplicate_release_group'
-    ? { identical: 'same_identical', edition: 'same', different: 'dismiss' }
-    : { identical: 'same', version: 'link_work', different: 'dismiss' };
-const suggested = SUGGESTS[c.verdict];
+const suggested = suggestedIntent(a.kind, c.verdict);
 const ordered = suggested ? [...actions.filter((x) => x.intent === suggested), ...actions.filter((x) => x.intent !== suggested)] : actions;
 
 // Rows that tell the two apart are marked where they disagree; rows that

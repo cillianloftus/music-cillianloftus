@@ -67,6 +67,21 @@ export interface Comparison {
   tracks?: TrackRow[];
 }
 
+/**
+ * The answer a verdict suggests for a pair of this kind (the review page's
+ * first button, and what the overnight pass gives the sure ones).
+ */
+export function suggestedIntent(kind: string, verdict: Verdict): string | null {
+  const map: Partial<Record<Verdict, string>> =
+    kind === 'near_duplicate_release_group'
+      ? { identical: 'same_identical', edition: 'same', different: 'dismiss' }
+      : { identical: 'same', version: 'link_work', different: 'dismiss' };
+  const intent = map[verdict] ?? null;
+  // Linking as versions is for songs only.
+  if (intent === 'link_work' && kind !== 'version_of_recording' && kind !== 'near_duplicate_recording') return null;
+  return intent;
+}
+
 // ---------------------------------------------------------------------------
 // Weighing, apart from the database.
 
@@ -241,7 +256,13 @@ export function songVerdict(a: SongFacts, b: SongFacts, { versionPair = false } 
   if (sameIsrc) return { verdict: 'identical', sure: !versionPair && (gap === null || gap <= 2000), reasons };
   if (versionPair) {
     // Is the second another take of the first, or a different song with a like name?
-    if (sameWork || writersMeet || (sameStem && artistsMeet)) return { verdict: 'version', sure: sameWork || (sameStem && artistsMeet && writersMeet), reasons };
+    // Sure: one composition, or the same song name by the same artist with a version named on one
+    // only ("Killer" and "Killer (Remix)"), unless both have writers and none in common.
+    const writersApart = a.writers.length > 0 && b.writers.length > 0 && !writersMeet;
+    const named = (vA === null) !== (vB === null);
+    if (sameWork || writersMeet || (sameStem && artistsMeet)) {
+      return { verdict: 'version', sure: sameWork || (sameStem && artistsMeet && (writersMeet || (named && !writersApart))), reasons };
+    }
     if (a.writers.length && b.writers.length && !writersMeet && !artistsMeet) return { verdict: 'different', sure: strangers, reasons };
     return { verdict: 'unsure', sure: false, reasons };
   }

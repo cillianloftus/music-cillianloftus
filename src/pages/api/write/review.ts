@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { env } from 'cloudflare:workers';
 import { storeCoverArt } from '../../../lib/import/coverart';
+import { COVER_OPTION_NAMES, storeCoverFrom, type CoverOptionSource } from '../../../lib/covers';
 import { detectAnomalies, dismiss, linkAllVersions, linkWork, mergeMatchingAlbums, mergeMatchingTracks, ReviewError, same, skip } from '../../../lib/review';
 
 /**
@@ -66,6 +67,21 @@ export const POST: APIRoute = async ({ request, redirect }) => {
         if (!target?.release_mbid || !target.group_mbid) throw new ReviewError('This album is not from MusicBrainz, so there is nowhere to look.');
         const key = await storeCoverArt({ releaseId: target.release_id, releaseMbid: target.release_mbid, releaseGroupMbid: target.group_mbid });
         if (!key) throw new ReviewError('The Cover Art Archive still has nothing for this album.');
+        await env.DB.prepare(`UPDATE anomaly SET status = 'resolved', resolution = 'art_found' WHERE id = ?`).bind(id).run();
+        return back({ done: 'refetch_art' });
+      }
+      case 'pick_cover': {
+        // A cover chosen by sight from the sources' (api/write/review-covers).
+        const source = (form.get('source')?.toString() ?? '') as CoverOptionSource;
+        if (!(source in COVER_OPTION_NAMES)) throw new ReviewError('Which cover?');
+        const target = await env.DB.prepare(
+          `SELECT c.release_id FROM anomaly a JOIN v_release_group_canonical c ON c.release_group_id = a.entity_a
+           WHERE a.id = ? AND a.kind = 'missing_cover_art' AND a.status = 'open'`,
+        )
+          .bind(id)
+          .first<{ release_id: string }>();
+        if (!target) throw new ReviewError('That one is already answered.');
+        if (!(await storeCoverFrom(target.release_id, source))) throw new ReviewError(`${COVER_OPTION_NAMES[source]}’s cover could not be stored.`);
         await env.DB.prepare(`UPDATE anomaly SET status = 'resolved', resolution = 'art_found' WHERE id = ?`).bind(id).run();
         return back({ done: 'refetch_art' });
       }

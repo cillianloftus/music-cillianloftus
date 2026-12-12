@@ -111,6 +111,12 @@ describe('songVerdict', () => {
     expect(verdict).toBe('version');
     expect(reasons.find((r) => r.text === 'B is the instrumental')?.sign).toBe('same');
   });
+
+  it('a version named on one, same title and artist, is sure unless the writers part', () => {
+    const plain = song({ title: 'Killer' });
+    expect(songVerdict(plain, song({ title: 'Killer (Remix)' }), { versionPair: true }).sure).toBe(true);
+    expect(songVerdict(song({ title: 'Killer', writers: ['A'] }), song({ title: 'Killer (Remix)', writers: ['B'] }), { versionPair: true }).sure).toBe(false);
+  });
 });
 
 describe('artistVerdict', () => {

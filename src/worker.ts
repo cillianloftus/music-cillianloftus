@@ -15,6 +15,7 @@ import { deriveAlbumGenres } from './lib/genres';
 import { connection, spotifyFor } from './lib/spotify/client';
 import { linkAlbumsToSpotify, preferExplicitEditions } from './lib/spotify/link';
 import { detectAnomalies } from './lib/review';
+import { answerSureOvernight, fillReviewEvidence } from './lib/review-auto';
 import { syncAllScrobbles } from './lib/scrobbles';
 import { catalogueIndex } from './lib/listens/match';
 import { rematchListens } from './lib/listens/store';
@@ -117,6 +118,10 @@ export default {
             ['Awards, labels and influences from Wikidata', () => fillArtistsFromWiki({ budgetMs: 15_000 })],
             ['Artist pictures', picturesForArtistsWithout],
             ['Spotify album links', linkSpotifyAlbums],
+            // After the links: songs and albums waiting in review get their ISRCs and barcodes,
+            // and then the pairs that leaves beyond doubt are answered (review-auto.ts).
+            ['ISRCs and barcodes for review', () => fillReviewEvidence({ budgetMs: 60_000 })],
+            ['Sure review answers', () => answerSureOvernight({ limit: 250, scan: 400, budgetMs: 90_000 })],
             ['Writing credits from Genius', () => fillCreditsFromGenius({ budgetMs: 20_000 })],
             ['Samples and interpolations from Genius', () => fillSongLinks({ budgetMs: 15_000 })],
             ['Labels and barcodes from Deezer', () => fillAlbumsFromDeezer({ budgetMs: 15_000 })],

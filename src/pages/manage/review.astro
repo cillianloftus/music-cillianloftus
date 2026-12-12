@@ -19,6 +19,7 @@ import { checkProgress, unofficialGroups } from '../../lib/official';
 import { env } from 'cloudflare:workers';
 import ReviewNarrow from '../../components/ReviewNarrow.astro';
 import ReviewPair from '../../components/ReviewPair.astro';
+import { OVERNIGHT_KEY, type Overnight } from '../../lib/review-auto';
 import { compareAll } from '../../lib/review-compare';
 
 const PAGE = 25;
@@ -128,6 +129,15 @@ const unofficial = showUnofficial
     })()
   : null;
 
+// What the overnight pass answered (review-auto.ts), kept a week.
+const overnight = (await env.CACHE.get<Overnight>(OVERNIGHT_KEY, 'json').catch(() => null)) ?? null;
+const OVERNIGHT_SAID: Record<string, string> = { same: 'Merged', same_identical: 'Made one', link_work: 'Linked as versions', dismiss: 'Kept apart' };
+const OVERNIGHT_TALLY = (answered: Overnight['answered']) =>
+  [...answered.reduce((m, x) => m.set(x.intent, (m.get(x.intent) ?? 0) + 1), new Map<string, number>())]
+    .map(([intent, n]) => `${(OVERNIGHT_SAID[intent] ?? intent).toLowerCase()} ${n}`)
+    .join(' · ')
+    .replace(/^./, (c) => c.toUpperCase());
+
 const done = params.get('done');
 const MESSAGES: Record<string, string> = {
   dismiss: 'Noted. It will not come up again.',
@@ -210,6 +220,26 @@ const SOURCES: Record<string, string> = {
             </a>
           )}
         </nav>
+      )
+    }
+
+    {
+      overnight && overnight.answered.length > 0 && (
+        <details class="overnight">
+          <summary>
+            Overnight: {overnight.answered.length} sure {overnight.answered.length === 1 ? 'one' : 'ones'} answered
+            <span class="muted small"> · {new Date(overnight.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>
+          </summary>
+          <p class="muted small">{OVERNIGHT_TALLY(overnight.answered)}</p>
+          <ol role="list" class="overnight-list">
+            {overnight.answered.slice(0, 120).map((x) => (
+              <li>
+                <span class:list={['said', `said--${x.intent}`]}>{OVERNIGHT_SAID[x.intent] ?? x.intent}</span>
+                <span class="what">{x.title}</span>
+              </li>
+            ))}
+          </ol>
+        </details>
       )
     }
 
@@ -297,7 +327,7 @@ const SOURCES: Record<string, string> = {
               const compared = comparisons.get(a.id);
               if (compared) return <ReviewPair anomaly={a} comparison={compared} question={KINDS[a.kind].question ?? ''} artist={artist} q={q} />;
               return (
-                <li class="item" id={`a-${a.id}`}>
+                <li class="item" id={`a-${a.id}`} data-title={shown[0]?.title}>
                   {isPair(a) && (
                     <p class="question">
                       {KINDS[a.kind].question}
@@ -346,9 +376,18 @@ const SOURCES: Record<string, string> = {
                       ),
                     )}
                   </div>
+                  {a.kind === 'missing_cover_art' && (
+                    <div class="cover-picks" data-cover-picks={a.id}>
+                      <p class="muted small" data-cover-status>
+                        Looking in five places…
+                      </p>
+                      <div class="tiles" data-cover-tiles />
+                    </div>
+                  )}
                   <form method="post" action="/api/write/review" class="actions" data-row>
                     <input type="hidden" name="id" value={a.id} />
                     <input type="hidden" name="kind" value={kind} />
+                    {a.kind === 'missing_cover_art' && <input type="hidden" name="source" value="" />}
                     {artist && <input type="hidden" name="artist" value={artist} />}
                     {q && <input type="hidden" name="q" value={q} />}
                     {a.kind === 'version_of_recording' ? (
@@ -890,6 +929,73 @@ const SOURCES: Record<string, string> = {
       transform: scale(0.94);
       opacity: 0;
     }
+  }
+
+  .overnight summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .overnight-list {
+    display: grid;
+    gap: var(--space-1);
+    max-height: 18rem;
+    margin-top: var(--space-2);
+    overflow-y: auto;
+    font-size: var(--step--1);
+  }
+
+  .overnight-list li {
+    display: grid;
+    grid-template-columns: 8.5rem minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  .overnight-list .said--dismiss {
+    color: var(--danger);
+  }
+
+  .overnight-list .said:not(.said--dismiss) {
+    color: var(--score-high, #4caf50);
+  }
+
+  .cover-picks {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+    gap: var(--space-3);
+  }
+
+  .tiles :global(button) {
+    display: grid;
+    gap: var(--space-1);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--step--1);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .tiles :global(img) {
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: var(--radius-s);
+    object-fit: cover;
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    transition: outline-color 120ms ease;
+  }
+
+  .tiles :global(button:hover img),
+  .tiles :global(button:focus-visible img) {
+    outline-color: var(--accent);
   }
 
   .today summary {

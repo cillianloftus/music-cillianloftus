@@ -36,6 +36,7 @@ const SAID: Record<string, string> = {
   dismiss: 'Kept apart',
   skip: 'Skipped',
   refetch_art: 'Looked again',
+  pick_cover: 'Cover kept',
 };
 
 /** A word now and then, as the count goes up. */
@@ -582,8 +583,54 @@ export function wireReview(): void {
     put(reasons, li);
   };
 
+  // Covers to choose from, for an album with none: each source's, a tap to keep one.
+  async function coverPicks(card: HTMLElement, box: HTMLElement): Promise<void> {
+    const status = box.querySelector<HTMLElement>('[data-cover-status]')!;
+    const tiles = box.querySelector<HTMLElement>('[data-cover-tiles]')!;
+    const form = card.querySelector<HTMLFormElement>('[data-row]');
+    let options: { source: string; name: string; preview: string }[] = [];
+    try {
+      const res = await fetch(`/api/write/review-covers?anomaly=${encodeURIComponent(box.dataset.coverPicks!)}`);
+      options = res.ok ? ((await res.json()) as { options: typeof options }).options : [];
+    } catch {
+      options = [];
+    }
+    status.textContent = options.length
+      ? `${options.length} ${options.length === 1 ? 'cover' : 'covers'} found. Tap the right one to keep it.`
+      : 'None of Cover Art Archive, Apple Music, Spotify, Deezer or Genius has one.';
+    for (const o of options) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      const img = document.createElement('img');
+      img.src = o.preview;
+      img.alt = `${o.name}’s cover`;
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      const name = document.createElement('span');
+      name.textContent = o.name;
+      put(button, img, name);
+      // Sizes known once loaded: a small one is worth knowing about.
+      img.addEventListener('load', () => {
+        if (img.naturalWidth && img.naturalWidth < 300) name.textContent = `${o.name} · small`;
+      });
+      button.addEventListener('click', () => {
+        if (!form) return;
+        form.querySelector<HTMLInputElement>('input[name="source"]')!.value = o.source;
+        answer(form, 'pick_cover');
+      });
+      put(tiles, button);
+    }
+  }
+
   async function enrich(card: HTMLElement): Promise<void> {
-    if (enriched.has(card) || !card.matches('[data-pair]')) return;
+    if (enriched.has(card)) return;
+    const picks = card.querySelector<HTMLElement>('[data-cover-picks]');
+    if (picks) {
+      enriched.add(card);
+      await coverPicks(card, picks);
+      return;
+    }
+    if (!card.matches('[data-pair]')) return;
     enriched.add(card);
     const sides = [...card.querySelectorAll<HTMLElement>('[data-side]')];
     if (sides.length !== 2) return;
