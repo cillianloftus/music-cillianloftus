@@ -124,7 +124,7 @@ const pages = set.total > FEWEST;
       for (let at = 0; at < rows.length; at += size) {
         const list = first.cloneNode(false) as HTMLElement;
         list.setAttribute('start', String(at + 1));
-        for (const row of rows.slice(at, at + size)) list.append(row);
+        for (const row of rows.slice(at, at + size)) list.appendChild(row);
         lists.push(list);
       }
       strip.replaceChildren(...lists);

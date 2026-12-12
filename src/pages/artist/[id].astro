@@ -167,10 +167,11 @@ const linked = new Set(about.sameAs.map((m) => fold(m.name)));
 const uses = new Map<string, number>();
 for (const u of about.nameUses) uses.set(fold(u.name), (uses.get(fold(u.name)) ?? 0) + u.n);
 const KIND_RANK: Record<string, number> = { performance: 1, legal: 2, alias: 3, search: 4 };
-const knownAs: { name: string; id?: string }[] = [
+const ranked: { name: string; id?: string; rank: number }[] = [
   ...about.sameAs.map((m) => ({ name: m.name, id: m.id, rank: 0 })),
   ...otherNames.filter((a) => !linked.has(fold(a.name))).map((a) => ({ name: a.name, rank: KIND_RANK[a.kind] ?? 4 })),
-]
+];
+const knownAs: { name: string; id?: string }[] = ranked
   .sort((a, b) => (uses.get(fold(b.name)) ?? 0) - (uses.get(fold(a.name)) ?? 0) || a.rank - b.rank)
   .map(({ name, id }) => (id ? { name, id } : { name }));
 const whoFacts = { words, born, age, died, area: about.area, memberOf: about.memberOf, knownAs };

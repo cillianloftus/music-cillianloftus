@@ -18,6 +18,8 @@ import UnofficialList from '../../components/UnofficialList.astro';
 import { checkProgress, unofficialGroups } from '../../lib/official';
 import { env } from 'cloudflare:workers';
 import ReviewNarrow from '../../components/ReviewNarrow.astro';
+import ReviewPair from '../../components/ReviewPair.astro';
+import { compareAll } from '../../lib/review-compare';
 
 const PAGE = 25;
 /** The order they are offered in: the quick, important ones first. */
@@ -101,8 +103,9 @@ const link = (over: Record<string, string | null>) => {
   for (const [k, v] of Object.entries(all)) if (v) next.set(k, v);
   return `/manage/review?${next}`;
 };
-const [entities, gaps, matching] = await Promise.all([
+const [entities, comparisons, gaps, matching] = await Promise.all([
   reviewEntities(items),
+  compareAll(items.filter((a) => a.entity_b !== null)),
   // Kept per state of the library (and ratings, which order it): the
   // writer list alone checks every track, 112,000 rows.
   byLibrary('gaps:v1', Astro.locals.user?.id ?? null, missingInfo),
@@ -271,6 +274,8 @@ const SOURCES: Record<string, string> = {
               // Fact rows where the two disagree are marked.
               const differs = (label: string) =>
                 pair ? shown[0]!.facts.find((f) => f.label === label)?.value !== shown[1]!.facts.find((f) => f.label === label)?.value : false;
+              const compared = comparisons.get(a.id);
+              if (compared) return <ReviewPair anomaly={a} comparison={compared} question={KINDS[a.kind].question ?? ''} artist={artist} q={q} />;
               return (
                 <li class="item" id={`a-${a.id}`}>
                   {isPair(a) && (

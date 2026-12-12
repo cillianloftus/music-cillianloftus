@@ -327,14 +327,14 @@ const creditEdits = byHand ? await editsOf(entity, id) : new Map<string, boolean
               pick.className = 'chip-button';
               const name = document.createElement('strong');
               name.textContent = c.name;
-              pick.append(name);
+              pick.appendChild(name);
               if (c.about) {
                 const about = document.createElement('span');
                 about.textContent = c.about;
-                pick.append(about);
+                pick.appendChild(about);
               }
               pick.addEventListener('click', () => void send(c.id));
-              choose.append(pick);
+              choose.appendChild(pick);
             }
             choose.hidden = false;
             choose.querySelector('button')?.focus();
