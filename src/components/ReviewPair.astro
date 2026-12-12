@@ -101,14 +101,17 @@ const sides = [
 ];
 ---
 
-<li class="item pair" id={`a-${a.id}`} data-pair data-title={c.a.title} data-verdict={c.verdict}>
+<li class="item pair" id={`a-${a.id}`} data-pair data-title={c.a.title} data-verdict={c.verdict} data-sure={c.sure && suggested ? suggested : undefined}>
   <header class="top">
     <p class="question">
       {question}
       {a.skipped_at && <span class="skipped">skipped before</span>}
     </p>
     <p class:list={['verdict', `v-${c.verdict}`]}>
-      <span class="says">{says}</span>
+      <span class="says">
+        {says}
+        {c.sure && suggested && <span class="sure">sure</span>}
+      </span>
       <span class="tally">
         {differing === 0 ? 'Nothing that tells them apart' : `${differing} ${differing === 1 ? 'thing differs' : 'things differ'}`}
       </span>
@@ -279,6 +282,16 @@ const sides = [
 
   .says {
     font-weight: 700;
+  }
+
+  .sure {
+    margin-left: var(--space-2);
+    padding: 0 var(--space-2);
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    font-size: 0.8em;
+    font-weight: 600;
+    vertical-align: 0.1em;
   }
 
   .tally {

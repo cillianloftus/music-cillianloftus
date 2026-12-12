@@ -55,6 +55,8 @@ export interface TrackRow {
 
 export interface Comparison {
   verdict: Verdict;
+  /** The evidence leaves no real doubt: safe to answer with the rest of the sure ones. */
+  sure: boolean;
   reasons: Reason[];
   a: Side;
   b: Side;
@@ -130,7 +132,14 @@ export interface AlbumFacts {
   tracks: TrackFact[];
 }
 
-export function albumVerdict(a: AlbumFacts, b: AlbumFacts, rows: TrackRow[]): { verdict: Verdict; reasons: Reason[] } {
+/** A verdict, whether it is sure, and why. */
+export interface Weighed {
+  verdict: Verdict;
+  sure: boolean;
+  reasons: Reason[];
+}
+
+export function albumVerdict(a: AlbumFacts, b: AlbumFacts, rows: TrackRow[]): Weighed {
   const reasons: Reason[] = [];
   const shared = rows.filter((r) => r.match && r.match !== 'version').length;
   const versions = rows.filter((r) => r.match === 'version').length;
@@ -152,24 +161,26 @@ export function albumVerdict(a: AlbumFacts, b: AlbumFacts, rows: TrackRow[]): { 
 
   if (nA === 0 || nB === 0) {
     reasons.push({ text: nA === 0 && nB === 0 ? 'Neither has a tracklist' : 'One has no tracklist', sign: 'differs' });
-    return { verdict: sharedBarcode ? 'identical' : 'unsure', reasons };
+    return { verdict: sharedBarcode ? 'identical' : 'unsure', sure: false, reasons };
   }
   if (shared === nA && shared === nB) {
     reasons.push({ text: shared === 1 ? 'The same song' : `The same ${shared} songs${inOrder ? ', in the same order' : ', in another order'}`, sign: 'same' });
     if (totalA && totalB) reasons.push({ text: gap <= 5000 ? 'Running times match' : `Running times ${seconds(gap)} s apart`, sign: gap <= 5000 ? 'same' : 'differs' });
     if (a.type && b.type && a.type !== b.type) reasons.push({ text: `Filed as ${a.type} and ${b.type}`, sign: 'differs' });
-    return { verdict: artistsMeet || !a.artists.length || !b.artists.length ? 'identical' : 'unsure', reasons };
+    // Folding into one edition is sure only on a shared barcode: two countries' issues may differ in cover alone.
+    const one = artistsMeet || !a.artists.length || !b.artists.length;
+    return { verdict: one ? 'identical' : 'unsure', sure: one && Boolean(sharedBarcode), reasons };
   }
   if (shared === fewer) {
     const [small, big] = nA <= nB ? ['A', 'B'] : ['B', 'A'];
-    reasons.push({ text: `All ${plural(fewer, 'song')} of ${small} are on ${big}, which has ${plural(Math.max(nA, nB) - fewer, 'more')}`, sign: 'same' });
-    return { verdict: artistsMeet ? 'edition' : 'unsure', reasons };
+    reasons.push({ text: `All ${plural(fewer, 'song')} of ${small} are on ${big}, which has ${Math.max(nA, nB) - fewer} more`, sign: 'same' });
+    return { verdict: artistsMeet ? 'edition' : 'unsure', sure: artistsMeet && fewer >= 4 && inOrder, reasons };
   }
   const share = shared / fewer;
   reasons.push({ text: `${shared} of ${plural(fewer, 'song')} shared${versions ? `, ${plural(versions, 'other version')}` : ''}`, sign: share >= 0.7 ? 'same' : 'differs' });
-  if (share >= 0.7) return { verdict: artistsMeet ? 'edition' : 'unsure', reasons };
-  if (share < 0.3 && !sharedBarcode) return { verdict: 'different', reasons };
-  return { verdict: 'unsure', reasons };
+  if (share >= 0.7) return { verdict: artistsMeet ? 'edition' : 'unsure', sure: false, reasons };
+  if (share < 0.3 && !sharedBarcode) return { verdict: 'different', sure: shared === 0 && versions === 0, reasons };
+  return { verdict: 'unsure', sure: false, reasons };
 }
 
 export interface SongFacts {
@@ -187,7 +198,7 @@ export interface SongFacts {
  * Two songs: one record entered twice, another version of one song (a
  * remix, a live take, an edit), or two songs that share a name.
  */
-export function songVerdict(a: SongFacts, b: SongFacts, { versionPair = false } = {}): { verdict: Verdict; reasons: Reason[] } {
+export function songVerdict(a: SongFacts, b: SongFacts, { versionPair = false } = {}): Weighed {
   const reasons: Reason[] = [];
   const sameIsrc = a.isrc !== null && a.isrc === b.isrc;
   if (sameIsrc) reasons.push({ text: `Same ISRC (${a.isrc}): the same recording`, sign: 'same' });
@@ -223,18 +234,19 @@ export function songVerdict(a: SongFacts, b: SongFacts, { versionPair = false } 
     reasons.push({ text: writersMeet ? 'Writers in common' : 'No writer in common', sign: writersMeet ? 'same' : 'differs' });
   }
 
-  if (sameIsrc) return { verdict: 'identical', reasons };
+  const strangers = !artistsMeet && !sameWork && !writersMeet && a.writers.length > 0 && b.writers.length > 0;
+  if (sameIsrc) return { verdict: 'identical', sure: !versionPair && (gap === null || gap <= 2000), reasons };
   if (versionPair) {
     // Is the second another take of the first, or a different song with a like name?
-    if (sameWork || writersMeet || (sameStem && artistsMeet)) return { verdict: 'version', reasons };
-    if (a.writers.length && b.writers.length && !writersMeet && !artistsMeet) return { verdict: 'different', reasons };
-    return { verdict: 'unsure', reasons };
+    if (sameWork || writersMeet || (sameStem && artistsMeet)) return { verdict: 'version', sure: sameWork || (sameStem && artistsMeet && writersMeet), reasons };
+    if (a.writers.length && b.writers.length && !writersMeet && !artistsMeet) return { verdict: 'different', sure: strangers, reasons };
+    return { verdict: 'unsure', sure: false, reasons };
   }
-  if (vA !== vB || (a.is_live !== null && b.is_live !== null && a.is_live !== b.is_live)) return { verdict: 'version', reasons };
-  if (sameStem && (artistsMeet || sameWork) && gap !== null && gap <= 3000) return { verdict: 'identical', reasons };
-  if (!artistsMeet && !sameWork && !writersMeet) return { verdict: 'different', reasons };
-  if (sameStem && gap !== null && gap > 15000) return { verdict: 'version', reasons };
-  return { verdict: 'unsure', reasons };
+  if (vA !== vB || (a.is_live !== null && b.is_live !== null && a.is_live !== b.is_live)) return { verdict: 'version', sure: false, reasons };
+  if (sameStem && (artistsMeet || sameWork) && gap !== null && gap <= 3000) return { verdict: 'identical', sure: false, reasons };
+  if (!artistsMeet && !sameWork && !writersMeet) return { verdict: 'different', sure: strangers, reasons };
+  if (sameStem && gap !== null && gap > 15000) return { verdict: 'version', sure: false, reasons };
+  return { verdict: 'unsure', sure: false, reasons };
 }
 
 export interface ArtistFacts {
@@ -246,7 +258,7 @@ export interface ArtistFacts {
   genres: string[];
 }
 
-export function artistVerdict(a: ArtistFacts, b: ArtistFacts): { verdict: Verdict; reasons: Reason[] } {
+export function artistVerdict(a: ArtistFacts, b: ArtistFacts): Weighed {
   const reasons: Reason[] = [];
   if (a.mbid && b.mbid) reasons.push({ text: 'MusicBrainz lists them as two artists', sign: 'differs' });
   if (a.disambiguation && b.disambiguation && normaliseName(a.disambiguation) !== normaliseName(b.disambiguation)) {
@@ -264,10 +276,11 @@ export function artistVerdict(a: ArtistFacts, b: ArtistFacts): { verdict: Verdic
 
   const against = reasons.filter((r) => r.sign === 'differs').length;
   const forIt = reasons.filter((r) => r.sign === 'same').length;
-  if (a.mbid && b.mbid && together.length < 2) return { verdict: 'different', reasons };
-  if (together.length >= 2 && against <= 1) return { verdict: 'identical', reasons };
-  if (against >= 2 && forIt === 0) return { verdict: 'different', reasons };
-  return { verdict: 'unsure', reasons };
+  const described = Boolean(a.disambiguation && b.disambiguation && normaliseName(a.disambiguation) !== normaliseName(b.disambiguation));
+  if (a.mbid && b.mbid && together.length < 2) return { verdict: 'different', sure: described && together.length === 0, reasons };
+  if (together.length >= 2 && against <= 1) return { verdict: 'identical', sure: false, reasons };
+  if (against >= 2 && forIt === 0) return { verdict: 'different', sure: false, reasons };
+  return { verdict: 'unsure', sure: false, reasons };
 }
 
 // ---------------------------------------------------------------------------
@@ -406,7 +419,7 @@ export async function compareAll(anomalies: Anomaly[]): Promise<Map<string, Comp
       });
       const [fa, fb] = [facts(ra, idA), facts(rb, idB)];
       const aligned = alignTracks(fa.tracks, fb.tracks);
-      const { verdict, reasons } = albumVerdict(fa, fb, aligned);
+      const { verdict, sure, reasons } = albumVerdict(fa, fb, aligned);
       const total = (f: AlbumFacts) => formatDuration(f.tracks.reduce((s, t) => s + (t.length_ms ?? 0), 0) || null) ?? '';
       const eds = (id: string) =>
         (editions.get(id) ?? [])
@@ -415,6 +428,7 @@ export async function compareAll(anomalies: Anomaly[]): Promise<Map<string, Comp
       const labels = (id: string) => [...new Set((editions.get(id) ?? []).map((e) => text(e.label)).filter(Boolean))].join(', ');
       out.set(pair.id, {
         verdict,
+        sure,
         reasons,
         a: side(ra, `/album/${idA}`, (ra.art as string | null) ?? null, 'cover'),
         b: side(rb, `/album/${idB}`, (rb.art as string | null) ?? null, 'cover'),
@@ -446,7 +460,7 @@ export async function compareAll(anomalies: Anomaly[]): Promise<Map<string, Comp
         is_live: (r.is_live as number | null) ?? null,
         writers: list(r.writers),
       });
-      const { verdict, reasons } = songVerdict(facts(ra), facts(rb), { versionPair: pair.kind === 'version_of_recording' });
+      const { verdict, sure, reasons } = songVerdict(facts(ra), facts(rb), { versionPair: pair.kind === 'version_of_recording' });
       const albums = (id: string) => songAlbums.get(id) ?? [];
       const on = (id: string) =>
         albums(id)
@@ -457,6 +471,7 @@ export async function compareAll(anomalies: Anomaly[]): Promise<Map<string, Comp
       const cover = (id: string) => (albums(id).find((g) => g.art_key)?.art_key as string | undefined) ?? null;
       out.set(pair.id, {
         verdict,
+        sure,
         reasons,
         a: side(ra, `/track/${idA}`, cover(idA), 'cover'),
         b: side(rb, `/track/${idB}`, cover(idB), 'cover'),
@@ -489,7 +504,7 @@ export async function compareAll(anomalies: Anomaly[]): Promise<Map<string, Comp
         collaborators: list(r.collaborators),
         genres: list(r.genres),
       });
-      const { verdict, reasons } = artistVerdict(facts(ra), facts(rb));
+      const { verdict, sure, reasons } = artistVerdict(facts(ra), facts(rb));
       const albumsOf = (id: string) => {
         const all = artistAlbums.get(id) ?? [];
         const shown = all.slice(-6).map((g) => `${g.title}${g.year ? ` (${g.year})` : ''}`);
@@ -504,6 +519,7 @@ export async function compareAll(anomalies: Anomaly[]): Promise<Map<string, Comp
           .join(', ');
       out.set(pair.id, {
         verdict,
+        sure,
         reasons,
         a: side(ra, `/artist/${idA}`, (ra.art as string | null) ?? null, 'picture'),
         b: side(rb, `/artist/${idB}`, (rb.art as string | null) ?? null, 'picture'),

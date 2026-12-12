@@ -259,6 +259,10 @@ const SOURCES: Record<string, string> = {
                 <span data-progress-bar></span>
               </span>
               <p class="keys muted small">Keys: 1, 2, 3 answer · S skips · A and B play</p>
+              <p class="sure-all" data-sure-all hidden>
+                <button class="button button--primary" type="button">Answer the <span data-sure-n class="tabular"></span> sure ones</button>
+                <span class="muted small">Each takes its suggestion: one barcode, one ISRC, or nothing in common. Look over the rest yourself.</span>
+              </p>
             </div>
           )}
 
@@ -569,6 +573,32 @@ const SOURCES: Record<string, string> = {
       if (list && list.children.length === 0) location.reload();
     }
   };
+
+  // Every sure card on the page answered with its suggestion, one after another, as if by hand.
+  const sureAll = document.querySelector<HTMLElement>('[data-sure-all]');
+  const sureCards = () => [...(list?.querySelectorAll<HTMLElement>(':scope > li[data-sure]') ?? [])];
+  const showSure = () => {
+    if (!sureAll) return;
+    const n = sureCards().length;
+    sureAll.hidden = n === 0;
+    sureAll.querySelector('[data-sure-n]')!.textContent = String(n);
+  };
+  showSure();
+  let answering = false;
+  sureAll?.querySelector('button')?.addEventListener('click', async () => {
+    if (answering) return;
+    answering = true;
+    const button = sureAll.querySelector('button')!;
+    button.disabled = true;
+    for (const card of sureCards()) {
+      const form = card.querySelector<HTMLFormElement>('[data-row]');
+      if (form && card.isConnected) await answer(form, card.dataset.sure!);
+    }
+    button.disabled = false;
+    answering = false;
+    showSure();
+  });
+  new MutationObserver(showSure).observe(list ?? document.body, { childList: true });
 
   // One listener for every card, those loaded later too.
   list?.addEventListener('submit', (event) => {
@@ -883,6 +913,13 @@ const SOURCES: Record<string, string> = {
 
   .keys {
     display: none;
+  }
+
+  .sure-all {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
   }
 
   @media (hover: hover) and (pointer: fine) {

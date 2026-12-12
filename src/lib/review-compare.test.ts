@@ -58,10 +58,10 @@ describe('alignTracks', () => {
 describe('albumVerdict', () => {
   const three = [track('1', 'A', 100_000), track('2', 'B', 100_000), track('3', 'C', 100_000)];
 
-  it('the same songs in the same order are one release', () => {
+  it('the same songs in the same order are one release, sure only on one barcode', () => {
     const b = three.map((t) => ({ ...t, recording_id: `${t.recording_id}-b` }));
-    const { verdict } = albumVerdict(album(three), album(b), alignTracks(three, b));
-    expect(verdict).toBe('identical');
+    expect(albumVerdict(album(three), album(b), alignTracks(three, b))).toMatchObject({ verdict: 'identical', sure: false });
+    expect(albumVerdict(album(three, { barcodes: ['123'] }), album(b, { barcodes: ['123'] }), alignTracks(three, b))).toMatchObject({ verdict: 'identical', sure: true });
   });
 
   it('every song of the smaller on the bigger is an edition', () => {
@@ -73,7 +73,7 @@ describe('albumVerdict', () => {
 
   it('little in common is two albums', () => {
     const b = [track('1', 'X', 100_000), track('2', 'Y', 100_000), track('3', 'Z', 100_000), track('4', 'W', 100_000)];
-    expect(albumVerdict(album(three), album(b), alignTracks(three, b)).verdict).toBe('different');
+    expect(albumVerdict(album(three), album(b), alignTracks(three, b))).toMatchObject({ verdict: 'different', sure: true });
   });
 
   it('a remix single beside the original is two', () => {
@@ -85,8 +85,13 @@ describe('albumVerdict', () => {
 });
 
 describe('songVerdict', () => {
-  it('the same ISRC is one recording', () => {
-    expect(songVerdict(song({ isrc: 'X1' }), song({ isrc: 'X1', length_ms: 230_000 })).verdict).toBe('identical');
+  it('the same ISRC is one recording, sure when the lengths agree', () => {
+    expect(songVerdict(song({ isrc: 'X1' }), song({ isrc: 'X1', length_ms: 230_000 }))).toMatchObject({ verdict: 'identical', sure: false });
+    expect(songVerdict(song({ isrc: 'X1' }), song({ isrc: 'X1', length_ms: 201_000 }))).toMatchObject({ verdict: 'identical', sure: true });
+  });
+
+  it('a title, artist and length alone are never sure', () => {
+    expect(songVerdict(song(), song({ length_ms: 200_500 })).sure).toBe(false);
   });
 
   it('same title, artist and length is one recording', () => {
@@ -98,7 +103,7 @@ describe('songVerdict', () => {
   });
 
   it('two songs that share only a name are different', () => {
-    expect(songVerdict(song({ writers: ['A'] }), song({ artists: ['Someone Else'], writers: ['B'], length_ms: 300_000 })).verdict).toBe('different');
+    expect(songVerdict(song({ writers: ['A'] }), song({ artists: ['Someone Else'], writers: ['B'], length_ms: 300_000 }))).toMatchObject({ verdict: 'different', sure: true });
   });
 
   it('in a version pair, the version word counts for it', () => {
@@ -117,6 +122,8 @@ describe('artistVerdict', () => {
       { ...artist, mbid: 'b', area: 'South Korea', disambiguation: 'Korean singer' },
     );
     expect(verdict).toBe('different');
+    expect(artistVerdict({ ...artist, mbid: 'a', disambiguation: 'rapper' }, { ...artist, mbid: 'b', disambiguation: 'DJ' }).sure).toBe(true);
+    expect(artistVerdict({ ...artist, mbid: 'a' }, { ...artist, mbid: 'b' }).sure).toBe(false);
   });
 
   it('sharing collaborators points to one', () => {
