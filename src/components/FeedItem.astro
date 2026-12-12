@@ -1,16 +1,20 @@
 ---
 /**
  * One thing in the front page's endless feed (home-feed.ts): an album off
- * the shelves as a big cover, a song as a wide card, an artist or genre's
- * spotlight, or a finding. Signed in, albums and songs carry Play.
+ * the shelves as a big cover, an album rated song by song as bars, a song
+ * as a wide card, a themed top five, a year in the library, an artist's
+ * covers together, an artist or genre's spotlight, or a finding. Signed
+ * in, albums and songs carry Play.
  */
 import CoverArt from './CoverArt.astro';
 import CreditLine from './CreditLine.astro';
 import Findings from './Findings.astro';
+import MediaRow from './MediaRow.astro';
+import RowList from './RowList.astro';
 import Score from './Score.astro';
 import SpotlightCard from './SpotlightCard.astro';
 import { yearOf } from '../lib/dates';
-import { scoreTone, typeLabel } from '../lib/format';
+import { scoreHue, scoreTone, typeLabel } from '../lib/format';
 import type { ReleaseGroupSummary } from '../lib/catalogue';
 import type { FeedItem } from '../lib/home-feed';
 
@@ -25,6 +29,15 @@ interface Props {
 const { item, albums, overall, canPlay } = Astro.props;
 const album = item.kind === 'album' ? albums.get(item.albumId) : item.kind === 'song' && item.fact.albumId ? albums.get(item.fact.albumId) : undefined;
 const PLAY = 'M8 5.5v13l11-6.5z';
+const art = (albumId: string | null) => (albumId ? (albums.get(albumId)?.art_key ?? null) : null);
+const by = (credits: { name: string; role: string }[]) =>
+  credits
+    .filter((c) => c.role === 'primary')
+    .map((c) => c.name)
+    .join(', ');
+const r = Math.round;
+// An album rated song by song: its best and lowest.
+const ends = item.kind === 'strip' ? [...item.songs].sort((a, b) => b.score - a.score) : [];
 ---
 
 {
@@ -101,6 +114,110 @@ const PLAY = 'M8 5.5v13l11-6.5z';
         )}
       </div>
     </article>
+  ) : item.kind === 'list' ? (
+    <section class="feed-card feed-list" aria-label={item.title}>
+      <p class="why">Top five</p>
+      <h3>{item.href ? <a href={item.href}>{item.title}</a> : item.title}</h3>
+      <p class="note-line">{item.note}</p>
+      <RowList ordered>
+        {item.songs.map((s, i) => (
+          <MediaRow href={`/track/${s.id}`} title={s.title} artKey={art(s.albumId)} artTitle={s.albumTitle ?? s.title} rank={i + 1} score={{ quality: s.score, personal: null }} scoreSize="s">
+            <span>{[by(s.credits), s.albumTitle].filter(Boolean).join(' · ')}</span>
+          </MediaRow>
+        ))}
+      </RowList>
+    </section>
+  ) : item.kind === 'strip' ? (
+    <article class="feed-card feed-strip link-host">
+      <div class="strip-head">
+        <span class="thumb small">
+          <CoverArt artKey={art(item.albumId)} title={item.title} sizes="4rem" />
+        </span>
+        <div class="body">
+          <p class="why">Song by song</p>
+          <h3>
+            <a class="link-whole" href={`/album/${item.albumId}`}>
+              {item.title}
+            </a>
+          </h3>
+          <p class="by">{item.by}</p>
+        </div>
+        <Score quality={item.average} personal={null} size="m" />
+      </div>
+      <ol class="strip-bars" role="list" aria-label="Each song's score, in track order">
+        {item.songs.map((s) => (
+          <li style={`--v: ${Math.max(0.06, s.score / 100)}; --h: ${scoreHue(s.score)}`} title={`${s.position}. ${s.title}: ${r(s.score)}`}>
+            <span class="visually-hidden">
+              {s.position}. {s.title}: {r(s.score)}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p class="strip-nums" aria-hidden="true">
+        {item.songs.map((s) => (
+          <span>{s.position}</span>
+        ))}
+      </p>
+      <p class="best">
+        Best <a href={`/track/${ends[0]!.id}`}>{ends[0]!.title}</a> <b class="tabular">{r(ends[0]!.score)}</b>
+        {' · '}
+        Lowest <a href={`/track/${ends.at(-1)!.id}`}>{ends.at(-1)!.title}</a> <b class="tabular">{r(ends.at(-1)!.score)}</b>
+      </p>
+    </article>
+  ) : item.kind === 'year' ? (
+    <article class="feed-card feed-year link-host">
+      <div class="year-covers" aria-hidden="true" style={`--n: ${Math.max(1, item.albumIds.length)}`}>
+        {item.albumIds.map((id) => (
+          <span>
+            <CoverArt artKey={art(id)} title={albums.get(id)?.title ?? item.year} sizes="6rem" />
+          </span>
+        ))}
+      </div>
+      <p class="why">A year in your library</p>
+      <h3 class="year-num tabular">
+        <a class="link-whole" href={`/year/${item.year}`}>
+          {item.year}
+        </a>
+      </h3>
+      <p class="by">
+        {item.rated} songs rated, averaging {r(item.average)}
+        {Math.abs(item.gap) >= 2 && `, ${Math.abs(item.gap)} ${item.gap > 0 ? 'above' : 'below'} your usual`}
+      </p>
+      <ol class="year-best" role="list">
+        {item.best.map((s) => (
+          <li>
+            <a href={`/track/${s.id}`}>{s.title}</a> <span class="muted">{by(s.credits)}</span>{' '}
+            <b class:list={['tabular', scoreTone(r(s.score)).className]} style={scoreTone(r(s.score)).style}>
+              {r(s.score)}
+            </b>
+          </li>
+        ))}
+      </ol>
+    </article>
+  ) : item.kind === 'mosaic' ? (
+    <article class="feed-card feed-mosaic link-host">
+      <div class:list={['mosaic', `n${Math.min(item.albumIds.length, 6)}`]}>
+        {item.albumIds.map((id) => (
+          <a href={`/album/${id}`} title={albums.get(id)?.title}>
+            <CoverArt artKey={art(id)} title={albums.get(id)?.title ?? item.name} sizes="8rem" />
+          </a>
+        ))}
+      </div>
+      <div class="mosaic-text">
+        <div class="body">
+          <p class="why">On your shelves</p>
+          <h3>
+            <a class="link-whole" href={`/artist/${item.artistId}`}>
+              {item.name}
+            </a>
+          </h3>
+          <p class="by">
+            {item.rated} songs rated across {item.albumIds.length === 6 ? 'six or more' : item.albumIds.length} records
+          </p>
+        </div>
+        <Score quality={item.average} personal={null} size="l" />
+      </div>
+    </article>
   ) : item.kind === 'spotlight' ? (
     <div class="feed-card feed-spot">
       <SpotlightCard spotlights={[item.spotlight]} overall={overall} />
@@ -115,6 +232,151 @@ const PLAY = 'M8 5.5v13l11-6.5z';
 <style>
   .feed-card {
     min-width: 0;
+  }
+
+
+  /* A themed top five. */
+  .feed-list,
+  .feed-strip,
+  .feed-year,
+  .feed-mosaic {
+    position: relative;
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l, var(--radius-m));
+    background: color-mix(in srgb, var(--surface-1) 85%, transparent);
+  }
+
+  .feed-list h3,
+  .feed-mosaic h3,
+  .feed-strip h3 {
+    font-size: var(--step-1);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+  }
+
+  .note-line {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+  }
+
+  .feed-list :global(.media-row:last-child) {
+    border-bottom: 0;
+  }
+
+  /* An album song by song: bars in track order, each its score's colour. */
+  .strip-head {
+    display: grid;
+    grid-template-columns: 4rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .thumb.small {
+    border-radius: var(--radius-s);
+  }
+
+  .strip-bars {
+    display: flex;
+    align-items: end;
+    gap: 3px;
+    height: 4.5rem;
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .strip-bars li {
+    flex: 1;
+    height: calc(var(--v) * 100%);
+    border-radius: 3px 3px 1px 1px;
+    background: oklch(var(--score-l) var(--score-c) var(--h));
+  }
+
+  .strip-nums {
+    display: flex;
+    gap: 3px;
+    color: var(--text-subtle);
+    font-size: 0.62rem;
+    text-align: center;
+  }
+
+  .strip-nums span {
+    flex: 1;
+  }
+
+  .feed-strip .best {
+    white-space: normal;
+  }
+
+  /* A year: its covers along the top, the year big. */
+  .year-covers {
+    display: grid;
+    grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+    gap: var(--space-1);
+    margin-bottom: var(--space-2);
+  }
+
+  .year-covers span {
+    overflow: hidden;
+    border-radius: var(--radius-s);
+  }
+
+  .year-num {
+    font-size: clamp(3rem, 2.4rem + 3vw, 4.5rem);
+    font-weight: 900;
+    letter-spacing: -0.05em;
+    line-height: 0.9;
+  }
+
+  .year-best {
+    display: grid;
+    gap: 2px;
+    margin: var(--space-2) 0 0;
+    padding-left: 1.2rem;
+    font-size: var(--step--1);
+  }
+
+  .year-best li {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .year-best a {
+    position: relative;
+    z-index: 1;
+    font-weight: 650;
+  }
+
+  /* An artist's covers together. */
+  .mosaic {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px;
+    overflow: hidden;
+    border-radius: var(--radius-m);
+  }
+
+  .mosaic.n4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mosaic a {
+    position: relative;
+    z-index: 1;
+    display: block;
+  }
+
+  .mosaic-text {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
   }
 
   .feed-spot {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TrackFact } from './discover';
-import { feedPage, shuffled } from './home-feed';
+import { coversWanted, feedPage, shuffled, themes } from './home-feed';
 
 function fact(i: number): TrackFact {
   return {
@@ -50,6 +50,34 @@ describe('feedPage', () => {
   it('moves on from page to page', () => {
     const albums = (p: number) => feedPage(facts, 'x', p).flatMap((i) => (i.kind === 'album' ? [i.albumId] : []));
     expect(albums(1)).not.toEqual(albums(0));
+  });
+});
+
+describe('variety', () => {
+  it('deals no themed list twice until they are all used', () => {
+    const lists = themes(facts).length;
+    const seen: string[] = [];
+    for (let page = 0; seen.length < lists && page < 30; page++) {
+      for (const item of feedPage(facts, 'v', page)) if (item.kind === 'list') seen.push(item.key);
+    }
+    expect(new Set(seen.slice(0, lists)).size).toBe(Math.min(lists, seen.length));
+  });
+
+  it('mixes the kinds differently from page to page', () => {
+    const shape = (p: number) => feedPage(facts, 'v', p).map((i) => i.kind).join();
+    expect(new Set([0, 1, 2, 3].map(shape)).size).toBeGreaterThan(1);
+  });
+
+  it('finds themes: years, genres, openers', () => {
+    const keys = themes(facts).map((t) => t.key);
+    expect(keys).toContain('year:2015');
+    expect(keys).toContain('genre:g0');
+    expect(keys).toContain('openers');
+  });
+
+  it('asks for every cover it shows, once', () => {
+    const ids = coversWanted(feedPage(facts, 'v', 0));
+    expect(new Set(ids).size).toBe(ids.length);
   });
 });
 

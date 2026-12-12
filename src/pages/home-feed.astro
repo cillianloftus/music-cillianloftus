@@ -9,7 +9,7 @@ import FeedItem from '../components/FeedItem.astro';
 import { ownerId } from '../lib/auth/user';
 import { releaseGroupsByIds } from '../lib/catalogue';
 import { libraryFacts, mean } from '../lib/discover';
-import { feedPage } from '../lib/home-feed';
+import { coversWanted, feedPage } from '../lib/home-feed';
 
 export const partial = true;
 
@@ -18,7 +18,7 @@ const seed = (Astro.url.searchParams.get('seed') ?? 'home').slice(0, 32);
 const page = Math.min(500, Math.max(0, Number.parseInt(Astro.url.searchParams.get('page') ?? '0', 10) || 0));
 const facts = viewerId ? await libraryFacts(viewerId) : [];
 const items = feedPage(facts, seed, page);
-const ids = [...new Set(items.flatMap((i) => (i.kind === 'album' ? [i.albumId] : i.kind === 'song' && i.fact.albumId ? [i.fact.albumId] : [])))];
+const ids = coversWanted(items);
 const albums = new Map((await releaseGroupsByIds(ids, viewerId)).map((a) => [a.id, a]));
 const overall = facts.length ? mean(facts.map((f) => f.score)) : 0;
 Astro.response.headers.set('cache-control', 'private, max-age=300');
