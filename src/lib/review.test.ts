@@ -235,6 +235,29 @@ describe('deciding', () => {
     expect((await openAnomalies('near_duplicate_recording')).length).toBe(0);
   });
 
+  it('merges the song’s other matching copies with it, so the next check does not ask again', async () => {
+    seedDuplicates();
+    insert(db, 'recording', [{ id: 'a2-dup2', title: 'Song A2', source: 'manual' }, { id: 'a2-long', title: 'Song A2', source: 'manual' }]);
+    insert(db, 'release_group', [{ id: 'rg-a-ep', title: 'A2 EP', type: 'ep', source: 'manual' }]);
+    insert(db, 'release', [{ id: 'r-ep', release_group_id: 'rg-a-ep', title: 'A2 EP', source: 'manual' }]);
+    insert(db, 'track', [
+      { id: 't-ep', release_id: 'r-ep', recording_id: 'a2-dup2', position: 1 },
+      { id: 't-ep2', release_id: 'r-ep', recording_id: 'a2-long', position: 2 },
+    ]);
+    insert(db, 'artist_credit', [credit('recording', 'a2-dup2', 'art-x'), credit('recording', 'a2-long', 'art-x'), credit('release_group', 'rg-a-ep', 'art-x')]);
+    db.exec(`UPDATE recording SET length_ms = 200000 WHERE id IN ('a2', 'a2-dup', 'a2-dup2'); UPDATE recording SET length_ms = 260000 WHERE id = 'a2-long'`);
+    await detectAnomalies();
+    const pair = (await openAnomalies('near_duplicate_recording')).find((a) => [a.entity_a, a.entity_b].includes('a2-dup'))!;
+    const also = await same(pair.id);
+    // One song left of the three that match; the long one is still asked about, now against it.
+    expect(db.prepare(`SELECT count(*) n FROM recording WHERE id IN ('a2', 'a2-dup', 'a2-dup2')`).get()).toEqual({ n: 1 });
+    expect(db.prepare(`SELECT count(*) n FROM recording WHERE id = 'a2-long'`).get()).toEqual({ n: 1 });
+    expect(also.length).toBeGreaterThan(0);
+    await detectAnomalies();
+    const left = await openAnomalies('near_duplicate_recording');
+    expect(left.every((a) => [a.entity_a, a.entity_b].includes('a2-long'))).toBe(true);
+  });
+
   it('merges every pair whose lengths match, and only those', async () => {
     seedDuplicates();
     db.exec(`UPDATE recording SET length_ms = 200000 WHERE id = 'a2'; UPDATE recording SET length_ms = 201500 WHERE id = 'a2-dup'`);

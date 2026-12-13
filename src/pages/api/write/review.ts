@@ -33,11 +33,11 @@ export const POST: APIRoute = async ({ request, redirect }) => {
         return back({ done: 'detect', raised: String(run.raised), cleared: String(run.cleared) });
       }
       case 'same':
-        await same(id);
-        return back({ done: 'merge' });
-      case 'same_identical':
-        await same(id, 'identical');
-        return back({ done: 'merge' });
+      case 'same_identical': {
+        // Other copies of the song merged with it answer their items too (review.ts, same).
+        const also = await same(id, intent === 'same_identical' ? 'identical' : 'edition');
+        return back(also.length ? { done: 'merge', also: also.join(',') } : { done: 'merge' });
+      }
       case 'skip':
         await skip(id);
         return back({ done: 'skip' });

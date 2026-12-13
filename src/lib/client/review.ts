@@ -19,7 +19,8 @@
 
 import { CHANNEL, startLocal, type LocalMessage } from './local-player';
 
-type Reply = { ok: boolean; error?: string; merged?: string; left?: string };
+/** also: other items the answer settled (the song's other copies, merged with it), comma-separated. */
+type Reply = { ok: boolean; error?: string; merged?: string; left?: string; also?: string };
 
 export async function postForm(form: HTMLFormElement, intent: string): Promise<Reply> {
   const body = new FormData(form);
@@ -269,6 +270,11 @@ export function wireReview(): void {
     }
     if (result.ok) {
       p.card.remove();
+      // Its other copies went with it: their cards too, so the same song is not asked again.
+      const also = (result.also ?? '').split(',').filter(Boolean);
+      for (const other of also) document.getElementById(`a-${other}`)?.remove();
+      if (also.length) say(`${p.logged.title}: ${also.length} more ${also.length === 1 ? 'copy' : 'copies'} merged with it.`);
+      markCurrent();
     } else {
       // Back it comes, at the top, with what went wrong.
       answered.delete(p.card.id);

@@ -57,24 +57,33 @@ const anchors = [4, 5, 7, 9, 10].map((n) => `${n} ${scoreWord(n * 10)}`).join(' 
   // Typing the score presses its button: "7" saves a 7. A "1" waits a
   // moment for a "0" to make 10. Not while typing in a field, and only
   // when the page has one scale, so a keystroke can't land on the wrong one.
-  const scales = document.querySelectorAll<HTMLFormElement>('[data-gut-scale]');
-  if (scales.length === 1) {
-    const scale = scales[0]!;
+  // The scale is looked up on each key, not once: Now playing swaps in the
+  // next song's (and its scale) without loading the page.
+  const only = () => {
+    const scales = document.querySelectorAll<HTMLFormElement>('[data-gut-scale]');
+    return scales.length === 1 ? scales[0]! : null;
+  };
+  if (only()) {
     let pending: ReturnType<typeof setTimeout> | undefined;
-    let sent = false;
-    // One score per page: keys after it are ignored while it saves.
+    // One score per scale: keys after it are ignored while it saves.
+    const sent = new WeakSet<HTMLFormElement>();
     const press = (n: number) => {
-      const button = scale.querySelector<HTMLButtonElement>(`button[value="${n}"]`);
-      if (!button || sent) return;
-      sent = true;
+      const scale = only();
+      const button = scale?.querySelector<HTMLButtonElement>(`button[value="${n}"]`);
+      if (!scale || !button || sent.has(scale)) return;
+      sent.add(scale);
       button.classList.add('pressed');
       scale.requestSubmit(button);
+      // Saved in place (Now playing), the same scale can take another score.
+      setTimeout(() => sent.delete(scale), 1500);
     };
     document.addEventListener('keydown', (event) => {
       if (!/^[0-9]$/.test(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
       if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')) return;
+      const scale = only();
+      if (!scale) return;
       event.preventDefault();
-      if (sent) return;
+      if (sent.has(scale)) return;
       if (pending) {
         // "1" then "0" is 10; "1" then anything else is the 1 it was.
         clearTimeout(pending);

@@ -341,11 +341,60 @@ export async function skip(id: string): Promise<void> {
 
 /** "Same": merges the pair, keeping whichever holds more (merge.ts, survivor). */
 /** Merges a pair judged the same. Albums: 'identical' folds their editions into one; 'edition' keeps both editions. */
-export async function same(id: string, how: 'edition' | 'identical' = 'edition'): Promise<void> {
+/**
+ * The two are one: merged. For a song entered more than twice ("Streamline"
+ * on three editions of one EP), its other copies that match the kept one
+ * as the bulk merge requires (same title, lengths within sameLengthMs) are
+ * merged with it too. Merging closed every pair naming the copy that went,
+ * so the third copy came back on the next check as a new pair with the
+ * kept one, again and again. Returns the other open items this answered
+ * (their cards go too).
+ */
+export async function same(id: string, how: 'edition' | 'identical' = 'edition'): Promise<string[]> {
   const a = await anomaly(id);
   if (!a || a.status !== 'open' || !a.entity_b) throw new ReviewError('That item is no longer open.');
   const { mergeSame } = await import('./merge');
-  await mergeSame(a.entity_type, a.entity_a, a.entity_b, how);
+  if (a.kind !== 'near_duplicate_recording') {
+    await mergeSame(a.entity_type, a.entity_a, a.entity_b, how);
+    return [];
+  }
+  const before = await openPairsOf([a.entity_a, a.entity_b]);
+  let keep = await mergeSame('recording', a.entity_a, a.entity_b, how);
+  const copies = [...new Set(before.flatMap((p) => [p.entity_a, p.entity_b]))].filter((x): x is string => x !== null && x !== a.entity_a && x !== a.entity_b);
+  const merged = new Set([a.entity_a, a.entity_b]);
+  for (const copy of copies) {
+    const rows = (
+      await env.DB.prepare(`SELECT id, title, length_ms FROM recording WHERE id IN (?1, ?2)`).bind(keep, copy).all<{ id: string; title: string; length_ms: number | null }>()
+    ).results;
+    const k = rows.find((r) => r.id === keep);
+    const c = rows.find((r) => r.id === copy);
+    if (!k || !c || k.length_ms === null || c.length_ms === null) continue;
+    if (normaliseTitle(k.title) !== normaliseTitle(c.title) || Math.abs(k.length_ms - c.length_ms) > REVIEW_RULES.sameLengthMs) continue;
+    const judged = await env.DB.prepare(
+      `SELECT 1 FROM confirmed_distinct WHERE entity_type = 'recording' AND id_a = min(?1, ?2) AND id_b = max(?1, ?2)`,
+    )
+      .bind(keep, copy)
+      .first();
+    if (judged) continue;
+    keep = await mergeSame('recording', keep, copy, how);
+    merged.add(copy);
+  }
+  // The items answered with it: those between copies now merged.
+  return before.filter((p) => p.id !== id && merged.has(p.entity_a) && merged.has(p.entity_b!)).map((p) => p.id);
+}
+
+/** Open duplicate-song pairs naming any of these, one lookup a side. */
+async function openPairsOf(ids: string[]): Promise<{ id: string; entity_a: string; entity_b: string | null }[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT id, entity_a, entity_b FROM anomaly WHERE status = 'open' AND kind = 'near_duplicate_recording' AND entity_type = 'recording'
+       AND entity_a IN (SELECT value FROM json_each(?1))
+     UNION
+     SELECT id, entity_a, entity_b FROM anomaly WHERE status = 'open' AND kind = 'near_duplicate_recording' AND entity_type = 'recording'
+       AND entity_b IN (SELECT value FROM json_each(?1))`,
+  )
+    .bind(JSON.stringify(ids))
+    .all<{ id: string; entity_a: string; entity_b: string | null }>();
+  return results;
 }
 
 /**

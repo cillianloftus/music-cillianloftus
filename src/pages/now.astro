@@ -13,6 +13,7 @@ import { env } from 'cloudflare:workers';
 import Base from '../layouts/Base.astro';
 import NowFacts from '../components/NowFacts.astro';
 import RatingSheet from '../components/RatingSheet.astro';
+import GutScale from '../components/GutScale.astro';
 import Score from '../components/Score.astro';
 import { ratingHistory } from '../lib/ratings';
 import { spotifyFor } from '../lib/spotify/client';
@@ -251,20 +252,33 @@ const ICON = {
             {
               song && here && (
                 <>
-                  {/* Unrated, the sheet is open to rate; rated, it folds to the score and opens to change it. */}
-                  <details class="rate" data-rate open={!history[0]}>
-                    <summary class="rate-head">
+                  {/* Unrated or rated by gut: one tap on the gut scale, the detailed sheet folded below it.
+                      Rated in detail: folded to the score, opening to the sheet (a gut score would replace it). */}
+                  <section class="rate" data-rate aria-labelledby="rate-heading">
+                    <div class="rate-head">
                       <h2 id="rate-heading">{history[0] ? 'Your rating' : 'Rate it'}</h2>
                       {/* Redrawn after each save (the script below). */}
                       <span data-now-score>
                         <Score quality={here.quality} personal={here.personal} size="m" />
                       </span>
-                      <span class="rate-open" aria-hidden="true">
-                        <svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
-                      </span>
-                    </summary>
-                    <RatingSheet entityType="recording" entityId={here.id} current={history[0]} returnTo="/now" preview={preview!} />
-                  </details>
+                    </div>
+                    {history[0]?.depth !== 'detailed' && (
+                      <GutScale
+                        entityType="recording"
+                        entityId={here.id}
+                        returnTo="/now"
+                        current={history[0]?.gut_score ?? null}
+                        legend="Gut score"
+                      />
+                    )}
+                    <details class="detailed">
+                      <summary>
+                        {history[0]?.depth === 'detailed' ? 'Change the rating' : 'Detailed rating'}
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+                      </summary>
+                      <RatingSheet entityType="recording" entityId={here.id} current={history[0]} returnTo="/now" preview={preview!} />
+                    </details>
+                  </section>
                 </>
               )
             }
@@ -748,6 +762,32 @@ const ICON = {
 
     // Each save says what the score is now: redraw it as the Score component
     // draws it (same classes and scoping attributes, so its styles apply).
+    // A gut score saves in place, without leaving the page (the music plays
+    // on in the shell either way, but the page would load again): the
+    // pressed score is marked and the score above redrawn.
+    root.addEventListener('submit', async (event) => {
+      const form = (event.target as HTMLElement).closest<HTMLFormElement>('[data-gut-scale]');
+      if (!form) return;
+      event.preventDefault();
+      const button = (event as SubmitEvent).submitter as HTMLButtonElement | null;
+      const body = new FormData(form, button);
+      for (const b of form.querySelectorAll('button')) b.disabled = true;
+      try {
+        const res = await fetch(form.action, { method: 'POST', body, headers: { Accept: 'application/json' } });
+        if (!res.ok) throw new Error(String(res.status));
+        const data = (await res.json()) as { quality?: number | null; personal?: number | null };
+        for (const b of form.querySelectorAll('button')) b.classList.toggle('current', b === button);
+        const head = root.querySelector('#rate-heading');
+        if (head) head.textContent = 'Your rating';
+        form.dispatchEvent(new CustomEvent('rating:saved', { bubbles: true, detail: { quality: data.quality ?? null, personal: data.personal ?? null } }));
+      } catch {
+        button?.classList.remove('pressed');
+        alert('That score did not save. Try again.');
+      } finally {
+        for (const b of form.querySelectorAll('button')) b.disabled = false;
+      }
+    });
+
     root.addEventListener('rating:saved', (event) => {
       const { quality, personal } = (event as CustomEvent<{ quality: number | null; personal: number | null }>).detail;
       const old = root.querySelector('[data-now-score] .score');
@@ -1053,9 +1093,6 @@ const ICON = {
     border: 1px solid var(--border);
     border-radius: var(--radius-m);
     background: color-mix(in srgb, var(--surface-1) 85%, transparent);
-  }
-
-  .rate[open] {
     padding-bottom: var(--space-3);
   }
 
@@ -1066,36 +1103,50 @@ const ICON = {
     gap: var(--space-3);
     min-height: var(--target);
     padding: var(--space-2) var(--space-3);
-    cursor: pointer;
-    list-style: none;
-  }
-
-  .rate-head::-webkit-details-marker {
-    display: none;
   }
 
   .rate-head h2 {
     margin-right: auto;
   }
 
-  .rate-open svg {
-    display: block;
+  .rate > :global(:not(.rate-head)) {
+    margin-inline: var(--space-3);
+  }
+
+  /* The detailed sheet, folded under the gut scale. */
+  .detailed {
+    margin-top: var(--space-3);
+  }
+
+  .detailed > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--target);
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .detailed > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .detailed > summary svg {
     width: 1rem;
     height: 1rem;
     fill: none;
-    stroke: var(--text-muted);
+    stroke: currentColor;
     stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
     transition: rotate 0.2s;
   }
 
-  .rate[open] .rate-open svg {
+  .detailed[open] > summary svg {
     rotate: 180deg;
-  }
-
-  .rate > :global(:not(summary)) {
-    margin-inline: var(--space-3);
   }
 
   h2 {
