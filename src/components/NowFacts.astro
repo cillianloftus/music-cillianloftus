@@ -25,8 +25,6 @@ const ordinal = (n: number) => {
 };
 /** Named in the folded credits line; everyone, with what they did, when opened. */
 const PEOPLE_SHOWN = 3;
-/** The first few, the most telling (genresFor puts them in weight order); the rest on the song's page. */
-const GENRES_SHOWN = 3;
 const VERSIONS_SHOWN = 4;
 ---
 
@@ -62,10 +60,7 @@ const VERSIONS_SHOWN = 4;
   </dl>
 
   {facts.standing.length > 0 && <StandingLines lines={facts.standing.slice(0, 2)} />}
-  {facts.genres.length > 0 && <GenreChips genres={facts.genres.slice(0, GENRES_SHOWN)} />}
-  {facts.genres.length > GENRES_SHOWN && (
-    <p class="more-genres"><a href={`/track/${facts.id}`}>and {facts.genres.length - GENRES_SHOWN} more genres</a></p>
-  )}
+  {facts.genres.length > 0 && <GenreChips genres={facts.genres} />}
 
   {
     facts.people.length > 0 && (
@@ -311,15 +306,6 @@ const VERSIONS_SHOWN = 4;
   .related-body {
     display: grid;
     gap: var(--space-2);
-  }
-
-  .more-genres {
-    margin-top: calc(var(--space-2) * -1);
-    font-size: var(--step--1);
-  }
-
-  .more-genres a {
-    color: var(--text-muted);
   }
 
   .also {
