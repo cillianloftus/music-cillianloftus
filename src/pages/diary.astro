@@ -23,11 +23,34 @@ const [ratings, moments] = await byLibrary('diary:v1', viewerId, () => Promise.a
 
 const month = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'Europe/Dublin' });
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Europe/Dublin' });
-const months = new Map<string, RecentRating[]>();
-for (const r of ratings) {
+// A diary entry is one rating, or a run of songs from one album rated the
+// same day (three or more, none with a note): an album gone through track by
+// track reads as one sitting, its songs a tap away, not a screen of rows.
+type Entry = { r: RecentRating; run?: RecentRating[] };
+const RUN = 3;
+const months = new Map<string, Entry[]>();
+const dayOf = (r: RecentRating) => day.format(new Date(r.rated_at));
+const joins = (a: RecentRating, b: RecentRating) =>
+  a.entity_type === 'recording' && b.entity_type === 'recording' && a.album_id !== null && a.album_id === b.album_id && !a.impact_note && !b.impact_note && dayOf(a) === dayOf(b);
+for (let i = 0; i < ratings.length; ) {
+  let j = i + 1;
+  while (j < ratings.length && joins(ratings[i]!, ratings[j]!)) j++;
+  const r = ratings[i]!;
   const key = month.format(new Date(r.rated_at));
-  months.set(key, [...(months.get(key) ?? []), r]);
+  const list = months.get(key) ?? [];
+  if (j - i >= RUN) {
+    list.push({ r, run: ratings.slice(i, j) });
+    i = j;
+  } else {
+    list.push({ r });
+    i++;
+  }
+  months.set(key, list);
 }
+const mean = (xs: (number | null)[]) => {
+  const ys = xs.filter((x): x is number => x !== null);
+  return ys.length ? Math.round(ys.reduce((a, b) => a + b, 0) / ys.length) : null;
+};
 ---
 
 <Base title="Diary" description="Every album and track rated, newest first, with notes on where and when.">
@@ -46,15 +69,43 @@ for (const r of ratings) {
               {name.split(' ')[0]} <span class="year">{name.split(' ')[1]}</span>
             </h2>
             <ol role="list" class="entries">
-              {entries.map((r, i) => (
+              {entries.map(({ r, run }, i) => (
                 <li class:list={[{ noted: r.impact_note }]}>
                   {/* The date once per day, as a diary would; the slot keeps its width either way. */}
-                  <time datetime={r.rated_at} class:list={[{ again: i > 0 && day.format(new Date(entries[i - 1]!.rated_at)) === day.format(new Date(r.rated_at)) }]}>
-                    {day.format(new Date(r.rated_at))}
+                  <time datetime={r.rated_at} class:list={[{ again: i > 0 && dayOf(entries[i - 1]!.r) === dayOf(r) }]}>
+                    {dayOf(r)}
                   </time>
                   <span class="art">
                     <CoverArt artKey={r.art_key} title={r.album_title ?? r.title} sizes="4rem" />
                   </span>
+                  {run ? (
+                    <>
+                      <div class="text">
+                        <p class="title"><a href={`/album/${r.album_id}`}>{r.album_title}</a></p>
+                        <p class="by">
+                          <CreditLine credits={r.credits} />
+                          {' · '}
+                          {run.length} songs
+                        </p>
+                        <details class="run">
+                          <summary>The songs</summary>
+                          <ol role="list">
+                            {run.map((t) => (
+                              <li>
+                                <a href={`/track/${t.entity_id}`}>{t.title}</a>
+                                <Score quality={t.quality_score} personal={t.personal_score} size="s" />
+                              </li>
+                            ))}
+                          </ol>
+                        </details>
+                      </div>
+                      <span class="score" title="Their average">
+                        <Score quality={mean(run.map((t) => t.quality_score))} personal={mean(run.map((t) => t.personal_score))} size="m" />
+                        <span class="avg">average</span>
+                      </span>
+                    </>
+                  ) : (
+                  <>
                   <div class="text">
                     <p class="title"><a href={r.entity_type === 'recording' ? `/track/${r.entity_id}` : `/album/${r.entity_id}`}>{r.title}</a></p>
                     <p class="by">
@@ -67,6 +118,8 @@ for (const r of ratings) {
                   <span class="score">
                     <Score quality={r.quality_score} personal={r.personal_score} size="m" />
                   </span>
+                  </>
+                  )}
                 </li>
               ))}
             </ol>
@@ -154,6 +207,88 @@ for (const r of ratings) {
   .by {
     color: var(--text-muted);
     font-size: var(--step--1);
+  }
+
+  .score {
+    display: grid;
+    justify-items: end;
+  }
+
+  .avg {
+    color: var(--text-subtle);
+    font-size: var(--step--2);
+  }
+
+  /* A run's songs: folded under the album, a compact list when open. */
+  .run summary {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 2rem;
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 650;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .run summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .run summary::after {
+    content: '';
+    width: 0.45rem;
+    height: 0.45rem;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    rotate: 45deg;
+    translate: 0 -0.15rem;
+    transition: rotate 0.2s;
+  }
+
+  .run[open] summary::after {
+    rotate: 225deg;
+    translate: 0 0.1rem;
+  }
+
+  .run summary:hover {
+    color: var(--text);
+  }
+
+  .run ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .run li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: 2rem;
+    padding: 0;
+    border-top: 1px solid var(--border);
+    font-size: var(--step--1);
+  }
+
+  .run li a {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-decoration: none;
+  }
+
+  .run li a:hover {
+    text-decoration: underline;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .run summary::after {
+      transition: none;
+    }
   }
 
   blockquote {
