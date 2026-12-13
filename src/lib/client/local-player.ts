@@ -487,7 +487,12 @@ export class LocalPlayer {
         void Promise.race([decoded, new Promise<null>((done) => setTimeout(() => done(null), DECODE_WAIT_MS))]).then((buffer) => {
           if (this.turn !== turn) return;
           if (buffer && this.audio.paused) this.go(this.index, true, fromMs);
-          else void this.play();
+          else {
+            // Not decoded in time: on a phone the element plays it alone, its whole
+            // download for the engine dropped (the same file twice at once halved both).
+            if (!buffer && coarse()) engine.keepOnly([]);
+            void this.play();
+          }
         });
       }
     } else {
@@ -575,9 +580,12 @@ export class LocalPlayer {
     if (this.web) return true;
     const audio = this.audio;
     const duration = audio.duration;
-    if (!Number.isFinite(duration) || duration - audio.currentTime < 90) return true;
     const b = audio.buffered;
-    return b.length > 0 && b.end(b.length - 1) >= duration - 1;
+    if (Number.isFinite(duration) && b.length > 0 && b.end(b.length - 1) >= duration - 1) return true;
+    // Not all in yet. A computer's line carries both in the last minute and a half; a
+    // phone's does not: a song under 90 s started the next whole file (37 MB) at once, and
+    // the one playing, and any song tapped meanwhile, crawled in beside it (13 Dec).
+    return !coarse() && (!Number.isFinite(duration) || duration - audio.currentTime < 90);
   }
 
   private fileTime(): number {
