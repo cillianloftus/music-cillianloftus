@@ -5,7 +5,26 @@ import { verifyAccessJwt, type AccessIdentity } from './lib/auth/access';
 import { userForEmail } from './lib/auth/user';
 import { devCold } from './lib/library-cache';
 import { inRequest } from './lib/request-scope';
-import { bumpWrites, currentStamps, forgetStamp, isCacheablePage, isKeepable, isStale, movesPages, pageKey, PAGE_MAX_AGE, RENDERED_HEADER, STAMP_HEADER, type Stamps } from './lib/page-cache';
+import {
+  bumpWrites,
+  currentStamps,
+  forgetStamp,
+  isCacheablePage,
+  isKeepable,
+  movesPages,
+  pageKey,
+  pagesToWarm,
+  PAGE_MAX_AGE,
+  RENDERED_HEADER,
+  siteStamps,
+  STAMP_HEADER,
+  verdict,
+  WARM_HEADER,
+  warmToken,
+  WRITES_HEADER,
+  type Stamps,
+} from './lib/page-cache';
+import { bodyText, pagesTouched } from './lib/touched';
 import { THEME_COOKIE } from './lib/theme';
 
 /** Paths behind the Access policy. Everything else is public. */
@@ -100,8 +119,23 @@ async function handle(context: APIContext, next: MiddlewareNext): Promise<Respon
   // (bumpWrites, before answering, so their next page is fresh), and this
   // isolate forgets its remembered stamps.
   if (context.request.method !== 'GET' && context.request.method !== 'HEAD') {
+    const moves = Boolean(context.locals.user) && movesPages(context.url.pathname);
+    // Read from a copy before the write consumes the body: the ids it names.
+    const body = moves ? bodyText(context.request) : Promise.resolve('');
     const response = await next();
-    if (context.locals.user && movesPages(context.url.pathname)) await bumpWrites().catch((error) => console.warn('Writes stamp failed', error));
+    if (moves) {
+      const referer = context.request.headers.get('referer');
+      const pages = await pagesTouched(context.url, await body, referer).catch((error) => {
+        console.warn('Touched pages failed', error);
+        return ['*'];
+      });
+      await bumpWrites(pages).catch((error) => console.warn('Writes stamp failed', error));
+      forgetStamp();
+      // The touched pages rendered again behind the answer, so going to one finds it kept.
+      const ctx = (context.locals as { cfContext?: { waitUntil(p: Promise<unknown>): void } }).cfContext;
+      const from = referer ? new URL(referer, context.url).pathname : null;
+      if (ctx && !import.meta.env.DEV) ctx.waitUntil(warm(pagesToWarm(pages, from), context));
+    }
     forgetStamp();
     return response;
   }
@@ -112,21 +146,23 @@ async function handle(context: APIContext, next: MiddlewareNext): Promise<Respon
   if (import.meta.env.DEV || context.request.method !== 'GET' || !isCacheablePage(context.url.pathname)) return next();
   const cache = (caches as unknown as { default: Cache }).default;
   const ctx = (context.locals as { cfContext?: { waitUntil(p: Promise<unknown>): void } }).cfContext;
-  let key: Request;
+  const key = pageKey(context.url, context.locals.user?.id ?? null, context.cookies.get(THEME_COOKIE)?.value);
   let stamps: Stamps;
   try {
-    stamps = await currentStamps();
-    key = pageKey(context.url, stamps.mine, context.locals.user?.id ?? null, context.cookies.get(THEME_COOKIE)?.value);
-    const hit = await cache.match(key);
-    if (hit) {
-      if (ctx && isStale(hit, stamps.full) && !refreshing.has(key.url)) {
+    // Asked for by the site itself after a write: rendered at the state as it is now, not as remembered.
+    const warming = context.request.headers.get(WARM_HEADER) === warmToken();
+    // The kept page and the site's state at once: neither waits on the other.
+    const [current, hit] = warming ? [await siteStamps(), null] : await Promise.all([currentStamps(), cache.match(key)]);
+    stamps = current;
+    const judged = hit ? verdict(hit, stamps, context.url.pathname) : 'dirty';
+    if (hit && judged !== 'dirty') {
+      if (ctx && judged === 'stale' && !refreshing.has(key.url)) {
         refreshing.add(key.url);
-        const again = key;
         ctx.waitUntil(
           next()
-            .then((fresh) => (isKeepable(fresh) ? cache.put(again, toKeep(fresh, stamps.full)) : undefined))
+            .then((fresh) => (isKeepable(fresh) ? cache.put(key, toKeep(fresh, current)) : undefined))
             .catch((error) => console.warn('Page refresh failed', error))
-            .finally(() => refreshing.delete(again.url)),
+            .finally(() => refreshing.delete(key.url)),
         );
       }
       // The edge keeps it; the browser asks again each time, so a new rating shows at once.
@@ -139,7 +175,7 @@ async function handle(context: APIContext, next: MiddlewareNext): Promise<Respon
 
   const response = await next();
   if (!isKeepable(response)) return response;
-  const kept = toKeep(response, stamps.full);
+  const kept = toKeep(response, stamps);
   const copy = kept.clone();
   // The visitor gets the page as it streams; the copy is stored once it has.
   const stored = cache.put(key, copy).catch((error) => console.warn('Page cache put failed', error));
@@ -147,14 +183,30 @@ async function handle(context: APIContext, next: MiddlewareNext): Promise<Respon
   return forVisitor(kept);
 }
 
+/** Renders pages through the site itself, as the person who wrote, one after another: kept for their next visit. */
+async function warm(paths: string[], context: APIContext): Promise<void> {
+  const headers = new Headers({ [WARM_HEADER]: warmToken() });
+  const cookie = context.request.headers.get('cookie');
+  if (cookie) headers.set('cookie', cookie);
+  for (const path of paths) {
+    try {
+      const response = await env.SELF.fetch(new Request(new URL(path, context.url.origin), { headers }));
+      await response.body?.cancel();
+    } catch (error) {
+      console.warn('Warming failed', path, error);
+    }
+  }
+}
+
 /** Pages being rendered again behind a visit, in this isolate: one at a time each. */
 const refreshing = new Set<string>();
 
-/** A rendered page as the edge keeps it: for a day, with the stamp and time it was rendered at. */
-function toKeep(response: Response, full: string): Response {
+/** A rendered page as the edge keeps it: for a day, with the state and time it was rendered at. */
+function toKeep(response: Response, stamps: Stamps): Response {
   const kept = new Response(response.body, response);
   kept.headers.set('Cache-Control', `public, max-age=${PAGE_MAX_AGE}`);
-  kept.headers.set(STAMP_HEADER, full);
+  kept.headers.set(STAMP_HEADER, stamps.full);
+  kept.headers.set(WRITES_HEADER, String(stamps.writes));
   kept.headers.set(RENDERED_HEADER, String(Date.now()));
   return kept;
 }
@@ -168,5 +220,6 @@ function forVisitor(kept: Response): Response {
   if (rendered) served.headers.set('Age', String(Math.max(0, Math.round((Date.now() - rendered) / 1000))));
   served.headers.delete(STAMP_HEADER);
   served.headers.delete(RENDERED_HEADER);
+  served.headers.delete(WRITES_HEADER);
   return served;
 }

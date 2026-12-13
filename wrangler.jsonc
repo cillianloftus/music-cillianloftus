@@ -49,6 +49,15 @@
 			"database_id": "1def270c-5393-4f62-a025-eec092098626"
 		}
 	],
+	// The site itself: after a write, the pages it touched are rendered again
+	// in the background through this (middleware.ts warm), so the next visit
+	// finds them kept rather than waiting for a render.
+	"services": [
+		{
+			"binding": "SELF",
+			"service": "music-cillianloftus"
+		}
+	],
 	"kv_namespaces": [
 		{
 			"binding": "CACHE",

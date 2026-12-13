@@ -10,6 +10,7 @@ import QuickActions from '../components/QuickActions.astro';
 import '../styles/global.css';
 import SiteHeader from '../components/SiteHeader.astro';
 import { THEME_COOKIE, themeFrom } from '../lib/theme';
+import { KEPT_PAGE_PATTERNS } from '../lib/kept-pages';
 
 interface Props {
   title: string;
@@ -22,6 +23,9 @@ const { title, description = 'Albums and tracks, rated by Cillian Loftus.', imag
 const absolute = (path: string) => new URL(path, Astro.url.origin).toString();
 const theme = themeFrom(Astro.cookies.get(THEME_COOKIE)?.value);
 const fullTitle = title === 'music' ? 'music · Cillian Loftus' : `${title} · music · Cillian Loftus`;
+const SPECULATION = {
+  prefetch: [{ where: { or: KEPT_PAGE_PATTERNS.map((href_matches) => ({ href_matches })) }, eagerness: 'moderate' }],
+};
 ---
 
 <!doctype html>
@@ -44,14 +48,12 @@ const fullTitle = title === 'music' ? 'music · Cillian Loftus' : `${title} · m
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
-    {/* Pages behind the tabs and the mini player start loading as a finger
-        lands, a beat before the tap completes. Only then, not ahead of time:
-        every fetch after a rating misses the page cache and reads D1. */}
-    <script
-      type="speculationrules"
-      is:inline
-      set:html={JSON.stringify({ prefetch: [{ where: { selector_matches: '.tabbar a, now-bar a' }, eagerness: 'conservative' }] })}
-    />
+    {/* Every kept page (page-cache.ts) starts loading on a short hover or as
+        a finger lands, so the tap finds it there. Kept pages survive writes
+        now (only what a write touched renders again), so a fetch ahead is
+        nearly always a cache hit. Inside the player's frame, where browsers
+        do not run these rules, client/prefetch.ts does the same. */}
+    <script type="speculationrules" is:inline set:html={JSON.stringify(SPECULATION)} />
     <script is:inline>
       // The text size chosen on Manage, applied before anything paints.
       try {
@@ -80,7 +82,9 @@ const fullTitle = title === 'music' ? 'music · Cillian Loftus' : `${title} · m
     {Astro.locals.user && <QuickActions />}
     <script>
       import { startSuggestions } from '../lib/client/suggest';
+      import { startPrefetch } from '../lib/client/prefetch';
       startSuggestions();
+      startPrefetch();
 
       // Every pop-up menu (a <details data-menu>) closes on a click or tap
       // anywhere outside it, on Escape, and when another one opens.

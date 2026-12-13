@@ -34,6 +34,8 @@ export const FRESH_MS = 15 * 60 * 1000;
 /** On a kept page: the full stamp it was rendered at, and when. */
 export const STAMP_HEADER = 'x-page-stamp';
 export const RENDERED_HEADER = 'x-page-rendered';
+/** On a kept page: the count of writes when it was rendered. */
+export const WRITES_HEADER = 'x-page-writes';
 
 /**
  * What changes in place without growing a table: covers, artist pictures,
@@ -57,16 +59,29 @@ export async function siteStamp(): Promise<string> {
   return (await siteStamps()).full;
 }
 
+/** One write's pages that must show it at once: paths, a path and all below it, or '*' for every page. */
+export interface DirtyEntry {
+  /** The writes_version the write moved it to. */
+  v: number;
+  p: string[];
+}
+
 export interface Stamps {
-  /** Moves with what people do on the site: the cache key. */
-  mine: string;
+  /** How many writes people have made on the site (writes_version). */
+  writes: number;
+  /** Each recent write's pages, oldest first (dirty_pages, the last DIRTY_KEPT). */
+  dirty: DirtyEntry[];
   /** Moves with anything a page shows: a kept page rendered at another is refreshed. */
   full: string;
 }
 
+/** How many writes' pages are remembered: a page kept from before them is rendered again at once. */
+export const DIRTY_KEPT = 200;
+
 export async function siteStamps(): Promise<Stamps> {
   const row = await env.DB.prepare(
     `SELECT (SELECT value FROM app_setting WHERE key = 'writes_version') AS writes,
+            (SELECT value FROM app_setting WHERE key = 'dirty_pages') AS dirty,
             (SELECT max(rowid) FROM rating) AS ratings,
             (SELECT max(rowid) FROM play) AS plays,
             (SELECT max(rowid) FROM artist) AS artists,
@@ -87,10 +102,48 @@ export async function siteStamps(): Promise<Stamps> {
             (SELECT max(rowid) || ':' || count(*) FROM holding) AS holdings,
             (SELECT group_concat(id) FROM weights WHERE active = 1) AS weights`,
   ).first<Record<string, string | number | null>>();
+  const { dirty, ...rest } = row ?? {};
+  let entries: DirtyEntry[] = [];
+  try {
+    entries = dirty ? (JSON.parse(String(dirty)) as DirtyEntry[]) : [];
+  } catch {
+    /* Unreadable: as if none were remembered, so every older page renders again. */
+  }
   return {
-    mine: fingerprint([row?.writes, row?.ratings, row?.weights].join('\u0000')),
-    full: fingerprint(Object.values(row ?? {}).join('\u0000')),
+    writes: Number(row?.writes ?? 0) || 0,
+    dirty: entries,
+    full: fingerprint(Object.values(rest).join('\u0000')),
   };
+}
+
+/** Whether a page shows a path marked by a write: the path itself, anything below it, or every page. */
+export function marks(path: string, marked: string): boolean {
+  return marked === '*' || path === marked || path.startsWith(`${marked}/`);
+}
+
+/**
+ * What to do with a kept page: serve it as it is (fresh), serve it and
+ * render it again behind the visit (stale), or render it now (dirty).
+ *
+ * Dirty: a write since it was kept marked this page (its own song, album
+ * or artist, the page it was made on, home after a rating; writes.ts
+ * decides), or the writes since are older than those remembered. Their
+ * next view must show what they did. Every other page a write leaves as it
+ * is, served at once and refreshed behind: before (22 Nov to 13 Dec) every
+ * write moved every page's key, so after each rating every page was
+ * rendered from nothing (2 to 6 s).
+ */
+export function verdict(kept: Response, stamps: Stamps, path: string, now = Date.now()): 'fresh' | 'stale' | 'dirty' {
+  const keptWrites = Number(kept.headers.get(WRITES_HEADER) ?? NaN);
+  if (!Number.isFinite(keptWrites)) return 'dirty';
+  if (keptWrites < stamps.writes) {
+    const since = stamps.dirty.filter((e) => e.v > keptWrites);
+    // Writes since that are no longer remembered: any of them could have been this page's.
+    const remembered = since.length >= stamps.writes - keptWrites;
+    if (!remembered || since.some((e) => e.p.some((p) => marks(path, p)))) return 'dirty';
+    return 'stale';
+  }
+  return isStale(kept, stamps.full, now) ? 'stale' : 'fresh';
 }
 
 /**
@@ -101,12 +154,33 @@ export async function siteStamps(): Promise<Stamps> {
 const QUIET_WRITES = ['/api/write/player', '/api/write/audio/played', '/api/write/audio/loudness', '/api/write/push', '/api/write/play-prefer'];
 export const movesPages = (pathname: string) => !QUIET_WRITES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
-/** Someone changed something: every cached page's key moves, so their next page is fresh. */
-export async function bumpWrites(): Promise<void> {
-  await env.DB.prepare(
+/**
+ * Someone changed something: the count of writes moves, and the pages it
+ * touched are remembered with it, so those render again on their next view
+ * and every other page is served as kept and refreshed behind (verdict).
+ * Two writes at once may both read the list and one keep its entry; the
+ * other's then counts as forgotten, and every page older than it renders
+ * again: slower, never stale.
+ */
+export async function bumpWrites(pages: string[] = ['*']): Promise<void> {
+  const v = await env.DB.prepare(
     `INSERT INTO app_setting (key, value) VALUES ('writes_version', '1')
-     ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
-  ).run();
+     ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
+     RETURNING CAST(value AS INTEGER) AS v`,
+  ).first<number>('v');
+  if (v == null) return;
+  const held = await env.DB.prepare(`SELECT value FROM app_setting WHERE key = 'dirty_pages'`).first<string>('value');
+  let list: DirtyEntry[] = [];
+  try {
+    list = held ? (JSON.parse(held) as DirtyEntry[]) : [];
+  } catch {
+    list = [];
+  }
+  list.push({ v, p: [...new Set(pages)].slice(0, 60) });
+  list.sort((a, b) => a.v - b.v);
+  await env.DB.prepare(`INSERT INTO app_setting (key, value) VALUES ('dirty_pages', ?1) ON CONFLICT (key) DO UPDATE SET value = excluded.value`)
+    .bind(JSON.stringify(list.slice(-DIRTY_KEPT)))
+    .run();
 }
 
 /** A short, stable digest of a string (FNV-1a, 32-bit), for keys. */
@@ -120,7 +194,8 @@ export function fingerprint(text: string): string {
 }
 
 // One stamp serves a burst of requests: a page and its partials, or a crawler.
-const MEMO_MS = 15_000;
+// Short: another isolate's write is seen within this.
+const MEMO_MS = 5_000;
 let memo: { value: Stamps; at: number } | null = null;
 
 export async function currentStamps(now = Date.now()): Promise<Stamps> {
@@ -149,10 +224,38 @@ declare const __BUILD_ID__: string | undefined;
 /** This deploy (set at build, see astro.config.mjs); absent in tests. */
 const BUILD = typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'test';
 
-/** The cache key for a page as one viewer, in one theme, at one state of the site, from one deploy. */
-export function pageKey(url: URL, stamp: string, viewer: string | null, theme: string | undefined): Request {
+/**
+ * A page asked for by the site itself after a write (middleware.ts warm):
+ * rendered and kept whatever is kept, at the state read then. Carries this
+ * deploy's id, which is never sent out, so no one else can make the site
+ * render pages on demand.
+ */
+export const WARM_HEADER = 'x-page-warm';
+export const warmToken = () => BUILD;
+
+/**
+ * Which of a write's pages to render again behind it: the page it was made
+ * on first (where they go back to), then a song's album, the song, home.
+ * At most WARM_MAX: rating an album song by song would otherwise render its
+ * artist's page a dozen times over.
+ */
+export const WARM_MAX = 3;
+export function pagesToWarm(pages: string[], referer: string | null): string[] {
+  const concrete = pages.filter((p) => p !== '*' && isCacheablePage(p));
+  const order = (p: string) => (p === referer ? 0 : p.startsWith('/album/') ? 1 : p.startsWith('/track/') ? 2 : p === '/' ? 3 : 4);
+  return concrete
+    .filter((p) => order(p) < 4)
+    .sort((a, b) => order(a) - order(b))
+    .slice(0, WARM_MAX);
+}
+
+/**
+ * The cache key for a page as one viewer, in one theme, from one deploy.
+ * Not the site's state: a kept page carries the state it was rendered at
+ * (STAMP_HEADER, WRITES_HEADER), and verdict() decides whether that will do.
+ */
+export function pageKey(url: URL, viewer: string | null, theme: string | undefined): Request {
   const key = new URL(url.pathname + url.search, url.origin);
-  key.searchParams.set('__site', stamp);
   key.searchParams.set('__build', BUILD);
   key.searchParams.set('__viewer', viewer ?? 'anyone');
   key.searchParams.set('__theme', theme ?? 'default');
