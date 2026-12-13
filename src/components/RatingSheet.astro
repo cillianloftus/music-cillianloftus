@@ -156,13 +156,20 @@ const capitalise = (s: string) => s[0]!.toUpperCase() + s.slice(1);
     gap: var(--space-2) var(--space-4);
   }
 
-  /* The score this rating gives, at the head of the sheet: in view while any slider moves. */
+  /* The score this rating gives, at the head of the sheet, and held in view
+     under the site header while the sliders below it move. */
   .preview {
+    position: sticky;
+    top: var(--header-height, 0px);
+    z-index: 2;
+    background: var(--surface-1);
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: baseline;
     column-gap: var(--space-3);
-    padding: var(--space-3) 0;
+    /* Across the sheet's padding, so nothing shows beside it while stuck. */
+    margin-inline: calc(-1 * var(--space-4));
+    padding: var(--space-3) var(--space-4);
     border-bottom: 2px solid var(--border);
   }
 

@@ -274,6 +274,7 @@ const ICON = {
                         returnTo="/now"
                         current={history[0]?.gut_score ?? null}
                         legend="Gut score"
+                        preview={preview!}
                       />
                     )}
                     <details class="detailed">
@@ -818,7 +819,8 @@ const ICON = {
       }
     });
 
-    root.addEventListener('rating:saved', (event) => {
+    // The score follows the sliders as they move, and settles on what the save says.
+    const redraw = (event: Event) => {
       const { quality, personal } = (event as CustomEvent<{ quality: number | null; personal: number | null }>).detail;
       const old = root.querySelector('[data-now-score] .score');
       if (!old || quality == null) return;
@@ -851,7 +853,9 @@ const ICON = {
       label.textContent = `Score ${rounded} out of 100${impact > 0 ? `, and an impact of ${impact} out of 10` : ''}`;
       score.appendChild(label);
       old.replaceWith(score);
-    });
+    };
+    root.addEventListener('rating:preview', redraw);
+    root.addEventListener('rating:saved', redraw);
 
     // Import the album of a song not in the library yet.
     root.addEventListener('click', async (event) => {
