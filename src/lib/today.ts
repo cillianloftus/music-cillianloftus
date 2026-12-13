@@ -8,7 +8,7 @@
 
 import { env } from 'cloudflare:workers';
 import { albumScores } from './album-scores';
-import { byDayMap } from './library-cache';
+import { byDay, byDayMap } from './library-cache';
 import { trackCountsByGenre } from './genres';
 
 /** Two weeks ahead: a big anniversary is worth knowing of before the day. */
@@ -157,7 +157,23 @@ export async function todayPicks(
 ): Promise<Pick[]> {
   const today = todayIn(options.now);
   const monthDays = JSON.stringify(windowMonthDays(today));
-  const [people, albums, unrated] = await env.DB.batch([
+  // The calendar is the day's and the catalogue's, the same for every
+  // viewer: kept for the day. Home keeps the picks by scores, so every
+  // rating read these again (77,000 rows); only what is done with them
+  // below follows the viewer's scores.
+  const calendar = await byDay(`today-calendar:v1:${today}`, async () => {
+    const [people, albums, unrated] = await calendarRows(monthDays);
+    const rows = (r: D1Result | undefined) => (r?.results ?? []) as CalendarRow[];
+    return { people: rows(people), albums: rows(albums), unrated: rows(unrated) };
+  });
+  return picksFrom(viewerId, options, today, calendar.people, calendar.albums, calendar.unrated, await albumScores(viewerId));
+}
+
+type CalendarRow = Record<string, string | null>;
+
+/** The window's birthdays and anniversaries, and every released album's id (for the day's unrated pick). */
+function calendarRows(monthDays: string) {
+  return env.DB.batch([
     // Artists who are main artists here, with a day-precise begin date in the window.
     env.DB.prepare(
       `SELECT a.id, a.name AS title, a.kind, a.begin_date AS date, a.spotify_id,
@@ -190,9 +206,21 @@ export async function todayPicks(
     // (Rated ones are taken out below, with the viewer's album scores.)
     env.DB.prepare(`SELECT g.id FROM release_group g WHERE g.status = 'released' ORDER BY g.id`),
   ]);
-  const albumScoreMap = await albumScores(viewerId);
+}
 
-  type Row = Record<string, string | null>;
+async function picksFrom(
+  viewerId: string | null,
+  options: { now?: Date; includeUnrated?: boolean; fill?: boolean },
+  today: string,
+  peopleRows: CalendarRow[],
+  albumRows: CalendarRow[],
+  unratedRows: CalendarRow[],
+  albumScoreMap: Awaited<ReturnType<typeof albumScores>>,
+): Promise<Pick[]> {
+  type Row = CalendarRow;
+  const people = { results: peopleRows };
+  const albums = { results: albumRows };
+  const unrated = { results: unratedRows };
   const picks: Pick[] = [];
   // How much each artist in the window matters: only those, not every artist.
   const artistIds = [
