@@ -141,7 +141,9 @@ export function themes(facts: TrackFact[]): FeedList[] {
   };
   const groups = <K>(keyOf: (f: TrackFact) => K[]) => {
     const map = new Map<K, TrackFact[]>();
-    for (const f of facts) for (const k of keyOf(f)) map.set(k, [...(map.get(k) ?? []), f]);
+    // Each song once per group: one producing and executive producing the same
+    // song listed it twice in their top five.
+    for (const f of facts) for (const k of new Set(keyOf(f))) map.set(k, [...(map.get(k) ?? []), f]);
     return map;
   };
 

@@ -86,3 +86,20 @@ describe('shuffled', () => {
     expect(shuffled([1, 2, 3, 4, 5], 'a').sort()).toEqual([1, 2, 3, 4, 5]);
   });
 });
+
+describe('themes', () => {
+  it('lists a song once under a producer credited twice on it', () => {
+    const songs = Array.from({ length: 6 }, (_, i) => {
+      const f = fact(i);
+      f.credits = [
+        ...f.credits,
+        { id: 'p1', name: 'Producer', role: 'producer', label: 'producer' },
+        { id: 'p1', name: 'Producer', role: 'executive_producer', label: 'executive producer' },
+      ] as TrackFact['credits'];
+      return f;
+    });
+    const list = themes(songs).find((t) => t.key === 'producer:p1');
+    expect(list?.note).toBe('6 of their productions rated');
+    expect(new Set(list?.songs.map((s) => s.id)).size).toBe(list?.songs.length);
+  });
+});

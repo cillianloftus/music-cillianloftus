@@ -35,7 +35,7 @@ const groups = (s: GenreSuggestion) =>
   (['fusion', 'sub', 'infl'] as const)
     .map((relation) => ({ relation, picks: s.picks.filter((p) => p.relation === relation) }))
     .filter((g) => g.picks.length > 0);
-const tracks = (n: number) => (n === 1 ? '1 track' : `${n} tracks`);
+const tracks = (n: number) => (n === 1 ? '1 track' : `${n.toLocaleString('en-GB')} tracks`);
 const pickLabel = (s: GenreSuggestion, p: ParentPick) =>
   `${s.placed ? 'Also file' : 'File'} ${s.name} under ${p.name}${p.id ? '' : ', adding it as a genre'}`;
 ---
