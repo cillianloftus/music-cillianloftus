@@ -3,8 +3,8 @@
  * The song playing, at a glance (now-facts.ts): one line of where and how
  * it sits, four figures (your score, plays, first heard, listeners), where
  * it stands, its genres, everyone on it by person, and its other versions
- * and samples, each only when there is some. Tight enough that a phone
- * shows it all under the controls.
+ * and samples, each only when there is some. Credits fold to one line of
+ * names (13 Dec: the full list was a wall of text on a phone).
  */
 import GenreChips from './GenreChips.astro';
 import Score from './Score.astro';
@@ -23,9 +23,10 @@ const ordinal = (n: number) => {
   const rem = n % 100;
   return `${n}${rem >= 11 && rem <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`;
 };
-const PEOPLE_SHOWN = 6;
+/** Named in the folded credits line; everyone, with what they did, when opened. */
+const PEOPLE_SHOWN = 3;
 /** The first few, the most telling (genresFor puts them in weight order); the rest on the song's page. */
-const GENRES_SHOWN = 5;
+const GENRES_SHOWN = 3;
 const VERSIONS_SHOWN = 4;
 ---
 
@@ -60,7 +61,7 @@ const VERSIONS_SHOWN = 4;
     </div>
   </dl>
 
-  {facts.standing.length > 0 && <StandingLines lines={facts.standing.slice(0, 3)} />}
+  {facts.standing.length > 0 && <StandingLines lines={facts.standing.slice(0, 2)} />}
   {facts.genres.length > 0 && <GenreChips genres={facts.genres.slice(0, GENRES_SHOWN)} />}
   {facts.genres.length > GENRES_SHOWN && (
     <p class="more-genres"><a href={`/track/${facts.id}`}>and {facts.genres.length - GENRES_SHOWN} more genres</a></p>
@@ -68,60 +69,83 @@ const VERSIONS_SHOWN = 4;
 
   {
     facts.people.length > 0 && (
-      <ul role="list" class="people" aria-label="Credits">
-        {facts.people.map((p, i) => (
-          <li class:list={{ extra: i >= PEOPLE_SHOWN }}>
-            <a href={`/artist/${p.id}`}>{p.name}</a>
-            <span>{p.roles.join(' · ')}</span>
-          </li>
-        ))}
-      </ul>
-    )
-  }
-  {
-    facts.people.length > PEOPLE_SHOWN && (
-      <details class="more-people">
-        <summary>{facts.people.length - PEOPLE_SHOWN} more on it</summary>
+      <details class="credits">
+        <summary>
+          <span class="label">Credits</span>
+          <span class="names">
+            {facts.people.slice(0, PEOPLE_SHOWN).map((p) => p.name).join(', ')}
+            {facts.people.length > PEOPLE_SHOWN && ` +${facts.people.length - PEOPLE_SHOWN}`}
+          </span>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+        </summary>
+        <ul role="list" class="people" aria-label="Credits">
+          {facts.people.map((p) => (
+            <li>
+              <a href={`/artist/${p.id}`}>{p.name}</a>
+              <span>{p.roles.join(' · ')}</span>
+            </li>
+          ))}
+        </ul>
       </details>
     )
   }
 
   {
-    facts.versions.length > 0 && (
-      <p class="also">
-        <span class="label">Versions</span>
-        {facts.versions.slice(0, VERSIONS_SHOWN).map((v, i) => (
-          <>
-            {i > 0 && <span aria-hidden="true"> · </span>}
-            <a href={`/track/${v.id}`}>{v.album_title ?? v.title}</a>
-            {v.quality_score !== null && (
+    (facts.versions.length > 0 || facts.samples.length > 0) && (
+      <details class="credits related">
+        <summary>
+          <span class="label">{facts.versions.length > 0 && facts.samples.length > 0 ? 'Versions, samples' : facts.versions.length > 0 ? 'Versions' : 'Samples'}</span>
+          <span class="names">
+            {[
+              facts.versions.length > 0 ? `${facts.versions.length} ${facts.versions.length === 1 ? 'version' : 'versions'}` : null,
+              ...facts.samples.map((g) => `${g.label.toLowerCase()} ${g.tracks.length}`),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+        </summary>
+        <div class="related-body">
+      {
+        facts.versions.length > 0 && (
+          <p class="also">
+            <span class="label">Versions</span>
+            {facts.versions.slice(0, VERSIONS_SHOWN).map((v, i) => (
               <>
-                {' '}
-                <Score quality={v.quality_score} personal={v.personal_score} size="s" />
+                {i > 0 && <span aria-hidden="true"> · </span>}
+                <a href={`/track/${v.id}`}>{v.album_title ?? v.title}</a>
+                {v.quality_score !== null && (
+                  <>
+                    {' '}
+                    <Score quality={v.quality_score} personal={v.personal_score} size="s" />
+                  </>
+                )}
               </>
-            )}
-          </>
-        ))}
-        {facts.versions.length > VERSIONS_SHOWN && <span class="muted"> and {facts.versions.length - VERSIONS_SHOWN} more</span>}
-      </p>
+            ))}
+            {facts.versions.length > VERSIONS_SHOWN && <span class="muted"> and {facts.versions.length - VERSIONS_SHOWN} more</span>}
+          </p>
+        )
+      }
+      {
+        facts.samples.map((g) => (
+          <p class="also">
+            <span class="label">{g.label}</span>
+            {g.tracks.slice(0, 3).map((t, i) => (
+              <>
+                {i > 0 && <span aria-hidden="true"> · </span>}
+                <a href={t.recording_id ? `/track/${t.recording_id}` : t.url} {...(t.recording_id ? {} : { target: '_blank', rel: 'noopener' })}>
+                  {t.title}
+                </a>
+                <span class="muted"> {t.artist}</span>
+              </>
+            ))}
+            {g.tracks.length > 3 && <span class="muted"> and {g.tracks.length - 3} more</span>}
+          </p>
+        ))
+      }
+        </div>
+      </details>
     )
-  }
-  {
-    facts.samples.map((g) => (
-      <p class="also">
-        <span class="label">{g.label}</span>
-        {g.tracks.slice(0, 3).map((t, i) => (
-          <>
-            {i > 0 && <span aria-hidden="true"> · </span>}
-            <a href={t.recording_id ? `/track/${t.recording_id}` : t.url} {...(t.recording_id ? {} : { target: '_blank', rel: 'noopener' })}>
-              {t.title}
-            </a>
-            <span class="muted"> {t.artist}</span>
-          </>
-        ))}
-        {g.tracks.length > 3 && <span class="muted"> and {g.tracks.length - 3} more</span>}
-      </p>
-    ))
   }
 </section>
 
@@ -228,29 +252,65 @@ const VERSIONS_SHOWN = 4;
     color: var(--text-muted);
   }
 
-  /* Past the first few, hidden until asked (the summary below shows them). */
-  .people:has(+ .more-people:not([open])) .extra {
-    display: none;
+  /* Credits folded to one line: who, the roles when opened. */
+  .credits {
+    min-width: 0;
   }
 
-  .more-people {
-    margin-top: calc(var(--space-2) * -1);
+  .credits > summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--target);
     font-size: var(--step--1);
-  }
-
-  .more-people summary {
-    color: var(--text-muted);
-    font-weight: 650;
-    cursor: pointer;
     list-style: none;
+    cursor: pointer;
   }
 
-  .more-people summary::-webkit-details-marker {
+  .credits > summary::-webkit-details-marker {
     display: none;
   }
 
-  .more-people[open] {
-    display: none;
+  .credits .label {
+    flex: none;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .credits .names {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .credits svg {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    fill: none;
+    stroke: var(--text-muted);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .credits[open] svg {
+    rotate: 180deg;
+  }
+
+  .credits[open] .names {
+    visibility: hidden;
+  }
+
+  .related-body {
+    display: grid;
+    gap: var(--space-2);
   }
 
   .more-genres {

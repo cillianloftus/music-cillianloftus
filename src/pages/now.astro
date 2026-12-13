@@ -190,34 +190,36 @@ const ICON = {
               <p class="album muted" data-album>{links?.album ? <a href={links.album}>{song?.album}</a> : song?.album}</p>
             </div>
 
-            <div class="progress">
-              <label for="seek" class="visually-hidden">Position</label>
-              <input id="seek" type="range" min="0" max={song?.durationMs ?? 0} step="any" value={state?.progressMs ?? 0} data-seek />
-              <div class="times tabular muted">
-                <span data-elapsed>{time(state?.progressMs ?? 0)}</span>
-                <span data-length>{time(song?.durationMs ?? 0)}</span>
+            {/* The controls: under the names on a wide screen; on a phone, docked above the tab bar, where the thumb is. */}
+            <div class="deck">
+              <div class="progress">
+                <label for="seek" class="visually-hidden">Position</label>
+                <input id="seek" type="range" min="0" max={song?.durationMs ?? 0} step="any" value={state?.progressMs ?? 0} data-seek />
+                <div class="times tabular muted">
+                  <span data-elapsed>{time(state?.progressMs ?? 0)}</span>
+                  <span class="device" data-device>{local ? (local.fileId ? 'Your files' : 'On Spotify') : state?.device ? `On ${state.device.name}` : ''}</span>
+                  <span data-length>{time(song?.durationMs ?? 0)}</span>
+                </div>
+              </div>
+              <div class="controls">
+                <button type="button" class="ctl small" data-cmd="shuffle" aria-label="Shuffle" aria-pressed={state?.shuffle ? 'true' : 'false'}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.shuffle} /></svg>
+                </button>
+                <button type="button" class="ctl" data-cmd="previous" aria-label="Back">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.previous} /></svg>
+                </button>
+                <button type="button" class="ctl main" data-cmd="toggle" aria-label={state?.playing ? 'Pause' : 'Play'} data-toggle>
+                  <svg viewBox="0 0 24 24" aria-hidden="true" class="when-paused"><path d={ICON.play} /></svg>
+                  <svg viewBox="0 0 24 24" aria-hidden="true" class="when-playing"><path d={ICON.pause} /></svg>
+                </button>
+                <button type="button" class="ctl" data-cmd="next" aria-label="Next">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.next} /></svg>
+                </button>
+                <button type="button" class="ctl small" data-cmd="repeat" aria-label="Repeat" aria-pressed={state?.repeat !== 'off' ? 'true' : 'false'} data-repeat={state?.repeat ?? 'off'}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.repeat} /></svg>
+                </button>
               </div>
             </div>
-
-            <div class="controls">
-              <button type="button" class="ctl small" data-cmd="shuffle" aria-label="Shuffle" aria-pressed={state?.shuffle ? 'true' : 'false'}>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.shuffle} /></svg>
-              </button>
-              <button type="button" class="ctl" data-cmd="previous" aria-label="Back">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.previous} /></svg>
-              </button>
-              <button type="button" class="ctl main" data-cmd="toggle" aria-label={state?.playing ? 'Pause' : 'Play'} data-toggle>
-                <svg viewBox="0 0 24 24" aria-hidden="true" class="when-paused"><path d={ICON.play} /></svg>
-                <svg viewBox="0 0 24 24" aria-hidden="true" class="when-playing"><path d={ICON.pause} /></svg>
-              </button>
-              <button type="button" class="ctl" data-cmd="next" aria-label="Next">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.next} /></svg>
-              </button>
-              <button type="button" class="ctl small" data-cmd="repeat" aria-label="Repeat" aria-pressed={state?.repeat !== 'off' ? 'true' : 'false'} data-repeat={state?.repeat ?? 'off'}>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.repeat} /></svg>
-              </button>
-            </div>
-            <p class="device muted" data-device>{local ? (local.fileId ? 'Your files' : 'On Spotify') : state?.device ? `On ${state.device.name}` : ''}</p>
             <p class="status" role="status" data-status></p>
           </div>
 
@@ -946,10 +948,17 @@ const ICON = {
     font-weight: 650;
   }
 
+  .deck {
+    display: grid;
+    gap: var(--space-3);
+    justify-items: center;
+    width: min(100%, 26rem);
+  }
+
   .progress {
     display: grid;
     gap: 2px;
-    width: min(100%, 26rem);
+    width: 100%;
   }
 
   .progress input {
@@ -957,9 +966,11 @@ const ICON = {
     accent-color: var(--accent);
   }
 
+  /* Elapsed, where it plays, the length. */
   .times {
-    display: flex;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--space-2);
     font-size: var(--step--1);
   }
 
@@ -1047,7 +1058,10 @@ const ICON = {
   }
 
   .device {
-    font-size: var(--step--1);
+    overflow: hidden;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .status:empty {
@@ -1156,16 +1170,35 @@ const ICON = {
     font-size: var(--step-1);
   }
 
-  /* Phones: the cover beside the names, not above them, so the facts come
-     into the first screen with the controls. */
+  /* Phones: the cover beside the names; the controls docked above the tab
+     bar, always in reach of the thumb wherever the page is scrolled to;
+     the rating straight after the song, then the facts and the lyrics. */
   @media (max-width: 47.99rem) {
+    .now {
+      --deck-h: 8.5rem;
+      padding-bottom: calc(var(--deck-h) + var(--space-4));
+    }
+
+    .now > .player,
+    .now > .empty {
+      order: 0;
+    }
+
+    .now > .song {
+      order: 1;
+    }
+
+    .now > .facts-part {
+      order: 2;
+    }
+
+    .now > .lyrics {
+      order: 3;
+    }
+
     .player {
-      grid-template-columns: 7.5rem minmax(0, 1fr);
-      grid-template-areas:
-        'cover titles'
-        'progress progress'
-        'controls controls'
-        'device device';
+      grid-template-columns: 6rem minmax(0, 1fr);
+      grid-template-areas: 'cover titles';
       align-items: center;
       column-gap: var(--space-4);
       justify-items: stretch;
@@ -1187,19 +1220,35 @@ const ICON = {
       font-size: var(--step-1);
     }
 
-    .progress {
-      grid-area: progress;
-      width: 100%;
+    .deck {
+      position: fixed;
+      z-index: 45;
+      left: var(--tabbar-inset, 0.6rem);
+      right: var(--tabbar-inset, 0.6rem);
+      bottom: calc(var(--tabbar-space, 0px) + 0.4rem);
+      width: auto;
+      gap: 0;
+      padding: var(--space-2) var(--space-3) var(--space-1);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-l);
+      background: color-mix(in srgb, var(--surface-1) 90%, transparent);
+      backdrop-filter: blur(14px);
+      box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.45);
     }
 
     .controls {
-      grid-area: controls;
+      justify-content: space-between;
+      width: 100%;
+      gap: 0;
     }
 
-    .device {
-      grid-area: device;
-      margin-top: calc(var(--space-2) * -1);
-      text-align: center;
+    .ctl.main {
+      width: 3.5rem;
+      height: 3.5rem;
+    }
+
+    .status {
+      bottom: calc(var(--tabbar-space, 0px) + var(--deck-h) + var(--space-3));
     }
   }
 
