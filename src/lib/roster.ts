@@ -7,7 +7,7 @@
 
 import { artistRank } from './artist-rank';
 import { env } from 'cloudflare:workers';
-import { byCatalogue, byScores } from './library-cache';
+import { byCatalogue, byDay, byScores } from './library-cache';
 
 export interface RosterArtist {
   id: string;
@@ -50,41 +50,77 @@ export async function roster(viewerId: string | null): Promise<Roster> {
   };
 }
 
+type CatalogueArtist = Omit<RosterArtist, 'rated' | 'average'>;
+
+/** More artists credited since the day's list than this, and the whole list is worked out again. */
+const MANY_SINCE = 300;
+
 /**
- * The artists as the catalogue has them. The newest cover is picked from
- * canonical editions worked out once for the whole library; asked per
- * artist, the canonical view was re-derived for every album each time
- * (some 1.5M rows read per build).
+ * The artists as the catalogue has them, in two layers. The whole list is
+ * worked out once a day (about 640,000 rows); after that, each state of
+ * the catalogue takes it and works out again only the artists credited
+ * since (credit rowids past the day's list), a few thousand rows. Kept by
+ * the catalogue alone, every import worked out the whole list again: 6.5
+ * million rows on 12 Dec. What an import did to an artist already listed
+ * without new credits (an album removed, a merge) shows the next day.
  */
-function rosterArtists(): Promise<Omit<RosterArtist, 'rated' | 'average'>[]> {
-  return byCatalogue('roster-artists:v1', async () => {
-    const { results } = await env.DB.prepare(
-      `WITH own AS (
-         -- One pass over the credits: who has music of their own, and how many releases.
-         SELECT artist_id, sum(entity_type = 'release_group') AS releases
-         FROM artist_credit WHERE role = 'primary' AND entity_type IN ('release_group', 'recording')
-         GROUP BY artist_id
-       ),
-       canon AS MATERIALIZED (SELECT release_group_id, release_id FROM v_release_group_canonical),
-       -- Their newest album with a cover; max() picks the art_key of the row it chooses.
-       covers AS (
-         SELECT c.artist_id, r.art_key, max(coalesce(g.first_release_date, '')) AS released
-         FROM artist_credit c
-         JOIN canon v ON v.release_group_id = c.entity_id
-         JOIN release r ON r.id = v.release_id AND r.art_key IS NOT NULL
-         JOIN release_group g ON g.id = c.entity_id
-         WHERE c.entity_type = 'release_group' AND c.role = 'primary'
-         GROUP BY c.artist_id
-       )
-       SELECT a.id, a.name, a.sort_name, a.kind, a.created_at,
-              (SELECT i.key FROM artist_image i WHERE i.artist_id = a.id AND i.hidden = 0 ORDER BY i.position, i.key LIMIT 1) AS image_key,
-              covers.art_key,
-              own.releases
-       FROM artist a JOIN own ON own.artist_id = a.id
-       LEFT JOIN covers ON covers.artist_id = a.id`,
-    ).all<Omit<RosterArtist, 'rated' | 'average'>>();
-    return results;
+function rosterArtists(): Promise<CatalogueArtist[]> {
+  return byCatalogue('roster-artists:v2', async () => {
+    const base = await byDay('roster-artists-day:v1', async () => {
+      // Read first, so a credit added while the list is worked out is caught next time.
+      const upTo = (await env.DB.prepare(`SELECT max(rowid) AS m FROM artist_credit`).first<number>('m')) ?? 0;
+      return { upTo, artists: await catalogueArtists(null) };
+    });
+    const { results: since } = await env.DB.prepare(
+      `SELECT DISTINCT artist_id AS id FROM artist_credit
+       WHERE rowid > ?1 AND role = 'primary' AND entity_type IN ('release_group', 'recording')`,
+    )
+      .bind(base.upTo)
+      .all<{ id: string }>();
+    if (since.length === 0) return base.artists;
+    // Past a few hundred, one by one costs more than the whole list.
+    if (since.length > MANY_SINCE) return catalogueArtists(null);
+    const fresh = new Map((await catalogueArtists(since.map((s) => s.id))).map((a) => [a.id, a]));
+    return [...base.artists.filter((a) => !fresh.has(a.id)), ...fresh.values()];
   });
+}
+
+/**
+ * Artists with music of their own: all of them, or only those given. For
+ * all, the canonical editions are worked out once for the whole library;
+ * asked per artist that way, the canonical view was re-derived for every
+ * album each time (some 1.5M rows read per build). For a few, through each
+ * of their albums.
+ */
+async function catalogueArtists(ids: string[] | null): Promise<CatalogueArtist[]> {
+  const only = (column: string) => (ids ? `AND ${column} IN (SELECT value FROM json_each(?1))` : '');
+  const statement = env.DB.prepare(
+    `WITH own AS (
+       -- One pass over the credits: who has music of their own, and how many releases.
+       SELECT artist_id, sum(entity_type = 'release_group') AS releases
+       FROM artist_credit WHERE role = 'primary' AND entity_type IN ('release_group', 'recording') ${only('artist_id')}
+       GROUP BY artist_id
+     ),
+     canon AS ${ids ? '' : 'MATERIALIZED'} (SELECT release_group_id, release_id FROM v_release_group_canonical),
+     -- Their newest album with a cover; max() picks the art_key of the row it chooses.
+     covers AS (
+       SELECT c.artist_id, r.art_key, max(coalesce(g.first_release_date, '')) AS released
+       FROM artist_credit c
+       JOIN canon v ON v.release_group_id = c.entity_id
+       JOIN release r ON r.id = v.release_id AND r.art_key IS NOT NULL
+       JOIN release_group g ON g.id = c.entity_id
+       WHERE c.entity_type = 'release_group' AND c.role = 'primary' ${only('c.artist_id')}
+       GROUP BY c.artist_id
+     )
+     SELECT a.id, a.name, a.sort_name, a.kind, a.created_at,
+            (SELECT i.key FROM artist_image i WHERE i.artist_id = a.id AND i.hidden = 0 ORDER BY i.position, i.key LIMIT 1) AS image_key,
+            covers.art_key,
+            own.releases
+     FROM artist a JOIN own ON own.artist_id = a.id
+     LEFT JOIN covers ON covers.artist_id = a.id`,
+  );
+  const { results } = await (ids ? statement.bind(JSON.stringify(ids)) : statement).all<CatalogueArtist>();
+  return results;
 }
 
 /** The viewer's average song score and songs rated, by artist ([average, rated]), and their mean. */

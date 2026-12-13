@@ -16,6 +16,7 @@
 
 import { env } from 'cloudflare:workers';
 import { browseArtistReleaseGroups, browseReleases } from './musicbrainz/client';
+import { byStamp } from './library-cache';
 
 /** MusicBrainz's "Various Artists": browsing them would list half the catalogue. */
 const VARIOUS_ARTISTS_MBID = '89ad4ac3-39f7-470e-963a-56509c546377';
@@ -120,18 +121,26 @@ export interface CheckProgress {
   artists: number;
 }
 
-/** How far the check has got, by artist. */
+/**
+ * How far the check has got, by artist. Kept until the next artist is
+ * checked (the newest check time, one row through its index): the count
+ * reads 40,000 rows, and the Review page asked for it on every visit
+ * (145,000 each, as an IN list, 13 Dec). An artist imported meanwhile joins
+ * the total at the next check.
+ */
 export async function checkProgress(): Promise<CheckProgress> {
-  const row = await env.DB.prepare(
-    `SELECT count(*) AS artists, count(a.releases_checked_at) AS checked FROM artist a
-     WHERE a.mbid IS NOT NULL AND a.mbid <> ?
-       -- Worked out once (about 5,000 rows), not per artist (ten million).
-       AND a.id IN (SELECT c.artist_id FROM artist_credit c JOIN release_group g ON g.id = c.entity_id
-                    WHERE c.entity_type = 'release_group' AND c.role = 'primary' AND g.mbid IS NOT NULL)`,
-  )
-    .bind(VARIOUS_ARTISTS_MBID)
-    .first<CheckProgress>();
-  return row ?? { checked: 0, artists: 0 };
+  const last = await env.DB.prepare(`SELECT max(releases_checked_at) AS at FROM artist WHERE releases_checked_at IS NOT NULL`).first<string>('at');
+  return byStamp('official-progress:v1', last ?? '-', async () => {
+    const row = await env.DB.prepare(
+      `SELECT count(*) AS artists, count(a.releases_checked_at) AS checked FROM artist a
+       WHERE a.mbid IS NOT NULL AND a.mbid <> ?
+         AND EXISTS (SELECT 1 FROM artist_credit c JOIN release_group g ON g.id = c.entity_id
+                     WHERE c.artist_id = a.id AND c.entity_type = 'release_group' AND c.role = 'primary' AND g.mbid IS NOT NULL)`,
+    )
+      .bind(VARIOUS_ARTISTS_MBID)
+      .first<CheckProgress>();
+    return row ?? { checked: 0, artists: 0 };
+  });
 }
 
 export interface UnofficialGroup {

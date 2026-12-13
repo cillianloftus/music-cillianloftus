@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { d1 } from '../test/d1';
-import { migratedDb, seedLibrary } from '../test/db';
+import { insert, migratedDb, seedLibrary } from '../test/db';
 import { roster, sortRoster, type Roster, type RosterArtist } from './roster';
 
 let db: DatabaseSync;
@@ -32,6 +32,27 @@ describe('roster', () => {
     expect(artists.find((a) => a.id === 'art-y')!.art_key).toBe('cover/c');
     db.prepare("UPDATE release SET art_key = 'cover/b' WHERE id = 'r-b'").run();
     expect((await roster('u-owner')).artists.find((a) => a.id === 'art-x')!.art_key).toBe('cover/b');
+  });
+
+  it('adds an artist credited after the day’s list was kept, working out only them', async () => {
+    const store = new Map<string, string>();
+    (env as { CACHE: unknown }).CACHE = {
+      get: async (key: string) => (store.has(key) ? JSON.parse(store.get(key)!) : null),
+      put: async (key: string, value: string) => void store.set(key, value),
+    };
+    try {
+      expect((await roster('u-owner')).artists.map((a) => a.id).sort()).toEqual(['art-x', 'art-y']);
+      insert(db, 'artist', [{ id: 'art-n', name: 'Newcomer', sort_name: 'Newcomer', source: 'manual' }]);
+      insert(db, 'release_group', [{ id: 'rg-n', title: 'Debut', type: 'album', source: 'manual' }]);
+      insert(db, 'release', [{ id: 'r-n', release_group_id: 'rg-n', title: 'Debut', source: 'manual', art_key: 'cover/n' }]);
+      insert(db, 'artist_credit', [{ id: 'c-n', entity_type: 'release_group', entity_id: 'rg-n', artist_id: 'art-n', role: 'primary', position: 1 }]);
+      const { artists } = await roster('u-owner');
+      expect(artists.map((a) => a.id).sort()).toEqual(['art-n', 'art-x', 'art-y']);
+      expect(artists.find((a) => a.id === 'art-n')).toMatchObject({ releases: 1, art_key: 'cover/n' });
+      expect(artists.find((a) => a.id === 'art-x')!.releases).toBe(2);
+    } finally {
+      delete (env as { CACHE?: unknown }).CACHE;
+    }
   });
 
   it('carries the viewer’s average track score for weighing', async () => {
