@@ -1,182 +1,138 @@
 ---
 /**
- * The two-second rating: eleven submit buttons, so one tap saves a gut
- * score. A plain form, so it works before and without JavaScript.
- * Two rows (0–5, 6–10) on a phone, one row when there is room.
+ * The quick rating: one gut score on a slider, 0 to 10 in halves, and Save.
+ * The slider is the rating sheet's own (AxisSlider), so it reads and moves
+ * the same everywhere; without JavaScript it is a number field. Eleven
+ * buttons came before (Nov to 13 Dec): two rows of a phone screen, and no
+ * halves.
+ *
+ * Keys, when the page has one: a digit sets the score (1 then 0 is 10,
+ * "." or "5" straight after adds a half), Enter saves.
  */
 
-import { scoreHue, scoreWord } from '../lib/format';
+import AxisSlider from './AxisSlider.astro';
 
 interface Props {
   entityType: 'recording' | 'release_group';
   entityId: string;
   returnTo: string;
-  /** The current gut score, highlighted, when the latest rating is gut-only. */
+  /** The current gut score, when the latest rating is gut-only: the slider starts there. */
   current?: number | null;
   legend?: string;
   hint?: string;
 }
 
-const {
-  entityType,
-  entityId,
-  returnTo,
-  current = null,
-  legend = 'Gut score',
-  hint,
-} = Astro.props;
-const scores = Array.from({ length: 11 }, (_, n) => n);
-// The scale's anchors, in one small line under the buttons.
-const anchors = [4, 5, 7, 9, 10].map((n) => `${n} ${scoreWord(n * 10)}`).join(' · ');
+const { entityType, entityId, returnTo, current = null, legend = 'Gut score', hint } = Astro.props;
 ---
 
-<form method="post" action="/api/write/rating" data-gut-scale>
+<form method="post" action="/api/write/rating" class="gut-scale" data-gut-scale>
   <input type="hidden" name="entity_type" value={entityType} />
   <input type="hidden" name="entity_id" value={entityId} />
   <input type="hidden" name="return_to" value={returnTo} />
-  <fieldset>
-    <legend>
-      <span class="legend-title">{legend}</span>
-      {hint && <span class="hint">{hint}</span>}
-    </legend>
-    <div class="scale">
-      {
-        scores.map((n) => (
-          <button type="submit" name="gut_score" value={n} class:list={['step', { current: current === n }]} style={`--h: ${scoreHue(n * 10)}`} aria-keyshortcuts={String(n)} title={`${n}: ${scoreWord(n * 10)}. Type ${n}`}>
-            {n}
-            {current === n && <span class="visually-hidden"> (current)</span>}
-          </button>
-        ))
-      }
-    </div>
-    <p class="anchors">{anchors}</p>
-  </fieldset>
+  <AxisSlider name="gut_score" id={`gut-quick-${entityId}`} label={legend} hint={hint} value={current} />
+  <button type="submit" class="button button--primary save" data-gut-save>
+    {current === null ? 'Save' : `Save ${current}`}
+  </button>
 </form>
 
 <script>
-  // Typing the score presses its button: "7" saves a 7. A "1" waits a
-  // moment for a "0" to make 10. Not while typing in a field, and only
-  // when the page has one scale, so a keystroke can't land on the wrong one.
-  // The scale is looked up on each key, not once: Now playing swaps in the
-  // next song's (and its scale) without loading the page.
+  // Save says what it will save, and waits for a score. Looked up on each
+  // event, not once: Now playing swaps in the next song's scale in place.
+  document.addEventListener('input', (event) => {
+    const form = (event.target as Element | null)?.closest?.('[data-gut-scale]');
+    if (!form) return;
+    const value = form.querySelector<HTMLInputElement>('.axis-number')?.value ?? '';
+    const save = form.querySelector<HTMLButtonElement>('[data-gut-save]');
+    if (!save) return;
+    save.textContent = value === '' ? 'Save' : `Save ${value}`;
+  });
+
+  // Save with no score yet: nothing is sent; the slider is offered instead.
+  // Captured, so it is seen before SoftForms sends the form.
+  document.addEventListener(
+    'submit',
+    (event) => {
+      const form = event.target as HTMLFormElement;
+      if (!form.matches?.('[data-gut-scale]')) return;
+      if ((form.querySelector<HTMLInputElement>('.axis-number')?.value ?? '') !== '') return;
+      event.preventDefault();
+      event.stopPropagation();
+      form.querySelector<HTMLElement>('input[type="range"]')?.focus();
+    },
+    true,
+  );
+
+  // Typing a score sets it: "7" is 7, "1" then "0" is 10, "." or "5" next adds a half.
+  // Enter saves. Not while typing in a field, and only when the page has one scale.
   const only = () => {
     const scales = document.querySelectorAll<HTMLFormElement>('[data-gut-scale]');
     return scales.length === 1 ? scales[0]! : null;
   };
-  if (only()) {
-    let pending: ReturnType<typeof setTimeout> | undefined;
-    // One score per scale: keys after it are ignored while it saves.
-    const sent = new WeakSet<HTMLFormElement>();
-    const press = (n: number) => {
-      const scale = only();
-      const button = scale?.querySelector<HTMLButtonElement>(`button[value="${n}"]`);
-      if (!scale || !button || sent.has(scale)) return;
-      sent.add(scale);
-      button.classList.add('pressed');
-      scale.requestSubmit(button);
-      // Saved in place (Now playing), the same scale can take another score.
-      setTimeout(() => sent.delete(scale), 1500);
-    };
-    document.addEventListener('keydown', (event) => {
-      if (!/^[0-9]$/.test(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
-      if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')) return;
-      const scale = only();
-      if (!scale) return;
-      event.preventDefault();
-      if (sent.has(scale)) return;
-      if (pending) {
-        // "1" then "0" is 10; "1" then anything else is the 1 it was.
-        clearTimeout(pending);
-        pending = undefined;
-        press(event.key === '0' ? 10 : 1);
-        return;
+  let typed = '';
+  let typedAt = 0;
+  document.addEventListener('keydown', (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('textarea, select, [contenteditable]') || target?.closest('input:not([type="range"])')) return;
+    const scale = only();
+    if (!scale) return;
+    if (event.key === 'Enter') {
+      // On a link or button, Enter is theirs.
+      if (target?.closest('a, button')) return;
+      const save = scale.querySelector<HTMLButtonElement>('[data-gut-save]');
+      if (save) {
+        event.preventDefault();
+        scale.requestSubmit(save);
       }
-      if (event.key === '1') {
-        scale.querySelector('button[value="1"]')?.classList.add('pressed');
-        pending = setTimeout(() => {
-          pending = undefined;
-          press(1);
-        }, 600);
-      } else {
-        press(Number(event.key));
+      return;
+    }
+    if (!/^[0-9.]$/.test(event.key)) return;
+    event.preventDefault();
+    // Within a moment of the last key, it carries on the same score.
+    const fresh = Date.now() - typedAt > 900;
+    typedAt = Date.now();
+    if (fresh || typed === '') typed = event.key === '.' ? '' : event.key;
+    else if (typed === '1' && event.key === '0') typed = '10';
+    else if (event.key === '.' || event.key === '5') typed = typed.includes('.') || typed === '10' ? typed : `${typed}.5`;
+    else typed = event.key;
+    const value = Number(typed);
+    if (typed === '' || !Number.isFinite(value) || value > 10) return;
+    // Through the slider, so it redraws as if dragged there.
+    const range = scale.querySelector<HTMLInputElement>('input[type="range"]');
+    if (range) {
+      range.value = String(value);
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      const number = scale.querySelector<HTMLInputElement>('.axis-number');
+      if (number) {
+        number.value = String(value);
+        number.dispatchEvent(new Event('input', { bubbles: true }));
       }
-    });
-  }
+    }
+  });
 </script>
 
 <style>
-  fieldset {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-  }
-
-  legend {
+  .gut-scale {
     display: grid;
-    gap: var(--space-1);
-    padding: 0;
-    margin-bottom: var(--space-4);
+    gap: var(--space-3);
   }
 
-  .legend-title {
-    font-size: var(--step-1);
-    font-weight: 700;
+  /* The slider's row has no rule under it here: the button closes it. */
+  .gut-scale :global(.axis) {
+    border-bottom: 0;
   }
 
-  .hint {
-    color: var(--text-muted);
-    font-size: var(--step--1);
-  }
-
-  .scale {
-    display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    gap: var(--space-2);
+  .save {
+    justify-self: stretch;
+    min-height: 3rem;
+    font-variant-numeric: tabular-nums;
   }
 
   @media (min-width: 36rem) {
-    .scale {
-      grid-template-columns: repeat(11, 1fr);
+    .save {
+      justify-self: start;
+      min-width: 10rem;
     }
-  }
-
-  .step {
-    min-height: 3.25rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-m);
-    background: var(--surface-1);
-    font-size: var(--step-1);
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-    touch-action: manipulation;
-  }
-
-  /* Each score's colour on the scale, as a thin edge underneath. */
-  .step {
-    border-bottom: 3px solid oklch(var(--score-l) var(--score-c) var(--h));
-  }
-
-  .anchors {
-    margin-top: var(--space-2);
-    color: var(--text-subtle);
-    font-size: var(--step--1);
-  }
-
-  .step:hover {
-    border-color: var(--text-subtle);
-    background: var(--surface-2);
-  }
-
-  .step:active {
-    transform: scale(0.96);
-  }
-
-  .step.current,
-  .step.pressed {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
   }
 </style>
