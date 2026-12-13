@@ -243,8 +243,9 @@ const meta = (a: RosterArtist) =>
 
   .artists-page .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
-    gap: var(--space-5) var(--space-4);
+    /* Three across on a phone: two were 320,000px of scrolling for 3,000 faces. */
+    grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+    gap: var(--space-4) var(--space-3);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -339,7 +340,7 @@ const meta = (a: RosterArtist) =>
      any order (the groups only split the wall A to Z). */
   .artists-page .grid > li {
     content-visibility: auto;
-    contain-intrinsic-block-size: auto 13rem;
+    contain-intrinsic-block-size: auto 10rem;
   }
 
   .artists-page .credited {
