@@ -1,0 +1,98 @@
+---
+/**
+ * A paragraph or more of prose cut to a few lines, with More to read the
+ * rest and Less to fold it again. The button only appears when the text is
+ * longer than the cut; without JavaScript the whole text shows. A "foot"
+ * slot (a source) sits on the same line as the button.
+ */
+interface Props {
+  /** Lines shown on a phone; one more where the page is wide. */
+  lines?: number;
+  class?: string;
+}
+
+const { lines = 3, class: className } = Astro.props;
+---
+
+<div class:list={['read-more', className]} data-read-more style={`--lines: ${lines}`}>
+  <div class="body" data-body>
+    <slot />
+  </div>
+  <div class="foot">
+    <button type="button" class="toggle" data-toggle aria-expanded="false" hidden>More</button>
+    <slot name="foot" />
+  </div>
+</div>
+
+<script>
+  import { onContent } from '../lib/client/on-content';
+
+  onContent(() => {
+    for (const box of document.querySelectorAll<HTMLElement>('[data-read-more]:not([data-wired])')) {
+      box.dataset.wired = '';
+      const body = box.querySelector<HTMLElement>('[data-body]')!;
+      const toggle = box.querySelector<HTMLButtonElement>('[data-toggle]')!;
+      box.dataset.cut = '';
+      // Only worth a button when the cut hides something.
+      const fits = () => body.scrollHeight <= body.clientHeight + 2;
+      const check = () => {
+        if (toggle.getAttribute('aria-expanded') === 'true') return;
+        toggle.hidden = fits();
+      };
+      toggle.addEventListener('click', () => {
+        const open = toggle.getAttribute('aria-expanded') !== 'true';
+        toggle.setAttribute('aria-expanded', String(open));
+        toggle.textContent = open ? 'Less' : 'More';
+        if (open) delete box.dataset.cut;
+        else box.dataset.cut = '';
+      });
+      new ResizeObserver(check).observe(body);
+      check();
+    }
+  });
+</script>
+
+<style>
+  .read-more[data-cut] .body {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: var(--lines);
+    line-clamp: var(--lines);
+    overflow: hidden;
+  }
+
+  @media (min-width: 48rem) {
+    .read-more[data-cut] .body {
+      -webkit-line-clamp: calc(var(--lines) + 1);
+      line-clamp: calc(var(--lines) + 1);
+    }
+  }
+
+  /* Several paragraphs fold as one run of lines. */
+  .read-more[data-cut] .body :global(p) {
+    display: inline;
+  }
+
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-4);
+    margin-top: var(--space-1);
+    font-size: var(--step--1);
+  }
+
+  .toggle {
+    min-height: 2rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--step--1);
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
+  }
+</style>

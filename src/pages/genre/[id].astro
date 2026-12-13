@@ -1,4 +1,5 @@
 ---
+import ReadMore from '../../components/ReadMore.astro';
 import { pictureAt } from '../../lib/pictures';
 /**
  * A genre: where it sits (every parent, since a genre can belong to more
@@ -84,12 +85,14 @@ const list = (items: string[]) =>
       {
         genre.description && (
           <div class="about">
-            <p>{genre.description}</p>
-            {genre.descriptionUrl && (
-              <p class="source">
-                <a href={genre.descriptionUrl} rel="noopener" target="_blank">From Wikipedia</a>
-              </p>
-            )}
+            <ReadMore>
+              <p>{genre.description}</p>
+              {genre.descriptionUrl && (
+                <span slot="foot" class="source">
+                  <a href={genre.descriptionUrl} rel="noopener" target="_blank">From Wikipedia</a>
+                </span>
+              )}
+            </ReadMore>
           </div>
         )
       }
@@ -475,7 +478,6 @@ const list = (items: string[]) =>
   }
 
   .about .source {
-    margin-top: var(--space-1);
     font-size: var(--step--1);
   }
 </style>

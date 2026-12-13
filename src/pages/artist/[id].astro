@@ -984,6 +984,23 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
     .hero-text {
       justify-content: space-between;
     }
+
+    /* The picture grows to the header's height (a taller crop, the face
+       kept near the top), so it ends with the facts and genres beside it
+       rather than leaving a gap under a small square. Square at least;
+       capped so a long list of members can't make it a column. */
+    .hero.with-portrait .portrait {
+      align-self: stretch;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .hero.with-portrait .frames {
+      flex: 1;
+      aspect-ratio: auto;
+      min-height: 20rem;
+      max-height: 36rem;
+    }
   }
 
   .hero-text {
