@@ -131,22 +131,17 @@ import { isStandInKey } from '../../../lib/stand-in-art';
     <section aria-labelledby="cover-heading" class="form-card" id="cover">
       <h2 id="cover-heading">{coverEditions.length > 1 ? 'Covers' : 'Cover'}</h2>
       <ul role="list" class="covers">
-        {coverEditions.map((e) => (
-          <li class="cover-row">
-            <span class="cover-big"><CoverArt artKey={e.art_key} title={e.title} sizes="8rem" /></span>
-            <div class="cover-ways">
-              {coverEditions.length > 1 && (
-                <p class="cover-edition">
-                  {e.note ?? e.title}
-                  {e.id === album.canonical_release_id && <span class="muted small"> · the album's cover</span>}
-                </p>
-              )}
+        {coverEditions.map((e, i) => {
+          // The first edition's ways in stay open; each further edition's
+          // fold under its cover, so two editions are not two screens of forms.
+          const ways = (
+            <>
               <form method="post" action="/api/write/album/edit" class="cover-way">
                 <input type="hidden" name="id" value={id} />
                 <input type="hidden" name="intent" value="cover" />
                 <input type="hidden" name="edition" value={e.id} />
                 <button class="button" type="submit">{e.art_key && !isStandInKey(e.art_key) ? 'Find a cover again' : 'Find a cover'}</button>
-                <span class="hint">Looks on the Cover Art Archive, Apple Music, Spotify and Genius; the archive's back cover, booklet and disc come too.</span>
+                {i === 0 && <span class="hint">Looks on the Cover Art Archive, Apple Music, Spotify and Genius; the archive's back cover, booklet and disc come too.</span>}
               </form>
               <form method="post" action="/api/write/album/cover" class="cover-way cover-link">
                 <input type="hidden" name="id" value={id} />
@@ -175,6 +170,26 @@ import { isStandInKey } from '../../../lib/stand-in-art';
                   <button class="button" type="submit">Upload</button>
                 </span>
               </form>
+            </>
+          );
+          return (
+          <li class="cover-row">
+            <span class="cover-big"><CoverArt artKey={e.art_key} title={e.title} sizes="8rem" /></span>
+            <div class="cover-ways">
+              {coverEditions.length > 1 && (
+                <p class="cover-edition">
+                  {e.note ?? e.title}
+                  {e.id === album.canonical_release_id && <span class="muted small"> · the album's cover</span>}
+                </p>
+              )}
+              {i === 0 ? (
+                ways
+              ) : (
+                <details class="cover-fold">
+                  <summary>Change this cover</summary>
+                  <div class="cover-fold-body">{ways}</div>
+                </details>
+              )}
               {(pictures.get(e.id) ?? []).length > 0 && (
                 <ul role="list" class="pictures">
                   {pictures.get(e.id)!.map((picture) => (
@@ -193,7 +208,8 @@ import { isStandInKey } from '../../../lib/stand-in-art';
               )}
             </div>
           </li>
-        ))}
+          );
+        })}
       </ul>
     </section>
 
@@ -713,6 +729,47 @@ import { isStandInKey } from '../../../lib/stand-in-art';
     display: grid;
     gap: var(--space-4);
     min-width: 0;
+  }
+
+  .cover-fold summary {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--target);
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 650;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .cover-fold summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .cover-fold summary::after {
+    content: '';
+    width: 0.45rem;
+    height: 0.45rem;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    rotate: 45deg;
+    translate: 0 -0.15rem;
+  }
+
+  .cover-fold[open] summary::after {
+    rotate: 225deg;
+    translate: 0 0.1rem;
+  }
+
+  .cover-fold summary:hover {
+    color: var(--text);
+  }
+
+  .cover-fold-body {
+    display: grid;
+    gap: var(--space-4);
+    margin-top: var(--space-2);
   }
 
   .cover-edition {
