@@ -11,6 +11,7 @@
  */
 import { env } from 'cloudflare:workers';
 import Base from '../layouts/Base.astro';
+import NowFacts from '../components/NowFacts.astro';
 import RatingSheet from '../components/RatingSheet.astro';
 import Score from '../components/Score.astro';
 import { ratingHistory } from '../lib/ratings';
@@ -20,6 +21,7 @@ import { activeWeights } from '../lib/weights';
 import { findRecording } from '../lib/recording-match';
 import { scorePreview } from '../lib/score-preview';
 import { songQueue } from '../lib/audio';
+import { nowFacts } from '../lib/now-facts';
 
 const user = Astro.locals.user;
 if (!user) return Astro.redirect('/manage');
@@ -103,19 +105,9 @@ const here = hereId
       .first<Here>()
   : null;
 
-const [history, weights, creditRows] = here
-  ? await Promise.all([
-      ratingHistory(user.id, 'recording', here.id),
-      activeWeights(user.id),
-      env.DB.prepare(
-        `SELECT cr.label, a.id, coalesce(ac.credited_as, a.name) AS name
-         FROM artist_credit ac JOIN artist a ON a.id = ac.artist_id JOIN credit_role cr ON cr.id = ac.role
-         WHERE ac.entity_type = 'recording' AND ac.entity_id = ?
-         ORDER BY cr.family = 'artist' DESC, cr.label, ac.position`,
-      )
-        .bind(here.id)
-        .all<{ label: string; id: string; name: string }>(),
-    ])
+// Everything about it at a glance (now-facts.ts), read alongside the rating.
+const [history, weights, facts] = here
+  ? await Promise.all([ratingHistory(user.id, 'recording', here.id), activeWeights(user.id), nowFacts(user.id, here.id)])
   : [[], null, null];
 // LRCLIB entries marked wrong for this song (0081): the page's lyrics pass them over.
 const rejectedLyrics = here
@@ -124,8 +116,6 @@ const rejectedLyrics = here
     )
   : [];
 const preview = here && weights ?await scorePreview(user.id, 'recording', here.id, history[0], weights) : null;
-const credits = new Map<string, { id: string; name: string }[]>();
-for (const c of creditRows?.results ?? []) credits.set(c.label, [...(credits.get(c.label) ?? []), c]);
 
 // Each of Spotify's artists in the catalogue: by Spotify id, else by name among the song's credits.
 const known = song
@@ -232,7 +222,12 @@ const ICON = {
             <p class="muted">Start something in Spotify, or press Listen on any track or album here. This page follows along.</p>
           </section>
 
-          {/* Lyrics first when there are any, then the rating and credits (16 Nov). */}
+          {/* Everything about the song at a glance, swapped with the song's part (#now-song) when the song changes. */}
+          <div id="now-facts" class="facts-part" data-song-id={song?.spotifyId ?? ''}>
+            {song && facts && <NowFacts facts={facts} />}
+          </div>
+
+          {/* Then the lyrics when there are any, then the rating (16 Nov). */}
           <section aria-labelledby="lyrics-heading" class="lyrics" data-lyrics-box hidden>
             <h2 id="lyrics-heading">Lyrics</h2>
             <ol class="lines" id="lyrics-lines" data-lyrics role="list"></ol>
@@ -256,36 +251,20 @@ const ICON = {
             {
               song && here && (
                 <>
-                  <section aria-labelledby="rate-heading" class="rate" data-rate>
-                    <div class="rate-head">
-                      <h2 id="rate-heading">Your rating</h2>
+                  {/* Unrated, the sheet is open to rate; rated, it folds to the score and opens to change it. */}
+                  <details class="rate" data-rate open={!history[0]}>
+                    <summary class="rate-head">
+                      <h2 id="rate-heading">{history[0] ? 'Your rating' : 'Rate it'}</h2>
                       {/* Redrawn after each save (the script below). */}
                       <span data-now-score>
                         <Score quality={here.quality} personal={here.personal} size="m" />
                       </span>
-                    </div>
+                      <span class="rate-open" aria-hidden="true">
+                        <svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" /></svg>
+                      </span>
+                    </summary>
                     <RatingSheet entityType="recording" entityId={here.id} current={history[0]} returnTo="/now" preview={preview!} />
-                  </section>
-                  {credits.size > 0 && (
-                    <section aria-labelledby="credits-heading" class="credits">
-                      <h2 id="credits-heading">Credits</h2>
-                      <dl>
-                        {[...credits].map(([label, people]) => (
-                          <div>
-                            <dt>{label}</dt>
-                            <dd>
-                              {people.map((p, i) => (
-                                <>
-                                  {i > 0 && ', '}
-                                  <a href={`/artist/${p.id}`}>{p.name}</a>
-                                </>
-                              ))}
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                    </section>
-                  )}
+                  </details>
                 </>
               )
             }
@@ -599,9 +578,17 @@ const ICON = {
       for (let attempt = 0; attempt < 5 && clock.state?.track?.spotifyId === id; attempt++) {
         try {
           const html = await (await fetch(url, { headers: { accept: 'text/html' } })).text();
-          const fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('now-song');
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const fresh = doc.getElementById('now-song');
           if (fresh?.dataset.songId === id) {
             song.innerHTML = fresh.innerHTML;
+            // Its facts at a glance, above the lyrics, follow with it.
+            const facts = document.getElementById('now-facts');
+            const freshFacts = doc.getElementById('now-facts');
+            if (facts && freshFacts) {
+              facts.innerHTML = freshFacts.innerHTML;
+              facts.dataset.songId = id;
+            }
             song.dataset.songId = id;
             song.dataset.links = fresh.dataset.links ?? 'null';
             song.dataset.recording = fresh.dataset.recording ?? '';
@@ -1057,43 +1044,135 @@ const ICON = {
     gap: var(--space-4);
   }
 
+  .facts-part:empty {
+    display: none;
+  }
+
+  /* The rating, folded to its score once given: a bar that opens the sheet. */
   .rate {
-    display: grid;
-    gap: var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: color-mix(in srgb, var(--surface-1) 85%, transparent);
+  }
+
+  .rate[open] {
+    padding-bottom: var(--space-3);
   }
 
   /* "Your rating" with the score it makes, kept current as it saves. */
   .rate-head {
     display: flex;
-    align-items: baseline;
-    justify-content: space-between;
+    align-items: center;
     gap: var(--space-3);
+    min-height: var(--target);
+    padding: var(--space-2) var(--space-3);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .rate-head::-webkit-details-marker {
+    display: none;
+  }
+
+  .rate-head h2 {
+    margin-right: auto;
+  }
+
+  .rate-open svg {
+    display: block;
+    width: 1rem;
+    height: 1rem;
+    fill: none;
+    stroke: var(--text-muted);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: rotate 0.2s;
+  }
+
+  .rate[open] .rate-open svg {
+    rotate: 180deg;
+  }
+
+  .rate > :global(:not(summary)) {
+    margin-inline: var(--space-3);
   }
 
   h2 {
     font-size: var(--step-1);
   }
 
-  .credits dl {
-    display: grid;
-    gap: var(--space-2);
-    margin: var(--space-3) 0 0;
+  /* Phones: the cover beside the names, not above them, so the facts come
+     into the first screen with the controls. */
+  @media (max-width: 47.99rem) {
+    .player {
+      grid-template-columns: 7.5rem minmax(0, 1fr);
+      grid-template-areas:
+        'cover titles'
+        'progress progress'
+        'controls controls'
+        'device device';
+      align-items: center;
+      column-gap: var(--space-4);
+      justify-items: stretch;
+      text-align: left;
+    }
+
+    .cover {
+      grid-area: cover;
+      width: 100%;
+      margin: 0;
+      border-radius: var(--radius-m);
+    }
+
+    .titles {
+      grid-area: titles;
+    }
+
+    .player h1 {
+      font-size: var(--step-1);
+    }
+
+    .progress {
+      grid-area: progress;
+      width: 100%;
+    }
+
+    .controls {
+      grid-area: controls;
+    }
+
+    .device {
+      grid-area: device;
+      margin-top: calc(var(--space-2) * -1);
+      text-align: center;
+    }
   }
 
-  .credits div {
-    display: grid;
-    grid-template-columns: 7rem minmax(0, 1fr);
-    gap: var(--space-3);
-    font-size: var(--step--1);
-  }
+  /* Wide: the player, its facts and the rating on the left; the lyrics,
+     following along, on the right. */
+  @media (min-width: 64rem) {
+    .now {
+      --content-max: 70rem;
+      grid-template-columns: minmax(0, 26rem) minmax(0, 1fr);
+      align-items: start;
+      column-gap: var(--space-7);
+    }
 
-  .credits dt {
-    color: var(--text-muted);
-  }
+    .now > :global(*) {
+      grid-column: 1;
+    }
 
-  .credits dd {
-    margin: 0;
-    font-weight: 600;
+    .now > .lyrics {
+      grid-column: 2;
+      grid-row: 1 / span 4;
+      position: sticky;
+      top: calc(var(--header-h, 4.5rem) + var(--space-3));
+    }
+
+    .now > .empty {
+      grid-column: 1 / -1;
+    }
   }
 
   .outside {

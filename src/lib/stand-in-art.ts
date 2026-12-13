@@ -108,7 +108,10 @@ export async function fillStandInArt(opts: { budgetMs?: number; albumIds?: strin
      FROM release_group g JOIN v_release_group_canonical c ON c.release_group_id = g.id JOIN release r ON r.id = c.release_id
      WHERE (r.art_key IS NULL
             -- A demo on its artist's picture, in case its released version has come since.
-            OR (r.art_key GLOB '${FROM_ARTIST_GLOB}' AND EXISTS (SELECT 1 FROM album_demo d WHERE d.release_group_id = g.id))) ${only}`,
+            OR (r.art_key GLOB '${FROM_ARTIST_GLOB}' AND EXISTS (SELECT 1 FROM album_demo d WHERE d.release_group_id = g.id))) ${only}
+     -- Demos, then the newest: the night's budget ran out on the same old
+     -- backlog every time, and new albums (the Bellion demos, 13 Dec) waited for ever.
+     ORDER BY demo DESC, g.created_at DESC`,
   )
     .bind(...(opts.albumIds ? [JSON.stringify(opts.albumIds)] : []))
     .all<Bare>();
