@@ -79,6 +79,7 @@ const { heading, id = 'credits-heading', groups } = Astro.props;
 
 <style>
   .credits-panel {
+    container-type: inline-size;
     padding: var(--space-5);
     border: 1px solid var(--border);
     border-radius: var(--radius-l);
@@ -115,6 +116,15 @@ const { heading, id = 'credits-heading', groups } = Astro.props;
     padding: 0.3rem 0;
     border-bottom: 1px dashed var(--border);
     font-size: var(--step--1);
+  }
+
+  /* In a narrow column (the album page's side), the role over its people:
+     side by side, the names had half of too little room. */
+  @container (max-width: 22rem) {
+    dd {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1px;
+    }
   }
 
   .family dd:last-child {

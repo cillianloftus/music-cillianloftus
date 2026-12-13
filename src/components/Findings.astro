@@ -1,10 +1,9 @@
 ---
 /**
- * Patterns found in the ratings (src/lib/discover.ts), one card each: the
- * finding as a sentence, the numbers behind it underneath. A finding about
- * something with a page links there. The arrow says which way it goes;
- * the words say it too, so colour is never the only cue.
+ * Patterns found in the ratings (src/lib/discover.ts), a tile each
+ * (FindingCard), a few at a time with the rest one tap away.
  */
+import FindingCard from './FindingCard.astro';
 import type { Finding } from '../lib/discover';
 
 interface Props {
@@ -30,23 +29,7 @@ const more = findings.slice(show);
 <div class="findings-box" data-rotate={rotate} data-show={show}>
 <ul class="findings" role="list" data-first>
   {
-    first.map((f, i) => (
-      <li class:list={['finding', `finding--${f.tone}`, { 'finding--link': f.href, 'finding--hunch': f.confidence === 'hunch' }]} data-rank={i} data-key={f.key}>
-        <span class="mark" aria-hidden="true">
-          {f.tone === 'up' ? '↑' : f.tone === 'down' ? '↓' : '∿'}
-        </span>
-        <p class="headline">{f.href ? <a href={f.href}>{f.headline}</a> : f.headline}</p>
-        <p class="detail">
-          {f.confidence === 'hunch' && <span class="hunch">Hunch</span>}
-          {f.detail}
-        </p>
-        {f.playlist && (
-          <a class="playlist" href={f.playlist}>
-            Make it a playlist
-          </a>
-        )}
-      </li>
-    ))
+    first.map((f, i) => <FindingCard finding={f} rank={i} />)
   }
 </ul>
 {
@@ -54,23 +37,7 @@ const more = findings.slice(show);
     <details class="more" hidden={!moreList}>
       <summary data-more-count>{more.length} more</summary>
       <ul class="findings" role="list" data-more>
-        {more.map((f, i) => (
-          <li class:list={['finding', `finding--${f.tone}`, { 'finding--link': f.href, 'finding--hunch': f.confidence === 'hunch' }]} data-rank={show + i} data-key={f.key}>
-            <span class="mark" aria-hidden="true">
-              {f.tone === 'up' ? '↑' : f.tone === 'down' ? '↓' : '∿'}
-            </span>
-            <p class="headline">{f.href ? <a href={f.href}>{f.headline}</a> : f.headline}</p>
-            <p class="detail">
-              {f.confidence === 'hunch' && <span class="hunch">Hunch</span>}
-              {f.detail}
-            </p>
-            {f.playlist && (
-              <a class="playlist" href={f.playlist}>
-                Make it a playlist
-              </a>
-            )}
-          </li>
-        ))}
+        {more.map((f, i) => <FindingCard finding={f} rank={show + i} />)}
       </ul>
     </details>
   )
@@ -119,116 +86,11 @@ const more = findings.slice(show);
 
   .findings {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
     gap: var(--space-3);
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-
-  .finding {
-    position: relative;
-    display: grid;
-    grid-template-columns: 2rem minmax(0, 1fr);
-    column-gap: var(--space-3);
-    row-gap: var(--space-1);
-    align-content: start;
-    padding: var(--space-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-m);
-    background: var(--surface-1);
-  }
-
-  .finding--link:hover {
-    border-color: var(--accent);
-  }
-
-  .mark {
-    grid-row: 1 / span 3;
-    display: grid;
-    place-items: center;
-    width: 2rem;
-    height: 2rem;
-    border-radius: 50%;
-    background: var(--surface-2);
-    color: var(--text-muted);
-    font-weight: 800;
-  }
-
-  .finding--up .mark {
-    background: color-mix(in srgb, oklch(0.7 0.16 150) 22%, transparent);
-    color: oklch(0.78 0.16 150);
-  }
-
-  .finding--down .mark {
-    background: color-mix(in srgb, oklch(0.65 0.18 30) 22%, transparent);
-    color: oklch(0.75 0.16 30);
-  }
-
-  .headline {
-    font-weight: 650;
-    line-height: 1.35;
-    text-wrap: pretty;
-  }
-
-  .headline a {
-    text-decoration: none;
-  }
-
-  /* The whole card is the link. */
-  .headline a::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-  }
-
-  .headline a:focus-visible {
-    outline: none;
-  }
-
-  .headline a:focus-visible::after {
-    outline: 3px solid var(--focus);
-    outline-offset: 2px;
-  }
-
-  /* Not yet clear of chance: said so in words, not just a shade. */
-  .hunch {
-    display: inline-block;
-    margin-right: var(--space-1);
-    padding: 0 0.45rem;
-    border: 1px dashed var(--border);
-    border-radius: 999px;
-    color: var(--text-muted);
-    font-size: 0.72rem;
-    font-weight: 650;
-    letter-spacing: 0.02em;
-  }
-
-  .finding--hunch {
-    border-style: dashed;
-  }
-
-  .detail {
-    color: var(--text-muted);
-    font-size: var(--step--1);
-  }
-
-  /* A second link inside the card: lifted above the card-wide one. */
-  .playlist {
-    position: relative;
-    z-index: 1;
-    grid-column: 2;
-    width: fit-content;
-    margin-top: var(--space-1);
-    color: var(--accent);
-    font-size: var(--step--1);
-    font-weight: 650;
-    text-decoration: none;
-  }
-
-  .playlist:hover {
-    text-decoration: underline;
   }
 
   .more {
@@ -242,23 +104,5 @@ const more = findings.slice(show);
     font-size: var(--step--1);
     font-weight: 650;
     cursor: pointer;
-  }
-
-  @media (prefers-color-scheme: light) {
-    :root:not([data-theme='dark']) .finding--up .mark {
-      color: oklch(0.5 0.15 150);
-    }
-
-    :root:not([data-theme='dark']) .finding--down .mark {
-      color: oklch(0.5 0.17 30);
-    }
-  }
-
-  :global(:root[data-theme='light']) .finding--up .mark {
-    color: oklch(0.5 0.15 150);
-  }
-
-  :global(:root[data-theme='light']) .finding--down .mark {
-    color: oklch(0.5 0.17 30);
   }
 </style>

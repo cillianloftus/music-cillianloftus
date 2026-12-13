@@ -293,6 +293,16 @@ for (const person of people) {
 // summarised by role. Then every credit, by kind, in a section of its own
 // that opens on request. Nobody is left out; nothing crowds the page.
 const KEY_PER_ROLE = 3;
+/** The other roles in a line: "Arranger, mixing engineer, recording engineer (2)", a count only where more than one hold it. */
+const alsoCredited = (roles: [string, { role_label: string }[]][]) =>
+  roles
+    .map(([, list], i) => {
+      const own = list[0]!.role_label;
+      // Lower case after the first, unless it carries capitals of its own (MIDI, DJ).
+      const label = i === 0 || !/^[A-Z][^A-Z]*$/.test(own) ? own : own.toLowerCase();
+      return list.length > 1 ? `${label} (${list.length})` : label;
+    })
+    .join(', ');
 // The key roles in full (well, their top few); everything else as one line of role counts.
 const keyRoles = [...byRole].filter(([, list]) => list[0]!.key_order != null).sort(([, a], [, b]) => a[0]!.key_order! - b[0]!.key_order!);
 const playerRoles = [...byRole].filter(([, list]) => list[0]!.key_order == null);
@@ -556,7 +566,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
                   more: allCreditsShown && list.length > KEY_PER_ROLE ? { href: '#all-credits', text: `+${list.length - KEY_PER_ROLE} more` } : undefined,
                 })),
                 ...(allCreditsShown && playerRoles.length > 0
-                  ? [{ role: 'Also credited', plain: playerRoles.map(([, list]) => `${list[0]!.role_label} ${list.length}`).join(' · ') }]
+                  ? [{ role: 'Also credited', plain: alsoCredited(playerRoles) }]
                   : []),
               ],
             },

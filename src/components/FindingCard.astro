@@ -1,0 +1,219 @@
+---
+/**
+ * One pattern found in the ratings (src/lib/discover.ts), drawn as the
+ * home board's tiles are: what kind of finding in small capitals, the score
+ * it turns on large with its distance from the rest, then what it is about
+ * and the numbers behind it. A finding about something with a page links
+ * there. Which way it goes is said in words (the label), never by colour
+ * alone. Listed by Findings.
+ */
+import type { Finding } from '../lib/discover';
+import { scoreTone } from '../lib/format';
+
+interface Props {
+  finding: Finding;
+  rank: number;
+}
+
+const { finding: f, rank } = Astro.props;
+
+/** What sort of finding, in a couple of words. */
+function label(f: Finding): string {
+  if (f.label) return f.label;
+  switch (f.kind) {
+    case 'trend':
+      return 'A pattern';
+    case 'gut':
+      return 'Your gut';
+    case 'odd':
+      return f.tone === 'up' ? 'Stands out' : 'The odd one out';
+    case 'axes':
+      return 'Your axes';
+    case 'consistency':
+      return 'Consistency';
+    default:
+      return 'Noticed';
+  }
+}
+
+const tone = f.figure != null ? scoreTone(f.figure) : null;
+---
+
+<li class:list={['finding', `finding--${f.tone}`, { 'finding--link': f.href, 'finding--hunch': f.confidence === 'hunch' }]} data-rank={rank} data-key={f.key}>
+  <p class="eyebrow">
+    {label(f)}
+    {f.confidence === 'hunch' && <span class="hunch">Hunch</span>}
+  </p>
+  {
+    f.figure != null && tone && (
+      <p class="figure" aria-hidden="true">
+        <span class:list={['big', tone.className]} style={tone.style}>
+          {f.figure}
+        </span>
+        {f.delta != null && f.delta !== 0 && (
+          <span class:list={['delta', f.delta > 0 ? 'up' : 'down']}>
+            {f.delta > 0 ? '▲' : '▼'} {Math.abs(f.delta)}
+          </span>
+        )}
+      </p>
+    )
+  }
+  <p class="headline">
+    {
+      f.href ? (
+        <a href={f.href}>
+          {f.lead ? (
+            <>
+              <span aria-hidden="true">{f.lead}</span>
+              <span class="visually-hidden">{f.headline}</span>
+            </>
+          ) : (
+            f.headline
+          )}
+        </a>
+      ) : f.lead ? (
+        <>
+          <span aria-hidden="true">{f.lead}</span>
+          <span class="visually-hidden">{f.headline}</span>
+        </>
+      ) : (
+        f.headline
+      )
+    }
+  </p>
+  <p class="detail">{f.detail}</p>
+  {
+    f.playlist && (
+      <a class="playlist" href={f.playlist}>
+        Make it a playlist
+      </a>
+    )
+  }
+</li>
+
+<style>
+  .finding {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l, var(--radius-m));
+    background: color-mix(in srgb, var(--surface-1) 85%, transparent);
+    transition: border-color 0.2s;
+  }
+
+  .finding--link:hover {
+    border-color: var(--accent);
+  }
+
+  .eyebrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .figure {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+  }
+
+  .big {
+    font-size: clamp(2rem, 1.6rem + 1.4vw, 2.5rem);
+    font-weight: 850;
+    letter-spacing: -0.04em;
+    line-height: 1;
+  }
+
+  .delta {
+    font-size: var(--step--1);
+    font-weight: 750;
+  }
+
+  .delta.up {
+    color: oklch(var(--score-l) var(--score-c) 145);
+  }
+
+  .delta.down {
+    color: oklch(var(--score-l) var(--score-c) 30);
+  }
+
+  .headline {
+    margin-top: var(--space-1);
+    font-weight: 700;
+    line-height: 1.3;
+    text-wrap: pretty;
+  }
+
+  .headline a {
+    text-decoration: none;
+  }
+
+  /* The whole card is the link. */
+  .headline a::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+
+  .headline a:focus-visible {
+    outline: none;
+  }
+
+  .headline a:focus-visible::after {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .detail {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+  }
+
+  /* Not yet clear of chance: said so in words, not just a shade. */
+  .hunch {
+    padding: 0 0.45rem;
+    border: 1px dashed var(--border);
+    border-radius: 999px;
+    letter-spacing: 0.02em;
+    text-transform: none;
+  }
+
+  .finding--hunch {
+    border-style: dashed;
+  }
+
+  /* A second link inside the card: lifted above the card-wide one. */
+  .playlist {
+    position: relative;
+    z-index: 1;
+    width: fit-content;
+    margin-top: auto;
+    padding-top: var(--space-2);
+    color: var(--accent);
+    font-size: var(--step--1);
+    font-weight: 650;
+    text-decoration: none;
+  }
+
+  .playlist:hover {
+    text-decoration: underline;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .finding {
+      transition: none;
+    }
+  }
+</style>

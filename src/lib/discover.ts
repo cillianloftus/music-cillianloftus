@@ -418,6 +418,17 @@ export interface Finding {
    * ratings. Findings without a test are 'clear'.
    */
   confidence?: 'clear' | 'hunch';
+  /**
+   * A score to lead with, drawn large (Findings.astro): the group's average
+   * or the song's score. With it, `delta` is how far that sits from the rest
+   * and `lead` names what it is about in a few words, the headline's
+   * sentence kept for reading aloud.
+   */
+  figure?: number;
+  delta?: number;
+  lead?: string;
+  /** What sort of finding, in a couple of words, over it; by kind when not given. */
+  label?: string;
 }
 
 const round = (x: number) => Math.round(x);
@@ -608,6 +619,10 @@ function groupFindings(facts: TrackFact[], opts: Options, tally: Tally): Finding
       tracks: g.scores.length,
       tone: diff > 0 ? 'up' : 'down',
       href: g.href,
+      figure: round(m),
+      delta: round(diff),
+      lead: g.subject,
+      label: diff > 0 ? 'Above the rest' : 'Below the rest',
       // Only worth a playlist when it is the good end.
       playlist: diff > 0 && g.where ? playlistOf(g.where) : undefined,
     });
@@ -833,6 +848,8 @@ function oddOnes(facts: TrackFact[], tally: Tally, opts: Options = {}): Finding[
         tracks: tracks.length,
         tone: diff > 0 ? 'up' : 'down',
         href: `/track/${f.id}`,
+        figure: round(f.score),
+        delta: round(diff),
       });
     }
   }

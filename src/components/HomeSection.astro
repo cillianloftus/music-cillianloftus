@@ -109,7 +109,7 @@ const releaseCharts = charts
   : [];
 
 // Shared with the top of the page, which reads the same for its album.
-const sessions = part === 'rated' ? ratingSessions(await byLibrary('home:recent-ratings:v1', viewerId, () => recentRatings(viewerId, 30)), 4) : [];
+const sessions = part === 'rated' ? ratingSessions(await byLibrary('home:recent-ratings:v1', viewerId, () => recentRatings(viewerId, 30)), 12) : [];
 
 const genres = part === 'genres' ? await byLibrary('home:genres:v1', viewerId, () => lovedGenres(viewerId, 12)) : [];
 

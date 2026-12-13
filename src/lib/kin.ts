@@ -17,6 +17,9 @@ export interface Kin {
   closeness: number;
   sharedGenres: string[];
   sharedPeople: { id: string; name: string }[];
+  /** Their picture (artist_image), else their newest album's cover: for the shelf they are shown on. */
+  image_key?: string | null;
+  art_key?: string | null;
 }
 
 /** Cosine similarity between two sparse count vectors. */
@@ -38,7 +41,7 @@ export async function kinOf(artistId: string, limit = 6): Promise<Kin[]> {
   // A friend set apart (apart.ts) is never placed beside others, either way round.
   const setApart = await apart();
   if (setApart.artists.has(artistId)) return [];
-  const kin = await byDay(`kin:v2:${artistId}:${limit + 1}`, () => findKin(artistId, limit + 1));
+  const kin = await byDay(`kin:v3:${artistId}:${limit + 1}`, () => findKin(artistId, limit + 1));
   return kin.filter((k) => !setApart.artists.has(k.id)).slice(0, limit);
 }
 
@@ -139,14 +142,27 @@ async function findKin(artistId: string, limit: number): Promise<Kin[]> {
   const top = out.sort((a, b) => b.closeness - a.closeness).slice(0, limit);
   // Names for the few shown, not every candidate.
   if (top.length) {
-    const names = new Map(
+    const shown = new Map(
       (
-        await env.DB.prepare(`SELECT id, name FROM artist WHERE id IN (SELECT value FROM json_each(?1))`)
+        await env.DB.prepare(
+          `SELECT a.id, a.name,
+                  (SELECT i.key FROM artist_image i WHERE i.artist_id = a.id AND i.hidden = 0 ORDER BY i.position, i.key LIMIT 1) AS image_key,
+                  (SELECT x.art_key FROM artist_credit c2 JOIN v_release_group_canonical v ON v.release_group_id = c2.entity_id
+                   JOIN release x ON x.id = v.release_id JOIN release_group g ON g.id = c2.entity_id
+                   WHERE c2.artist_id = a.id AND c2.entity_type = 'release_group' AND c2.role = 'primary' AND x.art_key IS NOT NULL
+                   ORDER BY g.first_release_date DESC LIMIT 1) AS art_key
+           FROM artist a WHERE a.id IN (SELECT value FROM json_each(?1))`,
+        )
           .bind(JSON.stringify(top.map((k) => k.id)))
-          .all<{ id: string; name: string }>()
-      ).results.map((a) => [a.id, a.name]),
+          .all<{ id: string; name: string; image_key: string | null; art_key: string | null }>()
+      ).results.map((a) => [a.id, a]),
     );
-    for (const k of top) k.name = names.get(k.id) ?? 'Unknown';
+    for (const k of top) {
+      const a = shown.get(k.id);
+      k.name = a?.name ?? 'Unknown';
+      k.image_key = a?.image_key ?? null;
+      k.art_key = a?.art_key ?? null;
+    }
   }
   return top;
 }

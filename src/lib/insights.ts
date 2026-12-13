@@ -42,6 +42,9 @@ export interface ArtistRow {
   name: string;
   tracks: number;
   average: number;
+  /** Their picture (artist_image), else their newest album's cover. */
+  image_key: string | null;
+  art_key: string | null;
 }
 
 export interface Insights {
@@ -77,14 +80,21 @@ export async function insights(userId: string): Promise<Insights> {
       `SELECT substr(rated_at, 1, 7) AS month, count(*) AS count FROM rating WHERE user_id = ? GROUP BY month ORDER BY month`,
     ).bind(userId),
     env.DB.prepare(
-      `SELECT a.id, a.name, count(*) AS tracks, avg(s.quality_score) AS average
-       FROM v_recording_own_score s
-       JOIN artist_credit c ON c.entity_type = 'recording' AND c.entity_id = s.recording_id AND c.role = 'primary' AND c.position = 1
-       JOIN artist a ON a.id = c.artist_id
-       WHERE s.user_id = ?
-       GROUP BY a.id
-       ORDER BY tracks DESC, average DESC
-       LIMIT 8`,
+      `SELECT t.*,
+              (SELECT i.key FROM artist_image i WHERE i.artist_id = t.id AND i.hidden = 0 ORDER BY i.position, i.key LIMIT 1) AS image_key,
+              (SELECT x.art_key FROM artist_credit c2 JOIN v_release_group_canonical v ON v.release_group_id = c2.entity_id
+               JOIN release x ON x.id = v.release_id JOIN release_group g ON g.id = c2.entity_id
+               WHERE c2.artist_id = t.id AND c2.entity_type = 'release_group' AND c2.role = 'primary' AND x.art_key IS NOT NULL
+               ORDER BY g.first_release_date DESC LIMIT 1) AS art_key
+       FROM (SELECT a.id, a.name, count(*) AS tracks, avg(s.quality_score) AS average
+             FROM v_recording_own_score s
+             JOIN artist_credit c ON c.entity_type = 'recording' AND c.entity_id = s.recording_id AND c.role = 'primary' AND c.position = 1
+             JOIN artist a ON a.id = c.artist_id
+             WHERE s.user_id = ?
+             GROUP BY a.id
+             ORDER BY tracks DESC, average DESC
+             LIMIT 8) t
+       ORDER BY t.tracks DESC, t.average DESC`,
     ).bind(userId),
     env.DB.prepare(
       `SELECT substr(r.first_release_date, 1, 4) AS key, avg(s.quality_score) AS average, count(*) AS count

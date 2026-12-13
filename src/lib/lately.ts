@@ -48,6 +48,10 @@ export function ratedLately(facts: TrackFact[], now = Date.now()): Finding[] {
     strength: 3,
     tracks: recent.length,
     tone: Math.abs(gap) < 2 ? 'neutral' : gap > 0 ? 'up' : 'down',
+    label: `This ${label}`,
+    figure: round(avg),
+    delta: usual === null ? undefined : gap,
+    lead: `${plural(recent.length, 'song')} rated`,
   });
 
   const best = [...recent].sort((a, b) => b.score - a.score || (b.ratedAt ?? '').localeCompare(a.ratedAt ?? ''))[0]!;
@@ -61,6 +65,9 @@ export function ratedLately(facts: TrackFact[], now = Date.now()): Finding[] {
     tracks: 1,
     tone: 'up',
     href: `/track/${best.id}`,
+    label: 'Best new rating',
+    figure: round(best.score),
+    lead: `“${best.title}”${byOf(best) ? ` by ${byOf(best)}` : ''}`,
   });
 
   // Whose music took up the month's rating: the artist with the most.
@@ -77,11 +84,13 @@ export function ratedLately(facts: TrackFact[], now = Date.now()): Finding[] {
       key: `lately:artist:${busiest.id}`,
       kind: 'lately',
       headline: `${busiest.name} has had most of your attention: ${plural(busiest.scores.length, 'song')} rated this ${label}`,
-      detail: `Averaging ${round(mean(busiest.scores))}.`,
+      detail: `${plural(busiest.scores.length, 'song')} rated this ${label}, averaging ${round(mean(busiest.scores))}.`,
       strength: 2,
       tracks: busiest.scores.length,
       tone: 'neutral',
       href: `/artist/${busiest.id}`,
+      label: 'Most of your attention',
+      lead: busiest.name,
     });
   }
 
@@ -97,6 +106,10 @@ export function ratedLately(facts: TrackFact[], now = Date.now()): Finding[] {
       tracks: 1,
       tone: 'down',
       href: `/track/${worst.id}`,
+      label: 'The letdown',
+      figure: round(worst.score),
+      delta: -round(usual - worst.score),
+      lead: `“${worst.title}”${byOf(worst) ? ` by ${byOf(worst)}` : ''}`,
     });
   }
   return out;
@@ -125,6 +138,7 @@ export function heardLately(view: RecapView | null): Finding[] {
     tracks: recap.totals.songs,
     tone: 'neutral',
     href: '/recap/last-7-days',
+    label: 'Listening',
   });
 
   const artist = recap.artists[0];
@@ -139,6 +153,8 @@ export function heardLately(view: RecapView | null): Finding[] {
       tracks: artist.songs,
       tone: 'neutral',
       href: named?.id ? `/artist/${named.id}` : undefined,
+      label: artist.isNew ? 'New and most played' : 'Most played this week',
+      lead: named?.name ?? artist.key,
     });
   }
 
@@ -150,11 +166,13 @@ export function heardLately(view: RecapView | null): Finding[] {
       key: `lately:unrated:${unrated.recording}`,
       kind: 'lately',
       headline: `On repeat and not rated yet: “${song?.title ?? unrated.key}”`,
-      detail: `${plural(unrated.plays, 'play')} this week${song?.artist ? `, by ${song.artist}` : ''}.`,
+      detail: `${plural(unrated.plays, 'play')} this week${song?.artist ? `, by ${song.artist}` : ''}, and not rated yet.`,
       strength: 2,
       tracks: 1,
       tone: 'neutral',
       href: `/track/${unrated.recording}`,
+      label: 'On repeat',
+      lead: `“${song?.title ?? unrated.key}”`,
     });
   }
 
@@ -169,6 +187,7 @@ export function heardLately(view: RecapView | null): Finding[] {
       tracks: discovered.songs,
       tone: 'up',
       href: '/recap/last-7-days',
+      label: 'New to you',
     });
   }
   return out;
