@@ -6,12 +6,14 @@ import { ownerId } from '../../lib/auth/user';
  * One of your audio files, to the player (/play): the owner's only, signed
  * in, never cached by anyone else. Byte ranges are answered (206), so the
  * player can seek and the browser can stream rather than download it all.
+ * With ?download it comes as a file to save, under its own file name
+ * (/manage/files/download).
  */
 export const GET: APIRoute = async ({ params, request, locals }) => {
   if (!locals.user || locals.user.id !== (await ownerId())) return new Response(null, { status: 403 });
-  const file = await env.DB.prepare(`SELECT audio_key, audio_bytes FROM file WHERE id = ? AND audio_key IS NOT NULL`)
+  const file = await env.DB.prepare(`SELECT audio_key, audio_bytes, path FROM file WHERE id = ? AND audio_key IS NOT NULL`)
     .bind(params.id ?? '')
-    .first<{ audio_key: string; audio_bytes: number }>();
+    .first<{ audio_key: string; audio_bytes: number; path: string }>();
   if (!file) return new Response('Not found', { status: 404 });
 
   const size = file.audio_bytes;
@@ -32,6 +34,12 @@ export const GET: APIRoute = async ({ params, request, locals }) => {
     // Only this browser keeps it: the file is the owner's, behind sign-in.
     'cache-control': 'private, max-age=86400',
   });
+  if (new URL(request.url).searchParams.has('download')) {
+    // The name it had on disk, without its folders; ASCII for old browsers, UTF-8 for the rest.
+    const name = file.path.split(/[\\/]/).pop() || 'audio';
+    const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+    headers.set('content-disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`);
+  }
   if (range) {
     headers.set('content-range', `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`);
     headers.set('content-length', String(range.length));

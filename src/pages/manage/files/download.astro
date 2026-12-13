@@ -1,0 +1,287 @@
+---
+/**
+ * Every uploaded file onto this device at once: the browser's own downloads
+ * take them one after another, each under the name it had on disk
+ * (/audio/[id]?download). This device remembers what it has had (local
+ * storage), so later only the new ones need fetching. One file at a time
+ * from R2, never a zip: a Worker cannot afford to pack gigabytes.
+ */
+import Base from '../../../layouts/Base.astro';
+import PageHeader from '../../../components/PageHeader.astro';
+import BackLink from '../../../components/BackLink.astro';
+import EmptyState from '../../../components/EmptyState.astro';
+import { catalogue } from '../../../lib/import/files';
+
+const files = (await catalogue()).filter((f) => f.audio_bytes != null);
+const nameOf = (path: string) => path.split(/[\\/]/).pop() || 'audio';
+const byAlbum = new Map<string, { key: string; title: string; artist: string | null; files: { id: string; name: string; bytes: number }[] }>();
+for (const f of files) {
+  const key = f.album_id ?? 'none';
+  const entry = byAlbum.get(key) ?? { key, title: f.album_title ?? 'Not on an album', artist: f.artist, files: [] };
+  entry.files.push({ id: f.id, name: nameOf(f.path), bytes: f.audio_bytes! });
+  byAlbum.set(key, entry);
+}
+const albums = [...byAlbum.values()].sort((a, b) => (a.artist ?? '').localeCompare(b.artist ?? '') || a.title.localeCompare(b.title));
+const total = files.reduce((n, f) => n + f.audio_bytes!, 0);
+const size = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`);
+const all = albums.flatMap((a) => a.files);
+---
+
+<Base title="Download to this device">
+  <div class="wrap page">
+    <p><BackLink href="/manage/files">Files</BackLink></p>
+    <PageHeader title="Download to this device" />
+
+    {
+      files.length === 0 ? (
+        <EmptyState>Nothing uploaded yet. Upload a folder from Files first.</EmptyState>
+      ) : (
+        <>
+          <section class="card" aria-label="Download" data-downloads>
+            <p class="lead">
+              <strong class="tabular">{all.length.toLocaleString('en-GB')} files</strong>, {size(total)}. Each saves to this device’s downloads under
+              its own name.
+            </p>
+            <div class="actions">
+              <button type="button" class="button button--primary" data-run="all">
+                Download all
+              </button>
+              <button type="button" class="button" data-run="new" hidden>
+                Only the new ones <span class="tabular" data-new-count></span>
+              </button>
+            </div>
+            <div class="progress" hidden data-progress>
+              <p class="tabular" role="status" data-status></p>
+              <span class="bar" aria-hidden="true"><span data-bar></span></span>
+              <button type="button" class="button small" data-stop>Stop</button>
+            </div>
+            <p class="muted small">
+              Your browser may ask once to allow several downloads: allow it. Keep this page open until the last one has started;
+              the downloads themselves carry on without it.
+            </p>
+          </section>
+
+          <section aria-labelledby="albums-heading">
+            <h2 id="albums-heading">By album</h2>
+            <ul role="list" class="albums">
+              {albums.map((a) => (
+                <li data-album={a.key}>
+                  <div class="text">
+                    <p class="title">{a.title}</p>
+                    <p class="muted small">
+                      {a.artist && <>{a.artist} · </>}
+                      <span class="tabular">
+                        {a.files.length} {a.files.length === 1 ? 'file' : 'files'}, {size(a.files.reduce((n, f) => n + f.bytes, 0))}
+                      </span>
+                      <span class="have" hidden data-have>
+                        {' '}· on this device
+                      </span>
+                    </p>
+                  </div>
+                  <button type="button" class="button small" data-run={`album:${a.key}`} aria-label={`Download ${a.title}`}>
+                    Download
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+          <script type="application/json" id="download-files" set:html={JSON.stringify(albums.map((a) => ({ key: a.key, files: a.files.map(({ id, name }) => ({ id, name })) })))} />
+        </>
+      )
+    }
+  </div>
+</Base>
+
+<script>
+  type File = { id: string; name: string };
+  const data = document.getElementById('download-files');
+  const root = document.querySelector<HTMLElement>('[data-downloads]');
+  if (data && root) {
+    const albums = JSON.parse(data.textContent ?? '[]') as { key: string; files: File[] }[];
+    const every = albums.flatMap((a) => a.files);
+    const KEY = 'downloaded-files';
+    const had = new Set<string>(JSON.parse(localStorage.getItem(KEY) ?? '[]'));
+    const remember = (id: string) => {
+      had.add(id);
+      localStorage.setItem(KEY, JSON.stringify([...had]));
+    };
+    const progress = root.querySelector<HTMLElement>('[data-progress]')!;
+    const status = root.querySelector<HTMLElement>('[data-status]')!;
+    const bar = root.querySelector<HTMLElement>('[data-bar]')!;
+    const newButton = root.querySelector<HTMLButtonElement>('[data-run="new"]')!;
+    const buttons = () => document.querySelectorAll<HTMLButtonElement>('[data-run]');
+
+    // What this device already has: the "new ones" button and each album's mark.
+    const show = () => {
+      const fresh = every.filter((f) => !had.has(f.id)).length;
+      newButton.hidden = had.size === 0 || fresh === 0 || fresh === every.length;
+      root.querySelector('[data-new-count]')!.textContent = `(${fresh})`;
+      for (const a of albums) {
+        const li = document.querySelector<HTMLElement>(`[data-album="${CSS.escape(a.key)}"]`);
+        const mark = li?.querySelector<HTMLElement>('[data-have]');
+        if (mark) mark.hidden = !a.files.every((f) => had.has(f.id));
+      }
+    };
+    show();
+
+    let running = false;
+    let stopped = false;
+    root.querySelector('[data-stop]')!.addEventListener('click', () => (stopped = true));
+
+    const run = async (list: File[]) => {
+      if (running || list.length === 0) return;
+      running = true;
+      stopped = false;
+      for (const b of buttons()) b.disabled = true;
+      progress.hidden = false;
+      for (let i = 0; i < list.length && !stopped; i++) {
+        const f = list[i]!;
+        const a = document.createElement('a');
+        a.href = `/audio/${encodeURIComponent(f.id)}?download`;
+        a.download = f.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        remember(f.id);
+        status.textContent = `Started ${i + 1} of ${list.length}: ${f.name}`;
+        bar.style.width = `${((i + 1) / list.length) * 100}%`;
+        // A pause between each: browsers drop downloads asked for all at once.
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+      status.textContent = stopped ? 'Stopped. The ones started carry on.' : `All ${list.length} started. They finish in your downloads.`;
+      running = false;
+      for (const b of buttons()) b.disabled = false;
+      show();
+    };
+
+    document.addEventListener('click', (event) => {
+      const button = (event.target as Element).closest<HTMLButtonElement>('[data-run]');
+      if (!button) return;
+      const what = button.dataset.run!;
+      if (what === 'all') run(every);
+      else if (what === 'new') run(every.filter((f) => !had.has(f.id)));
+      else run(albums.find((a) => `album:${a.key}` === what)?.files ?? []);
+    });
+  }
+</script>
+
+<style>
+  .page {
+    display: grid;
+    gap: var(--space-5);
+  }
+
+  .card {
+    display: grid;
+    gap: var(--space-4);
+    padding: var(--space-5);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    background: var(--surface-1);
+  }
+
+  .lead {
+    margin: 0;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .actions [hidden],
+  .progress[hidden],
+  .have[hidden] {
+    display: none;
+  }
+
+  .progress {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .progress p {
+    grid-column: 1 / -1;
+    margin: 0;
+    overflow: hidden;
+    font-size: var(--step--1);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .bar {
+    display: block;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--surface-2);
+  }
+
+  .bar span {
+    display: block;
+    width: 0;
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.3s ease;
+  }
+
+  .small {
+    font-size: var(--step--1);
+  }
+
+  .card > .small {
+    margin: 0;
+  }
+
+  h2 {
+    margin-bottom: var(--space-3);
+    font-size: var(--step-1);
+  }
+
+  .albums {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--border);
+  }
+
+  .albums li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .text {
+    min-width: 0;
+  }
+
+  .title {
+    margin: 0;
+    font-weight: 700;
+  }
+
+  .text .muted {
+    margin: 0;
+  }
+
+  .have {
+    color: var(--accent);
+    font-weight: 650;
+  }
+
+  .albums .button {
+    flex: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bar span {
+      transition: none;
+    }
+  }
+</style>
