@@ -1,5 +1,39 @@
 import { defineConfig } from 'astro/config';
 import cloudflare from '@astrojs/cloudflare';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/**
+ * The code that works out what the library caches keep (src/lib/library-cache.ts):
+ * the server's data code (src/lib, not the browser's or the tests), every
+ * component's and page's frontmatter, and the migrations (a view changed
+ * changes what is worked out). A deploy that changes only how pages look or
+ * behave in the browser keeps the caches; before, every deploy refilled them
+ * all from the database (several deploys a day, a million rows or more each).
+ */
+function dataId() {
+  const hash = createHash('sha256');
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (path.replaceAll('\\', '/') !== 'src/lib/client') walk(path);
+      } else if (/\.ts$/.test(entry.name) && !/\.test\.ts$/.test(entry.name) && path.replaceAll('\\', '/').startsWith('src/lib/')) {
+        hash.update(path).update(readFileSync(path));
+      } else if (/\.astro$/.test(entry.name)) {
+        const text = readFileSync(path, 'utf8');
+        const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+        hash.update(path).update(frontmatter);
+      } else if (/\.(ts|sql)$/.test(entry.name) && !/\.test\.ts$/.test(entry.name) && !path.replaceAll('\\', '/').startsWith('src/lib/client')) {
+        hash.update(path).update(readFileSync(path));
+      }
+    }
+  };
+  walk('src');
+  walk('migrations');
+  return hash.digest('hex').slice(0, 12);
+}
 
 export default defineConfig({
   output: 'server',
@@ -30,7 +64,7 @@ export default defineConfig({
   session: false,
   // Its badge sits over the phone tab bar in every screenshot.
   devToolbar: { enabled: false },
-  // Each build's own id, part of every page-cache key (src/lib/page-cache.ts):
-  // a page kept from the last deploy names stylesheets that are gone.
-  vite: { define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) } },
+  // Each build's own id, in every kept page's stamp (src/lib/page-cache.ts),
+  // and the data code's (dataId, above), in the library caches' keys.
+  vite: { define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)), __DATA_ID__: JSON.stringify(dataId()) } },
 });

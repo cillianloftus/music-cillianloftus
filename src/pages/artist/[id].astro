@@ -1077,8 +1077,9 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
   .dots button {
     display: grid;
     place-items: center;
-    width: 1.5rem;
-    height: 1.5rem;
+    /* At least 24px whatever the text size (WCAG 2.5.8): 1.5rem was 21px on a phone. */
+    width: max(1.75rem, 24px);
+    height: max(1.75rem, 24px);
     padding: 0;
     border: 0;
     background: transparent;

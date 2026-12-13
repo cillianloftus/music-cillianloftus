@@ -33,14 +33,17 @@ const shapes = (['tall', 'wide'] as const).map((name) => ({
 const n = (x: number) => x.toLocaleString('en-GB');
 const tracks = (x: number) => `${n(x)} ${x === 1 ? 'track' : 'tracks'}`;
 const href = (t: MosaicTile) => (t.kind === 'more' && (!t.genreId || t.genreId === self?.id) ? moreHref : t.genreId ? `/genre/${t.genreId}` : moreHref);
+// Each name read as it is shown, its words first and in their order ("electronic
+// 9,605 tracks"; the folded genres' names, then "+439 more"), so a tile spoken to
+// by voice control answers to what it says (WCAG 2.5.3).
 const describe = (t: MosaicTile) =>
   t.kind === 'more'
-    ? `${t.folded} smaller genres: ${t.names.join(', ')}`
+    ? `${t.names.join(' · ')} ${t.label ? `+${t.name}` : `and ${t.name}`} smaller genres`
     : t.kind === 'group'
       ? t.name
       : t.kind === 'self'
-        ? `${t.name} itself, ${tracks(t.value)}`
-        : `${t.name}, ${tracks(t.value)}`;
+        ? `${t.name} ${tracks(t.value)}, itself`
+        : `${t.name} ${tracks(t.value)}`;
 const style = (t: MosaicTile) =>
   [
     `--x:${t.x}`,
@@ -75,7 +78,10 @@ const style = (t: MosaicTile) =>
                     {t.names.join(' · ')}
                   </span>
                 )}
+                {t.kind === 'more' && t.label && ' '}
                 {t.label && <span class="name">{t.kind === 'more' ? `+${t.name}` : t.name}</span>}
+                {/* A space between, so its words read "electronic 9,605", as its name does. */}
+                {t.label && t.count && ' '}
                 {t.label && t.count && <span class="n">{n(t.value)}</span>}
               </a>
             ),

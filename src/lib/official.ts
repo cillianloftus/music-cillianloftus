@@ -130,7 +130,9 @@ export interface CheckProgress {
  */
 export async function checkProgress(): Promise<CheckProgress> {
   const last = await env.DB.prepare(`SELECT max(releases_checked_at) AS at FROM artist WHERE releases_checked_at IS NOT NULL`).first<string>('at');
-  return byStamp('official-progress:v1', last ?? '-', async () => {
+  // By the hour of the last check, not the check itself: while the checks run, one
+  // finishes every minute or so, and each moved the stamp (30 recounts in 3 hours, 13 Dec).
+  return byStamp('official-progress:v2', last?.slice(0, 13) ?? '-', async () => {
     const row = await env.DB.prepare(
       `SELECT count(*) AS artists, count(a.releases_checked_at) AS checked FROM artist a
        WHERE a.mbid IS NOT NULL AND a.mbid <> ?

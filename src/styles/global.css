@@ -29,6 +29,8 @@
      equally well (about 10:1 on this background). */
   --score-l: 0.8;
   --score-c: 0.16;
+  /* Score words on a tile tinted with their own colour (light mode needs darker). */
+  --score-l-on-tint: 0.8;
 }
 
 :root[data-theme='light'] {
@@ -45,9 +47,11 @@
   --focus: #1f5fd1;
   --danger: #b3261e;
   --shadow: 0 1px 2px rgb(60 45 20 / 0.12), 0 8px 24px rgb(60 45 20 / 0.1);
-  /* About 5:1 on paper for every hue. */
-  --score-l: 0.52;
+  /* At least 4.5:1 on paper for every hue: 0.52 left green at 4.47 (13 Dec). */
+  --score-l: 0.5;
   --score-c: 0.17;
+  /* On a tile tinted with the score's own colour, darker still (0.5 gave 3.5:1). */
+  --score-l-on-tint: 0.4;
 }
 
 :root {

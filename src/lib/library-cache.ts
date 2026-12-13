@@ -82,12 +82,14 @@ export async function byCatalogue<T>(name: string, work: () => Promise<T>): Prom
   return keptOrWorkedOut(`cat:${BUILD}:${name}:${await catalogueStamp()}`, 7, work);
 }
 
-declare const __BUILD_ID__: string | undefined;
+declare const __DATA_ID__: string | undefined;
 /**
- * This deploy (set at build, see astro.config.mjs). In every key, so a value
- * worked out by older code, in an older shape, is never read by newer code.
+ * The data code of this deploy (a hash of src/lib, the frontmatter and the
+ * migrations, set at build: astro.config.mjs dataId). In every key, so a
+ * value worked out by older code, in an older shape, is never read by newer
+ * code; a deploy that changes only what the browser sees keeps them all.
  */
-const BUILD = typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'test';
+const BUILD = typeof __DATA_ID__ === 'string' ? __DATA_ID__ : 'test';
 
 /**
  * Development only: work everything out as if the cache were empty, to

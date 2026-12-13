@@ -143,6 +143,8 @@ for (const r of ratings) {
 
   .title a {
     text-decoration: none;
+    /* Taller to the touch than its line (inline padding moves nothing; WCAG 2.5.8). */
+    padding-block: max(0.25rem, 4px);
   }
 
   .title a:hover {

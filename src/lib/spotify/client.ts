@@ -131,6 +131,8 @@ export async function connect(userId: string, code: string, redirectUri: string)
   )
     .bind(userId, token.refresh_token, token.access_token, expiresAt(token.expires_in))
     .run();
+  // A new connection may carry new permissions: this Worker's old token goes (others hold theirs ten minutes at most).
+  heldTokens.delete(userId);
 }
 
 export interface Connection {
@@ -153,7 +155,26 @@ export async function connection(userId: string): Promise<Connection | null> {
 }
 
 /** A valid access token, refreshed if it is about to expire. */
+/**
+ * Access tokens this Worker already holds, until a minute before they lapse:
+ * every call to Spotify (the mini player asks every few seconds) read the
+ * token row first, a database round trip before Spotify's. A token refreshed
+ * by another Worker leaves this one valid until it lapses; held ten minutes
+ * at most, so a reconnection's new permissions reach every Worker soon.
+ */
+const heldTokens = new Map<string, { token: string; until: number; heldUntil: number }>();
+const HOLD_MS = 10 * 60_000;
+
 async function accessToken(userId: string, force = false): Promise<string> {
+  const held = heldTokens.get(userId);
+  const now = Date.now();
+  if (held && !force && held.until - now > 60_000 && now < held.heldUntil) return held.token;
+  const token = await readOrRefreshToken(userId, force);
+  heldTokens.set(userId, { ...token, heldUntil: now + HOLD_MS });
+  return token.token;
+}
+
+async function readOrRefreshToken(userId: string, force: boolean): Promise<{ token: string; until: number }> {
   const row = await env.DB.prepare(
     'SELECT refresh_token, access_token, expires_at FROM spotify_token WHERE user_id = ?',
   )
@@ -162,7 +183,7 @@ async function accessToken(userId: string, force = false): Promise<string> {
   if (!row) throw new ReauthorizationRequired();
 
   const fresh = row.access_token && row.expires_at && new Date(row.expires_at).getTime() - Date.now() > 60_000;
-  if (fresh && !force) return row.access_token!;
+  if (fresh && !force) return { token: row.access_token!, until: new Date(row.expires_at!).getTime() };
 
   const token = await tokenRequest({ grant_type: 'refresh_token', refresh_token: row.refresh_token });
   // Spotify may rotate the refresh token; authorized_at is unchanged, since
@@ -174,7 +195,7 @@ async function accessToken(userId: string, force = false): Promise<string> {
   )
     .bind(token.access_token, expiresAt(token.expires_in), token.refresh_token ?? null, userId)
     .run();
-  return token.access_token;
+  return { token: token.access_token, until: new Date(expiresAt(token.expires_in)).getTime() };
 }
 
 /** A request body sent as given rather than as JSON: base64 image data. */
@@ -238,10 +259,11 @@ export function spotifyFor(userId: string, { patient = true }: { patient?: boole
     refreshed = false,
   ): Promise<T> {
     if (!patient && Date.now() < quietUntil) throw new SpotifyError(`Spotify asked to wait; ${path.split('?')[0]} left for later`, 429);
-    if (Date.now() < (await penalty())) {
+    // The keep-away check (KV) and the token (memory or D1) at once: neither needs the other.
+    const [until, token] = await Promise.all([penalty(), accessToken(userId, refreshed)]);
+    if (Date.now() < until) {
       throw new SpotifyError(`Spotify asked the site to keep away until ${new Date(penaltyUntil).toISOString().slice(11, 16)} UTC`, 429);
     }
-    const token = await accessToken(userId, refreshed);
     const response = await fetch(`${API}${path}`, {
       method,
       headers: {

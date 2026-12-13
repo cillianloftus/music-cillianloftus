@@ -89,6 +89,8 @@ const kind = results[0]?.kind;
 <style>
   .album-link {
     color: inherit;
+    /* Taller to the touch than its line (inline padding moves nothing; WCAG 2.5.8). */
+    padding-block: max(0.25rem, 4px);
   }
 
   /* Artists: no picture here, so a rank, the name and a line beneath. */

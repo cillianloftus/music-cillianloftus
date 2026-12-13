@@ -37,5 +37,8 @@ const joins = creditJoins(credits);
   .credit-link {
     position: relative;
     z-index: 2;
+    /* Taller to the touch than the line it sits in (inline padding moves nothing):
+       a name's line is 16px, a finger needs about 24 (WCAG 2.5.8). */
+    padding-block: max(0.25rem, 4px);
   }
 </style>
