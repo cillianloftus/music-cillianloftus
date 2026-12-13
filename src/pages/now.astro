@@ -602,18 +602,37 @@ const ICON = {
       if (localMode) history.replaceState(history.state, '', url);
       for (let attempt = 0; attempt < 5 && clock.state?.track?.spotifyId === id; attempt++) {
         try {
-          const html = await (await fetch(url, { headers: { accept: 'text/html' } })).text();
-          const doc = new DOMParser().parseFromString(html, 'text/html');
-          const fresh = doc.getElementById('now-song');
-          if (fresh?.dataset.songId === id) {
+          // Read as it streams: the song's part (its rating) is swapped in once it has come,
+          // its facts (sent last, the slowest) when the page is whole.
+          const res = await fetch(url, { headers: { accept: 'text/html' } });
+          const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+          let html = '';
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            html += value;
+            // The facts' opening tag follows the song's part whole.
+            if (html.includes('id="now-facts"')) break;
+          }
+          const fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('now-song');
+          if (fresh?.dataset.songId !== id) {
+            void reader.cancel().catch(() => {});
+          } else {
             song.innerHTML = fresh.innerHTML;
             // Its facts at a glance, above the lyrics, follow with it.
-            const facts = document.getElementById('now-facts');
-            const freshFacts = doc.getElementById('now-facts');
-            if (facts && freshFacts) {
-              facts.innerHTML = freshFacts.innerHTML;
-              facts.dataset.songId = id;
-            }
+            void (async () => {
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                html += value;
+              }
+              const facts = document.getElementById('now-facts');
+              const freshFacts = new DOMParser().parseFromString(html, 'text/html').getElementById('now-facts');
+              if (facts && freshFacts && song.dataset.songId === id) {
+                facts.innerHTML = freshFacts.innerHTML;
+                facts.dataset.songId = id;
+              }
+            })().catch(() => {});
             song.dataset.songId = id;
             song.dataset.links = fresh.dataset.links ?? 'null';
             song.dataset.recording = fresh.dataset.recording ?? '';

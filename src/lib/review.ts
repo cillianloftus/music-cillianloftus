@@ -12,6 +12,7 @@
 import { noRealCover } from './stand-in-art';
 import { env } from 'cloudflare:workers';
 import { inheritForNewSongs } from './inherited';
+import { byStamp } from './library-cache';
 import { normaliseName, normaliseTitle } from './text';
 import { splitVersion, versionPairs } from './versions';
 
@@ -322,11 +323,21 @@ export async function openAnomalies(kind?: AnomalyKind, limit = 10_000, offset =
 }
 
 /** How many are open of each kind, and how many of those are skipped. */
-export async function openCounts(): Promise<Map<AnomalyKind, { open: number; skipped: number }>> {
-  const { results } = await env.DB.prepare(
-    `SELECT kind, count(*) AS open, count(skipped_at) AS skipped FROM anomaly WHERE status = 'open' GROUP BY kind`,
-  ).all<{ kind: AnomalyKind; open: number; skipped: number }>();
-  return new Map(results.map((r) => [r.kind, { open: r.open, skipped: r.skipped }]));
+export async function openCounts(now = new Date()): Promise<Map<AnomalyKind, { open: number; skipped: number }>> {
+  // Counting read every open item (5,700 rows a visit). Kept until an item is raised (rowid),
+  // someone answers or skips one (writes_version, moved by every write), or the hour turns
+  // (the night's answers and jobs that settle items, which are no visitor's writes).
+  const stamp = await env.DB.prepare(
+    `SELECT (SELECT max(rowid) FROM anomaly) || ':' || coalesce((SELECT value FROM app_setting WHERE key = 'writes_version'), '0') AS s`,
+  ).first<string>('s');
+  const rows = await byStamp(`review-open-counts:v1`, `${stamp}:${now.toISOString().slice(0, 13)}`, async () =>
+    (
+      await env.DB.prepare(
+        `SELECT kind, count(*) AS open, count(skipped_at) AS skipped FROM anomaly WHERE status = 'open' GROUP BY kind`,
+      ).all<{ kind: AnomalyKind; open: number; skipped: number }>()
+    ).results,
+  );
+  return new Map(rows.map((r) => [r.kind, { open: r.open, skipped: r.skipped }]));
 }
 
 /** Not now: to the back of its list, to come round again. */

@@ -112,7 +112,9 @@ export async function siteStamps(): Promise<Stamps> {
   return {
     writes: Number(row?.writes ?? 0) || 0,
     dirty: entries,
-    full: fingerprint(Object.values(rest).join('\u0000')),
+    // The deploy too: a page kept by the last one is served and rendered again behind
+    // the visit, not thrown away (its scripts and styles stay served, keep-assets.mjs).
+    full: fingerprint([BUILD, ...Object.values(rest)].join('\u0000')),
   };
 }
 
@@ -250,13 +252,13 @@ export function pagesToWarm(pages: string[], referer: string | null): string[] {
 }
 
 /**
- * The cache key for a page as one viewer, in one theme, from one deploy.
- * Not the site's state: a kept page carries the state it was rendered at
- * (STAMP_HEADER, WRITES_HEADER), and verdict() decides whether that will do.
+ * The cache key for a page as one viewer, in one theme. Not the site's
+ * state nor the deploy: a kept page carries the state and build it was
+ * rendered at (STAMP_HEADER, WRITES_HEADER), and verdict() decides whether
+ * that will do. Before 13 Dec each deploy left every page to render anew.
  */
 export function pageKey(url: URL, viewer: string | null, theme: string | undefined): Request {
   const key = new URL(url.pathname + url.search, url.origin);
-  key.searchParams.set('__build', BUILD);
   key.searchParams.set('__viewer', viewer ?? 'anyone');
   key.searchParams.set('__theme', theme ?? 'default');
   return new Request(key.toString(), { method: 'GET' });

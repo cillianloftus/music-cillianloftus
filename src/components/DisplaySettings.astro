@@ -48,6 +48,8 @@ const returnTo = Astro.url.pathname + Astro.url.search;
     const next = (event.submitter as HTMLButtonElement | null)?.value === 'light' ? 'light' : 'dark';
     root.dataset.theme = next;
     document.cookie = `theme=${next}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`;
+    // Pages kept on this device (public/sw.js) are in the old theme.
+    navigator.serviceWorker?.controller?.postMessage('forget-pages');
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'light' ? '#f6f3ec' : '#0e0e10');
     for (const button of mode.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.value === next));
   });
