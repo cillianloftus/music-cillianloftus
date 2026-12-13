@@ -191,7 +191,8 @@ const rateHref = entry ? `/edit/rate/${entry.entity_type}/${entry.entity_id}?ret
     const change = document.createElement('a');
     change.href = last.href;
     change.textContent = 'Change';
-    out.append(text, change);
+    out.appendChild(text);
+    out.appendChild(change);
     out.hidden = false;
     setTimeout(() => (out.hidden = true), 8000);
   };

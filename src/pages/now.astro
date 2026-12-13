@@ -822,8 +822,12 @@ const ICON = {
     // The score follows the sliders as they move, and settles on what the save says.
     const redraw = (event: Event) => {
       const { quality, personal } = (event as CustomEvent<{ quality: number | null; personal: number | null }>).detail;
-      const old = root.querySelector('[data-now-score] .score');
-      if (!old || quality == null) return;
+      if (quality == null) return;
+      // Every score of this song on the page: the rating's and the facts' Yours.
+      for (const old of root.querySelectorAll('[data-now-score] .score')) drawOne(old, quality, personal);
+    };
+    const drawOne = (old: Element, quality: number, personal: number | null) => {
+      const size = [...old.classList].find((c) => c.startsWith('score--') && c !== 'score--none') ?? 'score--m';
       const scoped = [...old.attributes].filter((a) => a.name.startsWith('data-astro-cid'));
       const make = (className: string) => {
         const el = document.createElement('span');
@@ -835,7 +839,7 @@ const ICON = {
       const impact = personal != null ? Math.round(personal - quality) : 0;
       const level = impact <= 0 ? 0 : impact <= 4 ? 1 : impact <= 7 ? 2 : 3;
       const tone = scoreTone(rounded);
-      const score = make('score score--m');
+      const score = make(`score ${size}`);
       const number = make(`tabular ${tone.className}`);
       number.setAttribute('aria-hidden', 'true');
       if (tone.style) number.setAttribute('style', tone.style);

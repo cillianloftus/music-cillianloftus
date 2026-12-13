@@ -150,9 +150,13 @@ const groups: { heading: string; items: Item[] }[] = [
   { heading: 'Scores', items: [item.weights] },
   { heading: 'Settings', items: [item.connections, item.health, item.backups, item.refresh] },
 ];
-// What wants him now, whichever group it is in: first, so nothing waits unseen.
+// What wants him now, whichever group it is in: first, so nothing waits
+// unseen, and only there (not twice on one screen); a group left empty goes.
 const needs: Item[] = (Object.values(item) as Item[]).filter((i) => i.status?.tone === 'attention');
-const shown = [...(needs.length ? [{ heading: 'Needs you', items: needs }] : []), ...groups];
+const rest = groups
+  .map((g) => ({ ...g, items: g.items.filter((i) => !needs.includes(i)) }))
+  .filter((g) => g.items.length > 0);
+const shown = [...(needs.length ? [{ heading: 'Needs you', items: needs }] : []), ...rest];
 const slug = (heading: string) => heading.toLowerCase().replace(/\s+/g, '-');
 ---
 
