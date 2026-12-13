@@ -24,7 +24,11 @@ const absolute = (path: string) => new URL(path, Astro.url.origin).toString();
 const theme = themeFrom(Astro.cookies.get(THEME_COOKIE)?.value);
 const fullTitle = title === 'music' ? 'music · Cillian Loftus' : `${title} · music · Cillian Loftus`;
 const SPECULATION = {
-  prefetch: [{ where: { or: KEPT_PAGE_PATTERNS.map((href_matches) => ({ href_matches })) }, eagerness: 'moderate' }],
+  prefetch: [
+    { where: { or: KEPT_PAGE_PATTERNS.map((href_matches) => ({ href_matches })) }, eagerness: 'moderate' },
+    // The tabs and the mini player (Now playing, the queue, search: never kept) only as a finger lands, a beat before the tap.
+    { where: { selector_matches: '.tabbar a, now-bar a' }, eagerness: 'conservative' },
+  ],
 };
 ---
 

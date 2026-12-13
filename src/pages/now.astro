@@ -89,8 +89,11 @@ const hereId = local
   : song
     ? await findRecording({ spotifyId: song.spotifyId, title: song.title, artists: song.artists, artistIds: song.artistIds, album: song.album })
     : null;
-const here = hereId
-  ? await env.DB.prepare(
+// The song's row, its rating, facts, rejected lyrics and artists all at once: each
+// waited on the one before it, a round trip apiece.
+const [here, history, weights, factsFound, rejectedLyrics, known] = await Promise.all([
+  hereId
+  ? env.DB.prepare(
       `SELECT rec.id, rec.title, g.id AS album_id, g.title AS album_title,
               s.quality_score AS quality, s.personal_score AS personal
        FROM recording rec
@@ -107,24 +110,21 @@ const here = hereId
     )
       .bind(hereId, user.id)
       .first<Here>()
-  : null;
-
-// Everything about it at a glance (now-facts.ts), read alongside the rating.
-const [history, weights, facts] = here
-  ? await Promise.all([ratingHistory(user.id, 'recording', here.id), activeWeights(user.id), nowFacts(user.id, here.id)])
-  : [[], null, null];
-// LRCLIB entries marked wrong for this song (0081): the page's lyrics pass them over.
-const rejectedLyrics = here
-  ? (await env.DB.prepare(`SELECT lrclib_id FROM lyrics_rejected WHERE recording_id = ?`).bind(here.id).all<{ lrclib_id: number }>()).results.map(
-      (r) => r.lrclib_id,
-    )
-  : [];
-const preview = here && weights ?await scorePreview(user.id, 'recording', here.id, history[0], weights) : null;
-
-// Each of Spotify's artists in the catalogue: by Spotify id, else by name among the song's credits.
-const known = song
-  ? (
-      await env.DB.prepare(
+  : null,
+  // Everything about it at a glance (now-facts.ts), read alongside the rating.
+  hereId ? ratingHistory(user.id, 'recording', hereId) : [],
+  hereId ? activeWeights(user.id) : null,
+  hereId ? nowFacts(user.id, hereId) : null,
+  // LRCLIB entries marked wrong for this song (0081): the page's lyrics pass them over.
+  hereId
+    ? env.DB.prepare(`SELECT lrclib_id FROM lyrics_rejected WHERE recording_id = ?`)
+        .bind(hereId)
+        .all<{ lrclib_id: number }>()
+        .then((r) => r.results.map((x) => x.lrclib_id))
+    : [],
+  // Each of Spotify's artists in the catalogue: by Spotify id, else by name among the song's credits.
+  song
+    ? env.DB.prepare(
         // The song's credits under the names they carry (Doc D, not Logic).
         `SELECT a.id, a.name, a.spotify_id FROM artist a
          WHERE a.spotify_id IN (SELECT value FROM json_each(?1))
@@ -132,10 +132,14 @@ const known = song
          SELECT a.id, coalesce(c.credited_as, a.name), a.spotify_id FROM artist_credit c JOIN artist a ON a.id = c.artist_id
          WHERE c.entity_type = 'recording' AND c.entity_id = ?2`,
       )
-        .bind(JSON.stringify(song.artistIds), here?.id ?? null)
+        .bind(JSON.stringify(song.artistIds), hereId ?? null)
         .all<{ id: string; name: string; spotify_id: string | null }>()
-    ).results
-  : [];
+        .then((r) => r.results)
+    : [],
+]);
+// A song id with no row (merged away since): no facts, as before.
+const facts = here ? factsFound : null;
+const preview = here && weights ? await scorePreview(user.id, 'recording', here.id, history[0], weights) : null;
 const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 /** Where the song's names lead, for the titles under the cover (drawn again by the script below). */
 const links = song
