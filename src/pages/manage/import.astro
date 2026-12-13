@@ -6,6 +6,7 @@ import Shelf from '../../components/Shelf.astro';
 import { recentReleaseGroups } from '../../lib/catalogue';
 import NewReleases from '../../components/NewReleases.astro';
 import ArtistSuggestions from '../../components/ArtistSuggestions.astro';
+import ImportFinds from '../../components/ImportFinds.astro';
 import { waitingReleases } from '../../lib/new-releases';
 import { artistSuggestions } from '../../lib/artist-suggestions';
 
@@ -26,22 +27,25 @@ const why = error === 'youtube' ? (Astro.url.searchParams.get('why') ?? '') : ''
   <div class="wrap page">
     <PageHeader title="Import" />
 
+    <div class="finder">
     <form method="post" action="/api/write/import" novalidate id="import-form" class="importer">
-      <label for="source" class="importer-label section-label">One release</label>
+      <label for="source" class="visually-hidden">Search for an album or artist, or paste a link</label>
       <div class="bar">
         <svg class="bar-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+          <circle cx="11" cy="11" r="6.5" />
+          <path d="M16 16l4.5 4.5" />
         </svg>
         <input
           class="bar-input"
           id="source"
           name="source"
-          type="text"
-          inputmode="url"
+          type="search"
+          enterkeyhint="search"
           autocomplete="off"
           spellcheck="false"
           required
-          placeholder="A Spotify, MusicBrainz or YouTube link"
+          placeholder="An album, an artist, a song, or a link"
+          aria-controls="finds"
           value={previous}
           aria-describedby={error ? 'source-hint source-error' : 'source-hint'}
           aria-invalid={error ? 'true' : undefined}
@@ -53,9 +57,9 @@ const why = error === 'youtube' ? (Astro.url.searchParams.get('why') ?? '') : ''
           </svg>
           <span>Paste</span>
         </button>
-        <button class="bar-button bar-go" type="submit">Import</button>
+        <button class="bar-button bar-go" type="submit">Go</button>
       </div>
-      <p class="hint" id="source-hint">An album, edition or track link, or a YouTube video of a song (its album is imported). Several at once are each queued.</p>
+      <p class="hint" id="source-hint">Type to search Spotify, then import with one tap. Spotify, MusicBrainz and YouTube links work too, several at once.</p>
       {
         error && (
           <p class="error" id="source-error" role="alert">
@@ -65,6 +69,11 @@ const why = error === 'youtube' ? (Astro.url.searchParams.get('why') ?? '') : ''
       }
       <p class="queued" role="status" hidden></p>
     </form>
+
+    <div id="finds" class="finds-box" data-finds-box aria-live="polite" hidden></div>
+    </div>
+    {/* Never drawn: here so the search results' styles come with the page (they arrive as bare HTML). */}
+    {false && <ImportFinds result={{ ok: true, albums: [], artists: [] }} query="" />}
 
     <script>
       // Stay on the page: queue each link, hand it to the tray, clear the box
@@ -123,19 +132,90 @@ const why = error === 'youtube' ? (Astro.url.searchParams.get('why') ?? '') : ''
         return true;
       }
 
+      // Anything that isn't a link is a search: results under the box as you
+      // type (/manage/import/find), the newest answer winning.
+      const box = document.querySelector<HTMLElement>('[data-finds-box]');
+      let timer = 0;
+      let asked = 0;
+      async function search(text: string): Promise<void> {
+        if (!box) return;
+        const q = text.trim();
+        const mine = ++asked;
+        if (q.length < 2) {
+          box.hidden = true;
+          box.replaceChildren();
+          return;
+        }
+        box.setAttribute('aria-busy', 'true');
+        try {
+          const res = await fetch(`/manage/import/find?${new URLSearchParams({ q })}`, { credentials: 'same-origin' });
+          const html = await res.text();
+          if (mine !== asked) return;
+          box.innerHTML = html;
+          box.hidden = false;
+        } catch {
+          if (mine === asked) say('The search could not be reached. Try again, or paste a link.');
+        } finally {
+          if (mine === asked) box.removeAttribute('aria-busy');
+        }
+      }
+
       form?.addEventListener('submit', async (event) => {
         if (!field || !field.value.trim()) return;
         event.preventDefault();
+        if (linksIn(field.value).length === 0) {
+          clearTimeout(timer);
+          await search(field.value);
+          return;
+        }
         try {
-          if (!(await queueAll(field.value))) {
-            field.setCustomValidity('That is not a MusicBrainz release, a Spotify album or track link, or a YouTube video.');
-            field.reportValidity();
-          }
+          await queueAll(field.value);
         } catch {
           form.submit();
         }
       });
-      field?.addEventListener('input', () => field.setCustomValidity(''));
+      field?.addEventListener('input', () => {
+        field.setCustomValidity('');
+        clearTimeout(timer);
+        if (linksIn(field.value).length > 0) return;
+        timer = window.setTimeout(() => void search(field.value), 300);
+      });
+
+      // A result's button queues in place and hands the job to the tray.
+      box?.addEventListener('submit', async (event) => {
+        const find = event.target as HTMLFormElement;
+        if (!find.dataset.find) return;
+        event.preventDefault();
+        const button = find.querySelector<HTMLButtonElement>('button');
+        if (!button || button.disabled) return;
+        const was = button.innerHTML;
+        button.disabled = true;
+        button.textContent = 'Queuing…';
+        try {
+          const res = await fetch(find.action, { method: 'POST', body: new FormData(find), headers: { accept: 'application/json' } });
+          const data = (await res.json().catch(() => ({}))) as {
+            jobId?: string;
+            error?: string;
+            queued?: { id: string; title: string }[];
+            skipped?: number;
+          };
+          if (!res.ok || data.error) throw new Error(data.error ?? 'That could not be queued.');
+          if (find.dataset.find === 'album') {
+            window.dispatchEvent(new CustomEvent('job:watch', { detail: { id: data.jobId, label: find.dataset.label ?? 'Album' } }));
+            button.textContent = '✓ Queued';
+          } else {
+            const jobs = data.queued ?? [];
+            window.dispatchEvent(new CustomEvent('job:watch', { detail: { jobs: jobs.map((job) => ({ id: job.id, label: job.title })) } }));
+            button.textContent = jobs.length ? `✓ ${jobs.length} queued` : 'All here';
+          }
+          button.dataset.done = '';
+          count += 1;
+        } catch (error) {
+          button.innerHTML = was;
+          button.disabled = false;
+          say(error instanceof Error ? error.message : 'That could not be queued.');
+        }
+      });
 
       // Pasting a link into the box (or anywhere else on the page) queues it at once.
       document.addEventListener('paste', async (event) => {
@@ -321,6 +401,18 @@ const why = error === 'youtube' ? (Astro.url.searchParams.get('why') ?? '') : ''
      must, on a narrow phone. */
   .page > :global(*) {
     min-width: 0;
+  }
+
+  /* The box and what its search found, close together. */
+  .finder {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .finds-box[aria-busy] {
+    opacity: 0.6;
+    transition: opacity 0.2s 0.15s;
   }
 
   .importer {

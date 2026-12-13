@@ -1,0 +1,18 @@
+---
+/**
+ * The import page's search (?q=), as bare HTML for the page to put under
+ * its box as you type. Its styles come with the import page.
+ */
+import ImportFinds from '../../../components/ImportFinds.astro';
+import { ownerId } from '../../../lib/auth/user';
+import { findToImport } from '../../../lib/import/find';
+
+export const partial = true;
+
+const query = (Astro.url.searchParams.get('q') ?? '').slice(0, 200);
+const userId = Astro.locals.user?.id ?? (await ownerId());
+const result = userId ? await findToImport(userId, query) : ({ ok: false, reason: 'spotify' } as const);
+Astro.response.headers.set('cache-control', 'private, no-store');
+---
+
+<ImportFinds result={result} query={query} />

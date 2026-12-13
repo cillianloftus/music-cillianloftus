@@ -1,0 +1,286 @@
+---
+/**
+ * What a search on the import page found (import/find.ts): artists in a
+ * row, then albums as rows, each with one button. An album already here
+ * says so and links to it; an artist's button queues their albums and EPs.
+ * The buttons are plain forms posting to the import endpoints, so they work
+ * without the page's script; with it they queue in place (import.astro).
+ */
+import type { FindResult } from '../lib/import/find';
+
+interface Props {
+  result: FindResult;
+  query: string;
+}
+
+const { result, query } = Astro.props;
+const count = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+---
+
+<div class="finds" data-finds>
+  {
+    !result.ok ? (
+      <p class="note" role="status">
+        {result.reason === 'spotify' ? (
+          <>
+            Searching needs Spotify connected: <a href="/manage/spotify">connect it</a>. A link still works.
+          </>
+        ) : (
+          'Spotify could not be reached. Try again in a moment, or paste a link.'
+        )}
+      </p>
+    ) : result.albums.length === 0 && result.artists.length === 0 ? (
+      <p class="note" role="status">
+        Nothing on Spotify for “{query}”. <a href="/manage/import/manual">Add it by hand</a> instead.
+      </p>
+    ) : (
+      <>
+        <p class="visually-hidden" role="status">
+          {result.artists.length} artists and {result.albums.length} albums for “{query}”
+        </p>
+        {result.artists.length > 0 && (
+          <section aria-label="Artists">
+            <ul role="list" class="artists">
+              {result.artists.map((a) => (
+                <li class="artist">
+                  <span class="face">{a.image ? <img src={a.image} alt="" width="80" height="80" loading="lazy" /> : <span aria-hidden="true">{a.name.slice(0, 1)}</span>}</span>
+                  <span class="name">{a.here ? <a href={a.here}>{a.name}</a> : a.name}</span>
+                  {a.followers > 0 && <span class="sub">{count(a.followers)} followers</span>}
+                  <form method="post" action="/api/write/import/discography" data-find="artist" data-label={a.name}>
+                    <input type="hidden" name="artist" value={`https://open.spotify.com/artist/${a.spotifyId}`} />
+                    <input type="hidden" name="kind" value="album" />
+                    <input type="hidden" name="kind" value="ep" />
+                    <button type="submit" class="go small">
+                      {a.here ? 'Get the rest' : 'Import albums'}
+                    </button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {result.albums.length > 0 && (
+          <section aria-label="Albums">
+            <ul role="list" class="albums">
+              {result.albums.map((a) => (
+                <li class="album">
+                  <span class="cover">{a.image && <img src={a.image} alt="" width="64" height="64" loading="lazy" />}</span>
+                  <span class="text">
+                    <span class="title">{a.title}</span>
+                    <span class="sub">{[a.kind, a.year, a.artists].filter(Boolean).join(' · ')}</span>
+                    {a.song && <span class="song">Has “{a.song}”</span>}
+                  </span>
+                  {a.here ? (
+                    <a class="here" href={a.here}>
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M3.5 8.5l3 3 6-7" />
+                      </svg>
+                      In library
+                    </a>
+                  ) : (
+                    <form method="post" action="/api/write/import" data-find="album" data-label={`${a.title} · ${a.artists}`}>
+                      <input type="hidden" name="source" value={`https://open.spotify.com/album/${a.spotifyId}`} />
+                      <button type="submit" class="go">
+                        Import<span class="visually-hidden"> {a.title}</span>
+                      </button>
+                    </form>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </>
+    )
+  }
+</div>
+
+<style>
+  .finds {
+    display: grid;
+    gap: var(--space-5);
+    min-width: 0;
+  }
+
+  /* Grid items may be narrower than their content: the artists' row scrolls, not the page. */
+  .finds > * {
+    min-width: 0;
+  }
+
+  .note {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+  }
+
+  /* Artists: a row of faces, scrolling sideways when there are more. */
+  .artists {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 7.5rem;
+    gap: var(--space-4);
+    margin: 0 calc(var(--gutter) * -1);
+    padding: var(--space-1) var(--gutter);
+    overflow-x: auto;
+    scrollbar-width: none;
+    list-style: none;
+  }
+
+  .artists::-webkit-scrollbar {
+    display: none;
+  }
+
+  .artist {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 2px;
+    min-width: 0;
+    text-align: center;
+  }
+
+  .face {
+    display: grid;
+    place-items: center;
+    width: 5rem;
+    height: 5rem;
+    margin-bottom: var(--space-1);
+    overflow: hidden;
+    border-radius: 50%;
+    background: var(--surface-2);
+    color: var(--text-muted);
+    font-size: 1.75rem;
+    font-weight: 750;
+  }
+
+  .face img,
+  .cover img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .name {
+    max-width: 100%;
+    overflow: hidden;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .artist form {
+    margin-top: var(--space-1);
+  }
+
+  /* Albums: rows, the button lined up at the end of each. */
+  .albums {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .album {
+    display: grid;
+    grid-template-columns: 3.5rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+    padding-block: var(--space-2);
+  }
+
+  .album + .album {
+    border-top: 1px solid var(--border);
+  }
+
+  .cover {
+    width: 3.5rem;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: var(--radius-s);
+    background: var(--surface-2);
+  }
+
+  .text {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+    line-height: 1.3;
+  }
+
+  .title,
+  .sub,
+  .song {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .title {
+    font-weight: 700;
+  }
+
+  .sub {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+  }
+
+  .song {
+    color: var(--accent);
+    font-size: var(--step--1);
+    font-weight: 650;
+  }
+
+  .go {
+    min-height: 2.5rem;
+    padding: 0 var(--space-4);
+    border: 0;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font: inherit;
+    font-size: var(--step--1);
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .go.small {
+    min-height: 2.25rem;
+    padding: 0 var(--space-3);
+  }
+
+  .go:disabled {
+    cursor: default;
+    opacity: 0.85;
+  }
+
+  /* Queued: the button becomes a quiet tick. */
+  .go[data-done] {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--text);
+  }
+
+  .here {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: 2.5rem;
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 650;
+    text-decoration: none;
+  }
+
+  .here:hover {
+    color: var(--text);
+  }
+
+  .here svg {
+    width: 1rem;
+    height: 1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+</style>
