@@ -19,7 +19,7 @@ import { env } from 'cloudflare:workers';
 import { splitVersion } from './versions';
 import { apart } from './apart';
 import { albumScores } from './album-scores';
-import { byDay, byLibrary, byScores } from './library-cache';
+import { byCatalogue, byDay, byScores } from './library-cache';
 
 export const QUEUE_RULES = {
   highlyRatedArtist: 80,
@@ -71,71 +71,75 @@ interface Row extends Item {
   skipped_at: string | null;
 }
 
+/** An album as the catalogue has it: what decides its place, bar ratings and plays. */
+interface CatalogueAlbum {
+  id: string;
+  created_at: string | null;
+  artist_name: string | null;
+  /** Its primary artists, for the best of their averages. */
+  artists: string[];
+}
+
 /**
- * Everything unrated worth offering, with what orders it: albums (their
- * artist, plays, songs rated), gut ratings to examine, and songs played
- * often. Handoffs, skips and the "recent" tier are not here: they move
- * without the library (a skip, a tap, the clock) and are put in on each
- * visit (ratingQueue).
+ * Every album worth offering for rating, as the catalogue has it: released,
+ * not a bootleg waiting to be cleared, not a remix single. Kept while the
+ * catalogue stands, so a rating does not read it again (about 100,000 rows).
  */
-const ITEMS_SQL = `
-WITH
-latest_rating AS (
-  SELECT entity_type, entity_id, max(rated_at) AS rated_at
-  FROM rating WHERE user_id = ?1
-  GROUP BY entity_type, entity_id
-),
-albums AS (
-  SELECT
-    g.id AS entity_id,
-    g.title,
-    g.type,
-    g.created_at,
-    -- Counted apart and passed in (?4): v_release_score joined here, beside
-    -- everything else, is more than D1 lets one statement expand.
-    json_extract(?4, '$."' || g.id || '"') AS rated_track_count,
-    (SELECT coalesce(c.credited_as, a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
-     WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary'
-     ORDER BY c.position LIMIT 1) AS artist_name,
-    -- Each artist's average and each album's plays, worked out once and
-    -- passed in (?6, ?7): per album, here, they read 634,000 rows a visit.
-    (SELECT max(json_extract(?6, '$."' || c.artist_id || '"')) FROM artist_credit c
-     WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary') AS artist_score,
-    coalesce(json_extract(?7, '$."' || g.id || '"'), 0) AS plays
-  FROM release_group g
-  WHERE g.status = 'released'
-    -- Bootlegs waiting to be cleared are not worth a rating.
-    AND (coalesce(g.official, 1) = 1 OR g.keep_unofficial = 1)
-    AND NOT EXISTS (SELECT 1 FROM latest_rating lr
-                    WHERE lr.entity_type = 'release_group' AND lr.entity_id = g.id)
-),
-items AS (
-  SELECT
-    'release_group' AS entity_type, entity_id, artist_name, artist_score, plays,
-    NULL AS gut, rated_track_count, created_at, title, type,
-    CASE
-      WHEN plays >= ?3 THEN 1
-      WHEN artist_score >= ?2 THEN 2
-      WHEN rated_track_count > 0 THEN 5
-      ELSE 6
-    END AS base
-  FROM albums
-  UNION ALL
-  -- Believed excellent but not yet examined: the second tier.
-  SELECT
-    l.entity_type, l.entity_id, NULL, NULL, 0, l.gut_score, NULL, l.rated_at, NULL, NULL, 3
-  FROM v_latest_rating_axes l
-  WHERE l.user_id = ?1 AND l.depth = 'gut' AND l.gut_score >= ?8
-    AND NOT EXISTS (SELECT 1 FROM recording_kind k WHERE k.recording_id = l.entity_id AND k.kind = 'skit')
-  UNION ALL
-  -- Songs played often and never rated, counted apart and passed in (?5).
-  SELECT 'recording', j.key, NULL, NULL, j.value, NULL, NULL, NULL, NULL, NULL, 1
-  FROM json_each(?5) j
-)
-SELECT i.entity_type, i.entity_id, i.base, i.artist_name, i.artist_score, i.plays, i.gut, i.rated_track_count,
-       i.created_at, i.title, i.type, lr.rated_at
-FROM items i
-LEFT JOIN latest_rating lr ON lr.entity_type = i.entity_type AND lr.entity_id = i.entity_id`;
+function catalogueAlbums(): Promise<CatalogueAlbum[]> {
+  return byCatalogue('queue-albums:v1', async () => {
+    const { results } = await env.DB.prepare(
+      `SELECT g.id, g.title, g.type, g.created_at,
+              (SELECT coalesce(c.credited_as, a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+               WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary'
+               ORDER BY c.position LIMIT 1) AS artist_name,
+              (SELECT json_group_array(c.artist_id) FROM artist_credit c
+               WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary') AS artists
+       FROM release_group g
+       WHERE g.status = 'released'
+         -- Bootlegs waiting to be cleared are not worth a rating.
+         AND (coalesce(g.official, 1) = 1 OR g.keep_unofficial = 1)`,
+    ).all<{ id: string; title: string | null; type: string | null; created_at: string | null; artist_name: string | null; artists: string }>();
+    return (
+      results
+        // A remix single or EP is a version of a song rated elsewhere, not a record to rate.
+        .filter((row) => !(row.type === 'single' || row.type === 'ep') || !row.title || splitVersion(row.title).version === null)
+        .map((row) => ({ id: row.id, created_at: row.created_at, artist_name: row.artist_name, artists: JSON.parse(row.artists) as string[] }))
+    );
+  });
+}
+
+/** A user's latest rating of something: when, and its gut score if gut only. */
+interface Latest {
+  entity_type: string;
+  entity_id: string;
+  rated_at: string;
+  /** Gut score of a gut-only latest rating at examineGutAtLeast or above, skits aside; else null. */
+  examine: number | null;
+}
+
+/**
+ * The latest rating of everything this user has rated, kept while scores
+ * stand: which albums are rated, which songs played often are, and the gut
+ * ratings to examine, read once (about 2 rows a rating) where the queue
+ * read them through the views.
+ */
+function latestRatings(userId: string): Promise<Latest[]> {
+  return byScores('queue-latest:v1', userId, async () => {
+    const { results } = await env.DB.prepare(
+      `SELECT r.entity_type, r.entity_id, r.rated_at,
+              CASE WHEN r.depth = 'gut' AND r.gut_score >= ?2
+                    AND NOT EXISTS (SELECT 1 FROM recording_kind k WHERE k.recording_id = r.entity_id AND k.kind = 'skit')
+                   THEN r.gut_score END AS examine
+       FROM rating r
+       WHERE r.user_id = ?1
+         AND r.rated_at = (SELECT max(x.rated_at) FROM rating x
+                           WHERE x.user_id = ?1 AND x.entity_type = r.entity_type AND x.entity_id = r.entity_id)`,
+    )
+      .bind(userId, QUEUE_RULES.examineGutAtLeast)
+      .all<Latest>();
+    return results;
+  });
+}
 
 function reasonFor(row: Row): QueueReason {
   if (row.handed_off) return { tier: 0, kind: 'handoff' };
@@ -156,29 +160,39 @@ function reasonFor(row: Row): QueueReason {
 }
 
 /**
- * Songs this listener has played at least highPlayCount times and never
- * rated, with their plays: id → plays, most played first, at most 200.
- * Every counted play is read, so it is worked out once per library state
- * (plays and ratings are both in the stamp), not on each visit.
+ * Songs this listener has played at least highPlayCount times, skits
+ * aside, with their plays: kept for the day, since counting them reads
+ * every counted play (68,000 rows) and a day's listening late only delays
+ * a song reaching the queue. Which of them are rated is decided on each
+ * reading (playedUnrated), so a rating takes one off at once.
  */
-export function playedUnrated(userId: string): Promise<Record<string, number>> {
-  return byLibrary('queue-played-unrated', userId, async () => {
+function playedOften(userId: string): Promise<Record<string, number>> {
+  return byDay(`queue-played-often:v1:${userId}`, async () => {
     const { results } = await env.DB.prepare(
       `SELECT p.recording_id AS id, count(*) AS plays
        FROM play p
        WHERE p.user_id = ?1 AND p.counted = 1 AND p.recording_id IS NOT NULL
        GROUP BY p.recording_id
        HAVING count(*) >= ?2
-          AND NOT EXISTS (SELECT 1 FROM rating x
-                          WHERE x.entity_type = 'recording' AND x.entity_id = p.recording_id AND x.user_id = ?1)
-          AND NOT EXISTS (SELECT 1 FROM recording_kind k WHERE k.recording_id = p.recording_id AND k.kind = 'skit')
-       ORDER BY plays DESC, id
-       LIMIT 200`,
+          AND NOT EXISTS (SELECT 1 FROM recording_kind k WHERE k.recording_id = p.recording_id AND k.kind = 'skit')`,
     )
       .bind(userId, QUEUE_RULES.highPlayCount)
       .all<{ id: string; plays: number }>();
     return Object.fromEntries(results.map((r) => [r.id, r.plays]));
   });
+}
+
+/**
+ * Songs this listener has played at least highPlayCount times and never
+ * rated, with their plays: [id, plays], most played first, at most 200.
+ */
+export async function playedUnrated(userId: string): Promise<[string, number][]> {
+  const [often, latest] = await Promise.all([playedOften(userId), latestRatings(userId)]);
+  const rated = new Set(latest.filter((l) => l.entity_type === 'recording').map((l) => l.entity_id));
+  return Object.entries(often)
+    .filter(([id]) => !rated.has(id))
+    .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0))
+    .slice(0, 200);
 }
 
 /** Each artist's average song score (primary credits), by artist: kept while scores stand. */
@@ -219,38 +233,81 @@ export function albumPlays(userId: string): Promise<Record<string, number>> {
 }
 
 /**
- * The items, kept for this library state and day (album plays are kept by
- * the day): working them out reads about 140,000 rows, and did on every
- * visit to the queue. A rating, an import or a cleared bootleg moves the
- * library stamp, so what is kept is never behind.
+ * Everything unrated worth offering, with what orders it: albums (their
+ * artist, plays, songs rated), gut ratings to examine, and songs played
+ * often. Handoffs, skips and the "recent" tier are not here: they move
+ * without the library (a skip, a tap, the clock) and are put in on each
+ * visit (ratingQueue). Put together from parts each kept by what moves
+ * it (the catalogue, scores, the day), so after a rating only the ratings
+ * and scores are read again, not the albums and plays (300,000 rows).
  */
-function queueItems(userId: string): Promise<Item[]> {
-  const day = new Date().toISOString().slice(0, 10);
-  return byLibrary(`queue-items:v1:${day}`, userId, async () => {
-    // From the album scores (kept per library state), not the view again.
-    const [scores, played, artists, plays] = await Promise.all([albumScores(userId), playedUnrated(userId), artistAverages(userId), albumPlays(userId)]);
-    const ratedCounts = JSON.stringify(
-      Object.fromEntries(Object.entries(scores).filter(([, s]) => s.rated > 0).map(([id, s]) => [id, s.rated])),
-    );
-    const { results } = await env.DB.prepare(ITEMS_SQL)
-      .bind(
-        userId,
-        QUEUE_RULES.highlyRatedArtist,
-        QUEUE_RULES.highPlayCount,
-        ratedCounts,
-        JSON.stringify(played),
-        JSON.stringify(artists),
-        JSON.stringify(plays),
-        QUEUE_RULES.examineGutAtLeast,
-      )
-      .all<Item & { title: string | null; type: string | null }>();
-    return (
-      results
-        // A remix single or EP is a version of a song rated elsewhere, not a record to rate.
-        .filter((row) => !(row.type === 'single' || row.type === 'ep') || !row.title || splitVersion(row.title).version === null)
-        .map(({ title: _title, type: _type, ...item }) => item)
-    );
-  });
+async function queueItems(userId: string): Promise<Item[]> {
+  const [albums, latest, scores, played, artists, plays] = await Promise.all([
+    catalogueAlbums(),
+    latestRatings(userId),
+    albumScores(userId),
+    playedUnrated(userId),
+    artistAverages(userId),
+    albumPlays(userId),
+  ]);
+  const key = (type: string, id: string) => `${type} ${id}`;
+  const ratedAt = new Map(latest.map((l) => [key(l.entity_type, l.entity_id), l.rated_at]));
+  const items: Item[] = [];
+  for (const album of albums) {
+    if (ratedAt.has(key('release_group', album.id))) continue;
+    const albumPlays = plays[album.id] ?? 0;
+    const averages = album.artists.map((id) => artists[id]).filter((s): s is number => s != null);
+    const artistScore = averages.length ? Math.max(...averages) : null;
+    const rated = scores[album.id]?.rated ?? 0;
+    const ratedTracks = rated > 0 ? rated : null;
+    items.push({
+      entity_type: 'release_group',
+      entity_id: album.id,
+      base:
+        albumPlays >= QUEUE_RULES.highPlayCount ? 1
+        : artistScore !== null && artistScore >= QUEUE_RULES.highlyRatedArtist ? 2
+        : ratedTracks !== null ? 5
+        : 6,
+      artist_name: album.artist_name,
+      artist_score: artistScore,
+      plays: albumPlays,
+      gut: null,
+      rated_track_count: ratedTracks,
+      created_at: album.created_at,
+      rated_at: null,
+    });
+  }
+  // Believed excellent but not yet examined.
+  for (const l of latest) {
+    if (l.examine === null) continue;
+    items.push({
+      entity_type: l.entity_type as QueueEntity,
+      entity_id: l.entity_id,
+      base: 3,
+      artist_name: null,
+      artist_score: null,
+      plays: 0,
+      gut: l.examine,
+      rated_track_count: null,
+      created_at: l.rated_at,
+      rated_at: l.rated_at,
+    });
+  }
+  for (const [id, n] of played) {
+    items.push({
+      entity_type: 'recording',
+      entity_id: id,
+      base: 1,
+      artist_name: null,
+      artist_score: null,
+      plays: n,
+      gut: null,
+      rated_track_count: null,
+      created_at: null,
+      rated_at: null,
+    });
+  }
+  return items;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();

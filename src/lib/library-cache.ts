@@ -54,6 +54,34 @@ async function readLibraryStamp(userId: string | null): Promise<string> {
   return Object.values(row ?? {}).join(':');
 }
 
+/**
+ * The library stamp without ratings and plays: what is in the catalogue
+ * (albums, artists, credits, genres, editions, merges, hand edits,
+ * pictures). For readings of the catalogue alone, which a rating, the
+ * commonest write, should not void (the queue's albums, 100,000 rows).
+ */
+function catalogueStamp(): Promise<string> {
+  return perRequest('catalogue-stamp', async () => {
+    const row = await env.DB.prepare(
+      `SELECT (SELECT max(rowid) FROM artist_credit) AS credits,
+              (SELECT max(rowid) FROM genre_tag) AS genres,
+              (SELECT max(rowid) FROM artist) AS artists,
+              (SELECT max(rowid) FROM release_group) AS releases,
+              (SELECT max(rowid) FROM release) AS editions,
+              (SELECT max(rowid) FROM track) AS tracks,
+              (SELECT max(rowid) FROM entity_redirect) AS merges,
+              (SELECT max(edited_at) FROM field_override) AS edits,
+              ${CHANGE_VERSIONS} AS changed`,
+    ).first<Record<string, string | number | null>>();
+    return Object.values(row ?? {}).join(':');
+  });
+}
+
+/** The value under name while the catalogue stands (catalogueStamp): unmoved by ratings and plays. */
+export async function byCatalogue<T>(name: string, work: () => Promise<T>): Promise<T> {
+  return keptOrWorkedOut(`cat:${BUILD}:${name}:${await catalogueStamp()}`, 7, work);
+}
+
 declare const __BUILD_ID__: string | undefined;
 /**
  * This deploy (set at build, see astro.config.mjs). In every key, so a value
