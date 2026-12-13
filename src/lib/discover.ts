@@ -276,13 +276,12 @@ export async function libraryFacts(userId: string): Promise<TrackFact[]> {
   // The whole answer is kept too, until the next rating (byScores: an
   // import elsewhere changes nothing here); then only the ratings are read
   // again, and the one new track's facts.
-  return byScores('facts:v6', userId, () => gatherFacts(userId));
+  return byScores('facts:v7', userId, () => gatherFacts(userId));
 }
 
 async function gatherFacts(userId: string): Promise<TrackFact[]> {
   const { results: rated } = await env.DB.prepare(
     `SELECT s.recording_id AS id, s.quality_score AS score, ax.rated_at,
-            (SELECT count(*) FROM play p WHERE p.user_id = s.user_id AND p.recording_id = s.recording_id AND p.counted = 1) AS plays,
             coalesce(ax.arrangement, ax.production) AS arrangement, coalesce(ax.sound, ax.production) AS sound,
             ax.songwriting, ax.lyrics, ax.performance, ax.originality, ax.gut_score
      FROM v_recording_own_score s
@@ -292,13 +291,33 @@ async function gatherFacts(userId: string): Promise<TrackFact[]> {
      GROUP BY s.recording_id`,
   )
     .bind(userId)
-    .all<RatingPart>();
-  // A track's album, credits and genres, kept for the day and grown a track at a time.
-  const parts = await byDayMap('track-parts:v3', rated.map((r) => r.id), trackParts);
+    .all<Omit<RatingPart, 'plays'>>();
+  const ids = rated.map((r) => r.id);
+  // A track's album, credits and genres, kept for the day and grown a track
+  // at a time; so are its plays, which move with listening, not with
+  // ratings: counted afresh after every rating they were 25,000 of the
+  // 32,000 rows this read (Now playing rebuilds it after each one).
+  const [parts, plays] = await Promise.all([
+    byDayMap('track-parts:v3', ids, trackParts),
+    byDayMap(`track-plays:v1:${userId}`, ids, (missing) => playCounts(userId, missing)),
+  ]);
   return rated.flatMap((r) => {
     const part = parts[r.id];
-    return part ? [toFact({ ...part, ...r })] : [];
+    return part ? [toFact({ ...part, ...r, plays: plays[r.id] ?? 0 })] : [];
   });
+}
+
+/** Counted plays of each of these songs. */
+async function playCounts(userId: string, ids: string[]): Promise<Record<string, number>> {
+  const { results } = await env.DB.prepare(
+    `SELECT recording_id AS id, count(*) AS n FROM play
+     WHERE user_id = ?1 AND counted = 1 AND recording_id IN (SELECT value FROM json_each(?2))
+     GROUP BY recording_id`,
+  )
+    .bind(userId, JSON.stringify(ids))
+    .all<{ id: string; n: number }>();
+  // Songs never played are kept as 0, so they are not asked about again today.
+  return Object.fromEntries([...ids.map((id) => [id, 0] as const), ...results.map((r) => [r.id, r.n] as const)]);
 }
 
 // ---------------------------------------------------------------------------

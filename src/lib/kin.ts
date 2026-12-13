@@ -147,10 +147,12 @@ async function findKin(artistId: string, limit: number): Promise<Kin[]> {
         await env.DB.prepare(
           `SELECT a.id, a.name,
                   (SELECT i.key FROM artist_image i WHERE i.artist_id = a.id AND i.hidden = 0 ORDER BY i.position, i.key LIMIT 1) AS image_key,
+                  -- A cover only for those with no picture.
+                  CASE WHEN NOT EXISTS (SELECT 1 FROM artist_image i WHERE i.artist_id = a.id AND i.hidden = 0) THEN
                   (SELECT x.art_key FROM artist_credit c2 JOIN v_release_group_canonical v ON v.release_group_id = c2.entity_id
                    JOIN release x ON x.id = v.release_id JOIN release_group g ON g.id = c2.entity_id
                    WHERE c2.artist_id = a.id AND c2.entity_type = 'release_group' AND c2.role = 'primary' AND x.art_key IS NOT NULL
-                   ORDER BY g.first_release_date DESC LIMIT 1) AS art_key
+                   ORDER BY g.first_release_date DESC LIMIT 1) END AS art_key
            FROM artist a WHERE a.id IN (SELECT value FROM json_each(?1))`,
         )
           .bind(JSON.stringify(top.map((k) => k.id)))

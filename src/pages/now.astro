@@ -92,9 +92,12 @@ const hereId = local
 const here = hereId
   ? await env.DB.prepare(
       `SELECT rec.id, rec.title, g.id AS album_id, g.title AS album_title,
-              (SELECT s.quality_score FROM v_recording_score s WHERE s.recording_id = rec.id AND s.user_id = ?2) AS quality,
-              (SELECT s.personal_score FROM v_recording_score s WHERE s.recording_id = rec.id AND s.user_id = ?2) AS personal
+              s.quality_score AS quality, s.personal_score AS personal
        FROM recording rec
+       -- Narrowed inside, by the id itself: as a subquery on rec.id the
+       -- score view was built whole for every song (8,700 rows a visit).
+       LEFT JOIN (SELECT recording_id, quality_score, personal_score FROM v_recording_score WHERE user_id = ?2 AND recording_id = ?1) s
+         ON s.recording_id = rec.id
        LEFT JOIN track t ON t.recording_id = rec.id
        LEFT JOIN release r ON r.id = t.release_id
        LEFT JOIN release_group g ON g.id = r.release_group_id

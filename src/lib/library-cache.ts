@@ -229,6 +229,12 @@ export async function byLibraryMap<V>(
  * state: for per-item facts an import elsewhere does not touch (a track's
  * album, credits and genres), which byLibraryMap worked out again whole
  * after every album imported.
+ *
+ * Not keyed by the deploy, unlike the rest: these are filled a song at a
+ * time across the whole library, and every deploy refilled them (the
+ * listen matcher's names alone, 940,000 rows; four deploys on 13 Dec). The
+ * name's version (`track-parts:v3`) is what guards the shape: change the
+ * shape of a value, change the version.
  */
 export function byDayMap<V>(
   name: string,
@@ -236,7 +242,7 @@ export function byDayMap<V>(
   work: (missing: string[]) => Promise<Record<string, V>>,
   now = new Date(),
 ): Promise<Record<string, V | null>> {
-  return grownMap(`daymap:${BUILD}:${name}:${now.toISOString().slice(0, 10)}`, ids, work);
+  return grownMap(`daymap:${name}:${now.toISOString().slice(0, 10)}`, ids, work);
 }
 
 async function grownMap<V>(

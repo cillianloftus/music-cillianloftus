@@ -314,8 +314,12 @@ export async function songsByIds(ids: string[], viewerId: string | null): Promis
     `SELECT r.id, r.title,
             (SELECT g.title FROM track t JOIN release x ON x.id = t.release_id JOIN release_group g ON g.id = x.release_group_id
              WHERE t.recording_id = r.id ORDER BY g.first_release_date LIMIT 1) AS album_title,
-            (SELECT s.personal_score FROM v_recording_score s WHERE s.recording_id = r.id AND s.user_id = ?2) AS score
-     FROM recording r WHERE r.id IN (SELECT value FROM json_each(?1))`,
+            s.personal_score AS score
+     FROM recording r
+     -- Narrowed inside, so the view is not built whole for each song.
+     LEFT JOIN (SELECT recording_id, personal_score FROM v_recording_score
+                WHERE user_id = ?2 AND recording_id IN (SELECT value FROM json_each(?1))) s ON s.recording_id = r.id
+     WHERE r.id IN (SELECT value FROM json_each(?1))`,
   )
     .bind(JSON.stringify(ids), viewerId)
     .all<ExistingSong>();

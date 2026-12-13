@@ -82,10 +82,12 @@ export async function insights(userId: string): Promise<Insights> {
     env.DB.prepare(
       `SELECT t.*,
               (SELECT i.key FROM artist_image i WHERE i.artist_id = t.id AND i.hidden = 0 ORDER BY i.position, i.key LIMIT 1) AS image_key,
+              -- A cover only for those with no picture: looked up for all, it was 11,700 rows of 20,000.
+              CASE WHEN NOT EXISTS (SELECT 1 FROM artist_image i WHERE i.artist_id = t.id AND i.hidden = 0) THEN
               (SELECT x.art_key FROM artist_credit c2 JOIN v_release_group_canonical v ON v.release_group_id = c2.entity_id
                JOIN release x ON x.id = v.release_id JOIN release_group g ON g.id = c2.entity_id
                WHERE c2.artist_id = t.id AND c2.entity_type = 'release_group' AND c2.role = 'primary' AND x.art_key IS NOT NULL
-               ORDER BY g.first_release_date DESC LIMIT 1) AS art_key
+               ORDER BY g.first_release_date DESC LIMIT 1) END AS art_key
        FROM (SELECT a.id, a.name, count(*) AS tracks, avg(s.quality_score) AS average
              FROM v_recording_own_score s
              JOIN artist_credit c ON c.entity_type = 'recording' AND c.entity_id = s.recording_id AND c.role = 'primary' AND c.position = 1
