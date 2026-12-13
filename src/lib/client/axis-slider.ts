@@ -43,10 +43,15 @@ export function enhanceAxes(root: Document | HTMLElement = document): void {
     const control = document.createElement('div');
     control.className = 'axis-control';
     control.appendChild(range);
-    control.appendChild(clear);
-    // "N/a" sits at the end of the slider's row, so each axis is two lines.
+    // Clear and "N/a" at the end of the slider's row, so each axis is two
+    // lines. Together in one tail, which a sheet sets to one width
+    // (--axis-tail) so every slider in it ends at the same place.
+    const tail = document.createElement('div');
+    tail.className = 'axis-tail';
+    tail.appendChild(clear);
     const naLabel = row.querySelector('.axis-na');
-    if (naLabel) control.appendChild(naLabel);
+    if (naLabel) tail.appendChild(naLabel);
+    control.appendChild(tail);
     head.parentNode!.insertBefore(control, head.nextSibling);
 
     const set = (value: number | null, announce = true) => {

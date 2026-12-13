@@ -97,6 +97,9 @@ const capitalise = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
 <style>
   .sheet {
+    /* Every slider's tail as wide as the parts' (clear and N/a), so all
+       the sliders on the sheet end at one line (AxisSlider). */
+    --axis-tail: calc(var(--target) + var(--space-2) + 3.75rem);
     display: grid;
     gap: var(--space-2);
     padding: var(--space-2) var(--space-4) var(--space-4);
