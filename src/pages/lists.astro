@@ -5,11 +5,14 @@
  */
 import Base from '../layouts/Base.astro';
 import PageHeader from '../components/PageHeader.astro';
+import Disclosure from '../components/Disclosure.astro';
 import { allSeries } from '../lib/series';
 
 const lists = await allSeries();
 const awards = lists.filter((l) => l.type === 'Release group award');
 const others = lists.filter((l) => l.type !== 'Release group award');
+// The fullest few of each, the rest one tap away: 424 rows were 17,000px on a phone.
+const SHOWN = 15;
 ---
 
 <Base title="Lists and awards" description="Critics’ lists, awards and series with albums in Cillian Loftus’s library.">
@@ -17,36 +20,98 @@ const others = lists.filter((l) => l.type !== 'Release group award');
     <PageHeader title="Lists and awards" count={lists.length} />
     {lists.length === 0 && <p class="muted">None yet: they arrive as albums are looked up on MusicBrainz.</p>}
     {
+      lists.length > SHOWN && (
+        <div class="find">
+          <label class="visually-hidden" for="list-filter">Find a list or award</label>
+          <input id="list-filter" class="input" type="search" placeholder="Find a list or award" autocomplete="off" spellcheck="false" data-list-filter />
+          <p class="muted" hidden data-list-none>Nothing by that name.</p>
+        </div>
+      )
+    }
+    {
       [
         { heading: 'Lists', items: others },
         { heading: 'Awards', items: awards },
       ]
         .filter((g) => g.items.length > 0)
         .map((g) => (
-          <section aria-labelledby={`h-${g.heading}`}>
+          <section data-list-group aria-labelledby={`h-${g.heading}`}>
             <h2 id={`h-${g.heading}`}>
               {g.heading} <span class="count tabular">{g.items.length}</span>
             </h2>
             <ul role="list" class="lists">
-              {g.items.map((l) => (
-                <li>
-                  <a href={`/list/${l.id}`}>{l.name}</a>
-                  <span class="muted small tabular">
-                    {l.albums} {l.albums === 1 ? 'album' : 'albums'}
-                  </span>
-                </li>
-              ))}
+              {g.items.slice(0, SHOWN).map((l) => (
+                    <li data-name={l.name}>
+                      <a href={`/list/${l.id}`}>{l.name}</a>
+                      <span class="muted small tabular">
+                        {l.albums} {l.albums === 1 ? 'album' : 'albums'}
+                      </span>
+                    </li>
+                  ))}
             </ul>
+            {g.items.length > SHOWN && (
+              <Disclosure heading={`Show ${g.items.length - SHOWN} more`} quiet>
+                <ul role="list" class="lists">
+                  {g.items.slice(SHOWN).map((l) => (
+                    <li data-name={l.name}>
+                      <a href={`/list/${l.id}`}>{l.name}</a>
+                      <span class="muted small tabular">
+                        {l.albums} {l.albums === 1 ? 'album' : 'albums'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </Disclosure>
+            )}
           </section>
         ))
     }
   </div>
 </Base>
 
+<script>
+  // Find a list: every row, folded or not, filtered by name.
+  const box = document.querySelector<HTMLInputElement>('[data-list-filter]');
+  const none = document.querySelector<HTMLElement>('[data-list-none]');
+  if (box && none) {
+    const groups = [...document.querySelectorAll<HTMLElement>('[data-list-group]')];
+    box.addEventListener('input', () => {
+      const q = box.value.trim().toLowerCase();
+      let any = false;
+      for (const group of groups) {
+        let shown = 0;
+        for (const li of group.querySelectorAll<HTMLLIElement>('li[data-name]')) {
+          li.hidden = q !== '' && !li.dataset.name!.toLowerCase().includes(q);
+          if (!li.hidden) shown++;
+        }
+        group.hidden = shown === 0;
+        any ||= shown > 0;
+        const more = group.querySelector('details');
+        if (more && q) more.open = true;
+      }
+      none.hidden = any;
+    });
+  }
+</script>
+
 <style>
   .page {
     display: grid;
     gap: var(--space-6);
+  }
+
+  .find .input {
+    width: 100%;
+    max-width: 24rem;
+  }
+
+  .find p {
+    margin-top: var(--space-3);
+  }
+
+  section[hidden],
+  .lists li[hidden] {
+    display: none;
   }
 
   h2 {

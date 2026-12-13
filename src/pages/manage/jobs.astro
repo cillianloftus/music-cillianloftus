@@ -16,6 +16,7 @@ import { runJobs } from '../../lib/jobs/runner';
 
 const [batches, failed, loose, progressNow, paused] = await Promise.all([jobBatches(6), failedJobs(), looseJobs(30), queueProgress(), queuePaused()]);
 const totals = progressNow.counts;
+const n = (x: number) => x.toLocaleString('en-GB');
 // At the recent pace, how long the queue has left.
 const left = progressNow.perHour ? (totals.queued + totals.running) / progressNow.perHour : null;
 const leftText =
@@ -60,19 +61,19 @@ const back = '/manage/jobs';
           <dl>
             <div>
               <dt>Running</dt>
-              <dd class="tabular">{running}</dd>
+              <dd class="tabular">{n(running)}</dd>
             </div>
             <div>
               <dt>{paused ? 'Paused' : 'Waiting'}</dt>
-              <dd class="tabular">{queued}</dd>
+              <dd class="tabular">{n(queued)}</dd>
             </div>
             <div>
               <dt>Done</dt>
-              <dd class="tabular">{totals.done}</dd>
+              <dd class="tabular">{n(totals.done)}</dd>
             </div>
             <div class:list={[{ alert: totals.failed > 0 }]}>
               <dt>Failed</dt>
-              <dd class="tabular">{totals.failed}</dd>
+              <dd class="tabular">{n(totals.failed)}</dd>
             </div>
           </dl>
           {queued + running > 0 && !paused && leftText && (
@@ -228,10 +229,12 @@ const back = '/manage/jobs';
     background: var(--surface-1);
   }
 
+  /* Each count as wide as it needs: four equal columns ran "16370" into the
+     next one on a phone. */
   .summary dl {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: var(--space-3);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3) var(--space-6);
     margin: 0;
   }
 
