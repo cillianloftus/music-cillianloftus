@@ -142,7 +142,7 @@ async function handle(context: APIContext, next: MiddlewareNext): Promise<Respon
       if (ctx && !import.meta.env.DEV) ctx.waitUntil(warm(pagesToWarm(pages, from), context));
     }
     forgetStamp();
-    return response;
+    return softAnswer(context.request, response);
   }
 
   // Public pages come from the edge cache (see src/lib/page-cache.ts), and
@@ -203,6 +203,28 @@ async function warm(paths: string[], context: APIContext): Promise<void> {
     }
   }
 }
+
+/** Asked for by SoftForms (src/components/SoftForms.astro) on the saves it sends. */
+const SOFT_HEADER = 'x-soft-form';
+/** Where the save leads, for SoftForms to go to itself. */
+const SOFT_LOCATION = 'x-soft-location';
+
+/**
+ * A save sent by the page's own script answers where it leads, not the page
+ * there: fetch followed the redirect, so the next page was rendered for it,
+ * thrown away, and rendered again when it went there (every rating on the
+ * queue waited on two renders of the queue). An ordinary form still gets
+ * the redirect.
+ */
+function softAnswer(request: Request, response: Response): Response {
+  if (request.headers.get(SOFT_HEADER) !== '1') return response;
+  // Those that set cookies (Astro adds them to the response it was given) answer as they were.
+  if (SETS_COOKIES.some((p) => new URL(request.url).pathname.startsWith(p))) return response;
+  const location = response.headers.get('location');
+  if (!location || response.status < 300 || response.status >= 400) return response;
+  return new Response(null, { status: 200, headers: { [SOFT_LOCATION]: location, 'Cache-Control': 'no-store' } });
+}
+const SETS_COOKIES = ['/api/theme', '/api/write/spotify/'];
 
 /** Who this isolate has already kept the tabs' pages for (viewer and theme): once each. */
 const tabsKeptFor = new Set<string>();

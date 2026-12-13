@@ -18,16 +18,18 @@ import { waitingCount } from '../../lib/connections';
 import { latestBackup, nightlyRuns } from '../../lib/health';
 import { jobCounts } from '../../lib/jobs/queue';
 import { byStamp } from '../../lib/library-cache';
+import { openCounts } from '../../lib/review';
 
 const user = Astro.locals.user!;
 // Plays counted once per new play (36,000 rows to count, the rest of this page reads a few dozen).
 const playsStamp = String((await env.DB.prepare('SELECT max(rowid) AS n FROM play').first<number>('n')) ?? 0);
-const [counts, plays, spotify, jobs] = await Promise.all([
+const [counts, openItems, plays, spotify, jobs] = await Promise.all([
   env.DB.prepare(
-    `SELECT (SELECT count(*) FROM anomaly WHERE status = 'open') AS review,
-            (SELECT count(*) FROM file) AS files,
+    `SELECT (SELECT count(*) FROM file) AS files,
             (SELECT count(*) FROM release_group WHERE official = 0 AND keep_unofficial = 0) AS unofficial`,
-  ).first<{ review: number; files: number; unofficial: number }>(),
+  ).first<{ files: number; unofficial: number }>(),
+  // Open items as Review counts them (kept, review.ts): counting them read every one.
+  openCounts().then((m) => [...m.values()].reduce((n, c) => n + c.open, 0)),
   byStamp(`manage-plays:${user.id}`, playsStamp, async () =>
     (await env.DB.prepare('SELECT count(*) AS n FROM play WHERE user_id = ?1 AND counted = 1').bind(user.id).first<number>('n')) ?? 0,
   ),
@@ -80,7 +82,7 @@ const ICONS = {
 };
 
 // Not official releases are a Review tab now: counted with the rest of it.
-const toReview = (counts?.review ?? 0) + (counts?.unofficial ?? 0);
+const toReview = openItems + (counts?.unofficial ?? 0);
 const working = (jobs?.queued ?? 0) + (jobs?.running ?? 0);
 const item = {
   import: { href: '/manage/import', title: 'Import', text: 'MusicBrainz, Spotify, a folder or by hand.', icon: ICONS.import },

@@ -197,7 +197,7 @@ function albumWhy(average: number, released: string | null, rated: number, rando
 
 function songWhy(f: TrackFact): string {
   if (f.score >= 97) return 'One of your very best';
-  if (f.plays >= 25) return `Played ${f.plays} times`;
+  if (f.plays >= 25) return `Played ${f.plays.toLocaleString('en-GB')} times`;
   if (f.listeners !== null && f.listeners < 2_000) return `Only ${f.listeners.toLocaleString('en-GB')} listeners`;
   if (f.gut !== null && Math.abs(f.gut - f.score) >= 10) return `Your gut said ${Math.round(f.gut)}`;
   if (f.position === 1) return 'Track one';

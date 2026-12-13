@@ -87,8 +87,10 @@ const SPECULATION = {
     <script>
       import { startSuggestions } from '../lib/client/suggest';
       import { startPrefetch } from '../lib/client/prefetch';
+      import { startNavProgress } from '../lib/client/nav-progress';
       startSuggestions();
       startPrefetch();
+      startNavProgress();
 
       // Every pop-up menu (a <details data-menu>) closes on a click or tap
       // anywhere outside it, on Escape, and when another one opens.

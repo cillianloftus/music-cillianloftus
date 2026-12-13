@@ -180,7 +180,29 @@ export async function search(input: string, viewerId: string | null): Promise<Se
         ).results.map((r) => r.id),
       )
     : new Set<string>();
-  const albumIdList = [...new Set([...titleMatches.filter((id) => official.has(id)), ...byArtist])].slice(0, PER_KIND + 4);
+  // The artist's name typed whole ("quadeca"): it is them being looked for, so their
+  // records lead, and the songs of theirs played most join any titles that match.
+  // Typed in part, titles containing the words come first, as before.
+  const exactArtist = topArtists.length
+    ? await env.DB.prepare(`SELECT id FROM artist WHERE id = ?1 AND lower(name) = lower(?2)`).bind(topArtists[0], query).first<string>('id')
+    : null;
+  const albumIdList = [
+    ...new Set(exactArtist ? [...byArtist, ...titleMatches.filter((id) => official.has(id))] : [...titleMatches.filter((id) => official.has(id)), ...byArtist]),
+  ].slice(0, PER_KIND + 4);
+  const theirSongs =
+    exactArtist && viewerId
+      ? (
+          await env.DB.prepare(
+            `SELECT p.recording_id AS id FROM play p
+             WHERE p.user_id = ?2 AND p.counted = 1
+               AND p.recording_id IN (SELECT entity_id FROM artist_credit WHERE artist_id = ?1 AND entity_type = 'recording' AND role = 'primary')
+             GROUP BY p.recording_id ORDER BY count(*) DESC LIMIT 5`,
+          )
+            .bind(exactArtist, viewerId)
+            .all<{ id: string }>()
+        ).results.map((r) => r.id)
+      : [];
+  const trackIdList = [...new Set([...trackList, ...theirSongs])];
 
   const [artistRows, albums, tracks] = await Promise.all([
     env.DB.prepare(
@@ -199,18 +221,19 @@ export async function search(input: string, viewerId: string | null): Promise<Se
       .bind(JSON.stringify(artistList))
       .all<ArtistHit>(),
     releaseGroupsByIds(albumIdList, viewerId),
-    hydrateTracks(trackList, viewerId),
+    hydrateTracks(trackIdList, viewerId),
   ]);
 
   // Keep the index's ranking.
   const order = (list: string[]) => new Map(list.map((id, i) => [id, i]));
   const artistOrder = order(artistList);
   const albumOrder = order(albumIdList);
+  const trackOrder = order(trackIdList);
 
   return {
     query,
     artists: artistRows.results.sort((a, b) => artistOrder.get(a.id)! - artistOrder.get(b.id)!),
     albums: albums.sort((a, b) => albumOrder.get(a.id)! - albumOrder.get(b.id)!),
-    tracks,
+    tracks: tracks.sort((a, b) => trackOrder.get(a.id)! - trackOrder.get(b.id)!),
   };
 }

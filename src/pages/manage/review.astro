@@ -118,7 +118,8 @@ const [entities, comparisons, gaps, matching] = await Promise.all([
         ? linkableVersions()
         : Promise.resolve([]),
 ]);
-const total = [...counts.values()].reduce((n, c) => n + c.open, 0);
+// Everything to look at, the Not official tab too: the number Manage shows.
+const total = [...counts.values()].reduce((n, c) => n + c.open, 0) + unofficialCount;
 
 // The Not official tab, narrowed and ordered as every other list here.
 const unofficial = showUnofficial
@@ -206,12 +207,12 @@ const SOURCES: Record<string, string> = {
         <nav class="kinds" aria-label="Kinds of item">
           {kinds.map((k) => (
             <a href={link({ kind: k })} aria-current={k === kind ? 'page' : undefined}>
-              {KINDS[k].tab} <span class="n tabular">{counts.get(k)!.open}</span>
+              {KINDS[k].tab} <span class="n tabular">{counts.get(k)!.open.toLocaleString('en-GB')}</span>
             </a>
           ))}
           {unofficialCount > 0 && (
             <a href={link({ kind: 'unofficial' })} aria-current={showUnofficial ? 'page' : undefined}>
-              Not official <span class="n tabular">{unofficialCount}</span>
+              Not official <span class="n tabular">{unofficialCount.toLocaleString('en-GB')}</span>
             </a>
           )}
           {gaps.length > 0 && (

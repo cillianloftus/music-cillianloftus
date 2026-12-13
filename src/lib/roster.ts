@@ -52,6 +52,9 @@ export async function roster(viewerId: string | null): Promise<Roster> {
 
 type CatalogueArtist = Omit<RosterArtist, 'rated' | 'average'>;
 
+/** The hour (UTC) the night's tasks run (wrangler.jsonc's daily cron). */
+const NIGHT_TASKS_HOUR = 4;
+
 /** More artists credited since the day's list than this, and the whole list is worked out again. */
 const MANY_SINCE = 300;
 
@@ -64,13 +67,20 @@ const MANY_SINCE = 300;
  * million rows on 12 Dec. What an import did to an artist already listed
  * without new credits (an album removed, a merge) shows the next day.
  */
-function rosterArtists(): Promise<CatalogueArtist[]> {
+export function rosterArtists(): Promise<CatalogueArtist[]> {
   return byCatalogue('roster-artists:v2', async () => {
-    const base = await byDay('roster-artists-day:v1', async () => {
-      // Read first, so a credit added while the list is worked out is caught next time.
-      const upTo = (await env.DB.prepare(`SELECT max(rowid) AS m FROM artist_credit`).first<number>('m')) ?? 0;
-      return { upTo, artists: await catalogueArtists(null) };
-    });
+    // The day turns at the night's tasks (04:00 UTC), which work it out
+    // (worker.ts), not at midnight on whoever looked first: 640,000 rows in
+    // one statement left D1 refusing everything else for some seconds.
+    const base = await byDay(
+      'roster-artists-day:v1',
+      async () => {
+        // Read first, so a credit added while the list is worked out is caught next time.
+        const upTo = (await env.DB.prepare(`SELECT max(rowid) AS m FROM artist_credit`).first<number>('m')) ?? 0;
+        return { upTo, artists: await catalogueArtists(null) };
+      },
+      new Date(Date.now() - NIGHT_TASKS_HOUR * 3_600_000),
+    );
     const { results: since } = await env.DB.prepare(
       `SELECT DISTINCT artist_id AS id FROM artist_credit
        WHERE rowid > ?1 AND role = 'primary' AND entity_type IN ('release_group', 'recording')`,

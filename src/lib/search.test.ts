@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { d1 } from '../test/d1';
-import { insert, migratedDb, seedLibrary } from '../test/db';
+import { insert, insertPlays, migratedDb, seedLibrary } from '../test/db';
 import { editDistance, search, toMatchQuery } from './search';
 
 let db: DatabaseSync;
@@ -49,6 +49,24 @@ describe('search', () => {
     const results = await search('yolan', 'u-owner');
     expect(results.artists).toEqual([expect.objectContaining({ id: 'art-y', name: 'Yolanda', releases: 1 })]);
     expect(results.albums.map((a) => a.id)).toEqual(['rg-c']);
+  });
+
+  it('puts an artist’s own records first when their name is typed whole, with the songs of theirs played most', async () => {
+    insert(db, 'release_group', [{ id: 'rg-named', title: 'Xavier Covers', type: 'album', source: 'manual' }]);
+    insert(db, 'artist_credit', [{ id: 'c-named', entity_type: 'release_group', entity_id: 'rg-named', artist_id: 'art-y', position: 1, role: 'primary' }]);
+    db.prepare(`INSERT INTO search_index (kind, entity_id, name) VALUES ('release_group', 'rg-named', 'Xavier Covers')`).run();
+    const play = (id: string, rec: string) => ({ id, user_id: 'u-owner', recording_id: rec, played_at: `2026-01-0${id}T00:00:00.000Z`, ms_played: 200000, source: 'lastfm' });
+    insertPlays(db, [play('1', 'b2'), play('2', 'b2'), play('3', 'a4')]);
+
+    const whole = await search('xavier', 'u-owner');
+    expect(whole.albums.map((a) => a.id).slice(0, 2).sort()).toEqual(['rg-a', 'rg-b']);
+    expect(whole.albums.map((a) => a.id)).toContain('rg-named');
+    expect(whole.tracks.map((t) => t.id)).toEqual(['b2', 'a4']);
+
+    // Typed in part: the title that matches comes first, and no songs are added.
+    const part = await search('xavi', 'u-owner');
+    expect(part.albums[0]?.id).toBe('rg-named');
+    expect(part.tracks).toEqual([]);
   });
 
   it('ignores accents in both directions', async () => {

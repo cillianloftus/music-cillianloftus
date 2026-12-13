@@ -14,6 +14,7 @@ import { ownerId } from './lib/auth/user';
 import { deriveAlbumGenres } from './lib/genres';
 import { warmGenreVectors } from './lib/kin';
 import { warmAlbumProfiles } from './lib/pages';
+import { rosterArtists } from './lib/roster';
 import { connection, spotifyFor } from './lib/spotify/client';
 import { linkAlbumsToSpotify, preferExplicitEditions } from './lib/spotify/link';
 import { detectAnomalies } from './lib/review';
@@ -153,6 +154,9 @@ export default {
             // readings, so no visitor waits on them (or works them out at
             // once with others in the minute before the first copy spreads).
             ['Album and artist genre profiles for the day', async () => void (await Promise.all([warmAlbumProfiles(), warmGenreVectors()]))],
+            // The artists index's day list (roster.ts): its day turns now, and working it
+            // out on a visit left D1 refusing other requests for some seconds.
+            ['Artists index for the day', async () => void (await rosterArtists())],
           ]);
           // What /manage/health shows of the night.
           await recordNightly(runs).catch((error) => console.error('Recording the night failed', error));

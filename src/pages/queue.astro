@@ -73,7 +73,7 @@ function reasonText(e: QueueEntry): string {
     case 'artist':
       return `You rate ${r.artist} highly (${r.score} on average).`;
     case 'plays':
-      return `Played ${r.plays} times, never rated.`;
+      return `Played ${r.plays.toLocaleString('en-GB')} times, never rated.`;
     case 'examine':
       return `Gut score ${r.gut}. Worth a closer look?`;
     case 'recent':
@@ -104,7 +104,7 @@ const rateHref = entry ? `/edit/rate/${entry.entity_type}/${entry.entity_id}?ret
       ) : (
         <article class="item" aria-labelledby="item-title">
           <p class="progress">
-            <span class="tabular">{queue.length}</span> in the queue
+            <span class="tabular">{queue.length.toLocaleString('en-GB')}</span> in the queue
             {entry.skipped && <span class="skipped"> · skipped before</span>}
           </p>
 
