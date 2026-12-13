@@ -1,50 +1,21 @@
 ---
 /**
- * ActionRows three to a column, the columns scrolling sideways: every
- * card is there however many, in the height of three, and the next column
- * peeks in at the edge to say there is more. Where the page is wide enough
- * for every column, they share its width instead.
+ * ActionRow cards in one sideways shelf (Shelf: a free swipe on touch,
+ * buttons either side with a mouse), the next card peeking in at the edge
+ * to say there is more.
  */
+import Shelf from './Shelf.astro';
+
 interface Props {
-  /** Names the list: "Today's picks, scrolling sideways". */
+  /** Names the list and the shelf's buttons: "today’s picks". */
   label: string;
-  rows?: number;
 }
 
-const { label, rows = 3 } = Astro.props;
+const { label } = Astro.props;
 ---
 
-<ul role="list" class="row-columns" tabindex="0" aria-label={label} style={`--rows: ${rows}`}>
-  <slot />
-</ul>
-
-<style>
-  .row-columns {
-    display: grid;
-    grid-auto-flow: column;
-    grid-template-rows: repeat(var(--rows), auto);
-    /* Sized by the list's own width (not vw, which a wide page feeds back into). */
-    grid-auto-columns: min(calc(100% - 2.5rem), 24rem);
-    gap: var(--space-2) var(--space-3);
-    /* Edge to edge, the first and last columns lined up with the page. */
-    margin: 0 calc(var(--gutter) * -1);
-    padding: 0 var(--gutter) var(--space-1);
-    overflow-x: auto;
-    /* Positioned, so screen-reader-only labels inside are clipped with it
-       rather than stretching the page. */
-    position: relative;
-    overscroll-behavior-x: contain;
-    scroll-snap-type: x mandatory;
-    scroll-padding-inline: var(--gutter);
-    scrollbar-width: none;
-    list-style: none;
-  }
-
-  .row-columns::-webkit-scrollbar {
-    display: none;
-  }
-
-  .row-columns > :global(li) {
-    scroll-snap-align: start;
-  }
-</style>
+<Shelf label={label} item="min(10rem, 40vw)">
+  <ul role="list" aria-label={label}>
+    <slot />
+  </ul>
+</Shelf>

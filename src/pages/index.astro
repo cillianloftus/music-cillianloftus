@@ -189,7 +189,7 @@ if (lovedRating) {
           <SectionHead id="today-heading" heading="For today">
             <span>{todayLabel}</span>
           </SectionHead>
-          <RowColumns label="Today’s picks, scrolling sideways">
+          <RowColumns label="today’s picks">
             {picks.map((p) => (
               <ActionRow
                 href={p.href ?? (p.kind === 'birthday' || p.kind === 'formed' ? `/artist/${p.id}` : `/album/${p.id}`)}

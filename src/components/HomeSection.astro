@@ -128,7 +128,7 @@ const known = HOME_PARTS.includes(part);
   known && part === 'to-rate' && toRate.length > 0 && (
     <section aria-labelledby="to-rate-heading">
       <SectionHead id="to-rate-heading" heading="To rate" href="/queue" linkLabel="The queue" />
-      <RowColumns label="Waiting to be rated, scrolling sideways">
+      <RowColumns label="waiting to be rated">
         {toRate.map((t) => (
           <ActionRow href={t.href} title={t.title} line={t.line} credits={t.credits} artKey={t.artKey} progress={t.progress} action={t.action} />
         ))}

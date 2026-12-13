@@ -32,13 +32,19 @@ const { id, heading, href, linkLabel } = Astro.props;
     letter-spacing: -0.02em;
   }
 
+  /* Its tap target reaches past the words without making the row taller,
+     so a section with a link sits as close to its heading as one without. */
   a {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--target);
+    position: relative;
     color: var(--text-muted);
     font-size: var(--step--1);
     font-weight: 600;
+  }
+
+  a::after {
+    content: '';
+    position: absolute;
+    inset: calc((var(--target) - 1lh) / -2) -0.5rem;
   }
 
   .section-head > :global(:not(h2):not(a)) {

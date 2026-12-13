@@ -1,9 +1,10 @@
 ---
 /**
- * A short card with one thing to do: a picture, a coloured line saying why
- * it is here, the title and who by, and one action as a round icon at the
- * end. The front page's For today and To rate are both these, laid out by
- * RowColumns, so they look and behave the same.
+ * A card with one thing to do: the cover (or person, or genre) first, then
+ * a line in the accent saying why it is here, the title and who by. The one
+ * action sits on the cover as a small round button; how far along (To
+ * rate) is a bar across the cover's foot. The whole card is its link. The
+ * front page's For today and To rate are both these, in a RowColumns shelf.
  */
 import CoverArt from './CoverArt.astro';
 import CreditLine from './CreditLine.astro';
@@ -26,9 +27,9 @@ interface Props {
   /** A genre has no cover: its initial on this hue. */
   genreHue?: number | null | undefined;
   round?: boolean;
-  /** A round number, or anything to stand out: outlined in the accent. */
+  /** A round number, or anything to stand out: the cover ringed in the accent. */
   highlight?: boolean;
-  /** How far along, 0 to 1: a thin bar under the line. */
+  /** How far along, 0 to 1: a bar across the cover's foot. */
   progress?: number | null | undefined;
   action?: { label: string; href: string; external?: boolean | undefined; icon: Icon } | null | undefined;
 }
@@ -42,7 +43,7 @@ const ICONS: Record<Icon, string> = {
 };
 ---
 
-<li class:list={['action-row', { highlight, round }]}>
+<li class:list={['action-card', 'link-host', { highlight, round }]}>
   <span class:list={['art', { genre: genreHue !== null }]} style={genreHue !== null ? `--h: ${genreHue}` : undefined}>
     {
       genreHue !== null ? (
@@ -52,25 +53,16 @@ const ICONS: Record<Icon, string> = {
       ) : picture ? (
         <img src={pictureAt(picture, 320)} alt="" width="160" height="160" loading="lazy" decoding="async" />
       ) : (
-        <CoverArt artKey={artKey} title={title} sizes="3.5rem" />
+        <CoverArt artKey={artKey} title={title} sizes="(min-width: 40rem) 10rem, 40vw" />
       )
     }
-  </span>
-  <span class="text">
-    <span class="line">{line}</span>
-    {progress !== null && (
-      <span class="bar" aria-hidden="true">
-        <span style={`inline-size: ${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%`} />
-      </span>
-    )}
-    <a class="title" href={href}>{title}</a>
-    {credits && credits.length > 0 ? (
-      <span class="by">
-        <CreditLine credits={credits} />
-      </span>
-    ) : (
-      by && <span class="by">{by}</span>
-    )}
+    {
+      progress !== null && (
+        <span class="bar" aria-hidden="true">
+          <span style={`inline-size: ${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%`} />
+        </span>
+      )
+    }
   </span>
   {
     action && (
@@ -85,37 +77,46 @@ const ICONS: Record<Icon, string> = {
       </a>
     )
   }
+  <span class="line">{line}</span>
+  <a class="title link-whole" href={href}>{title}</a>
+  {credits && credits.length > 0 ? (
+    <span class="by">
+      <CreditLine credits={credits} />
+    </span>
+  ) : (
+    by && <span class="by">{by}</span>
+  )}
 </li>
 
 <style>
-  .action-row {
-    display: grid;
-    grid-template-columns: 3.5rem minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-m);
-    background: color-mix(in srgb, var(--surface-1) 80%, transparent);
-  }
-
-  .action-row.highlight {
-    border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
-    background: color-mix(in srgb, var(--accent) 8%, var(--surface-1));
+  .action-card {
+    --link-radius: var(--radius-m);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.3;
   }
 
   .art {
+    position: relative;
     display: block;
-    width: 3.5rem;
+    width: 100%;
     aspect-ratio: 1;
     overflow: hidden;
-    border-radius: var(--radius-s);
+    border-radius: var(--radius-m);
     background: var(--surface-2);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
   }
 
   /* People are round, as everywhere else. */
   .round .art {
     border-radius: 50%;
+  }
+
+  /* A round number: the cover ringed in the accent, a gap between. */
+  .highlight .art {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
   }
 
   .art img,
@@ -135,86 +136,94 @@ const ICONS: Record<Icon, string> = {
 
   .genre-mark {
     color: oklch(0.98 0.02 var(--h));
-    font-size: 2rem;
+    font-size: 3.5rem;
     font-weight: 800;
   }
 
-  .text {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    min-width: 0;
-    line-height: 1.3;
-  }
-
-  /* One line each, so every card is the same short height. */
-  .line,
-  .title,
-  .by {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .line {
-    color: var(--accent);
-    font-size: 0.78rem;
-    font-weight: 700;
-  }
-
+  /* How far along: a bar across the cover's foot, on a shade so it reads
+     over any cover in either theme. */
   .bar {
+    position: absolute;
+    inset: auto 0 0;
     display: block;
-    height: 3px;
-    margin-block: 2px;
-    border-radius: 999px;
-    background: var(--surface-2);
-    overflow: hidden;
+    height: 5px;
+    background: rgb(0 0 0 / 0.55);
   }
 
   .bar > span {
     display: block;
     height: 100%;
-    background: var(--accent);
+    background: #f0b35b;
   }
 
-  .title {
-    font-weight: 750;
-    text-decoration: none;
-  }
-
-  .title:hover {
-    text-decoration: underline;
-  }
-
-  .by {
-    color: var(--text-muted);
-    font-size: var(--step--1);
-  }
-
-  /* The one thing to do, a small round icon (its words for screen readers
-     and as a tooltip), so the title has the width. */
+  /* The one thing to do, on the cover's corner: white on a dark shade, so
+     it reads on a white cover or a black one. Its words are for screen
+     readers and the tooltip. */
   .act {
+    top: var(--space-2);
+    right: var(--space-2);
     display: grid;
     place-items: center;
-    width: var(--target);
-    height: var(--target);
-    border: 1px solid var(--border);
+    width: 2.5rem;
+    height: 2.5rem;
     border-radius: 50%;
-    color: var(--text-muted);
+    background: rgb(0 0 0 / 0.55);
+    backdrop-filter: blur(6px);
+    color: #fff;
+    transition: background 0.15s, transform 0.15s;
+  }
+
+  /* Above the card's whole link (global .link-host sets links relative). */
+  .link-host .act {
+    position: absolute;
+    z-index: 2;
+  }
+
+  .act:hover {
+    background: rgb(0 0 0 / 0.75);
+    transform: scale(1.06);
   }
 
   .act svg {
-    width: 1.15rem;
-    height: 1.15rem;
+    width: 1.2rem;
+    height: 1.2rem;
     fill: none;
     stroke: currentColor;
-    stroke-width: 1.7;
+    stroke-width: 1.8;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
 
-  .act:hover {
-    color: var(--text);
-    border-color: var(--text-muted);
+  .line {
+    margin-top: var(--space-2);
+    color: var(--accent);
+    font-size: 0.78rem;
+    font-weight: 700;
+  }
+
+  .title {
+    margin-top: 0.15rem;
+    font-weight: 650;
+    text-decoration: none;
+  }
+
+  /* Two lines at most for why and what, one for who: cards side by side
+     stay near one height. */
+  .line,
+  .title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+
+  .by {
+    margin-top: 0.15rem;
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>
