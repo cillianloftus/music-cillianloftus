@@ -98,3 +98,34 @@ describe('search', () => {
     expect((await search('xen', null)).artists.map((a) => a.id)).toEqual(['art-x']);
   });
 });
+
+describe('renaming (0095)', () => {
+  const entries = (id: string) =>
+    (db.prepare(`SELECT name FROM search_index WHERE entity_id = ? ORDER BY name`).all(id) as { name: string }[]).map((r) => r.name);
+
+  it('swaps the old title for the new, found by its words', () => {
+    insert(db, 'recording', [{ id: 'ren-1', title: "Don't Stop (AC/DC)", source: 'manual' }]);
+    db.prepare(`UPDATE recording SET title = 'Keep Going' WHERE id = 'ren-1'`).run();
+    expect(entries('ren-1')).toEqual(['Keep Going KeepGoing']);
+  });
+
+  it('takes out an entry with no words to find it by', () => {
+    insert(db, 'release_group', [{ id: 'ren-2', title: '!!!', type: 'album', source: 'manual' }]);
+    db.prepare(`UPDATE release_group SET title = 'Chk Chk Chk' WHERE id = 'ren-2'`).run();
+    expect(entries('ren-2')).toEqual(['Chk Chk Chk ChkChkChk']);
+  });
+
+  it('takes out an entry out of step with its title', () => {
+    insert(db, 'recording', [{ id: 'ren-3', title: 'First', source: 'manual' }]);
+    db.prepare(`UPDATE search_index SET name = 'Something else' WHERE entity_id = 'ren-3'`).run();
+    db.prepare(`UPDATE recording SET title = 'Second' WHERE id = 'ren-3'`).run();
+    expect(entries('ren-3')).toEqual(['Second']);
+  });
+
+  it('leaves other songs of the same title alone', () => {
+    insert(db, 'recording', [{ id: 'ren-4', title: 'Intro', source: 'manual' }, { id: 'ren-5', title: 'Intro', source: 'manual' }]);
+    db.prepare(`UPDATE recording SET title = 'Outro' WHERE id = 'ren-4'`).run();
+    expect(entries('ren-4')).toEqual(['Outro']);
+    expect(entries('ren-5')).toEqual(['Intro']);
+  });
+});
