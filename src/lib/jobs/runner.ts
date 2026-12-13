@@ -84,7 +84,7 @@ async function enrichImportedArtists(releaseGroupId: string, timing?: Record<str
   // touch MusicBrainz, the one limit there is.
   background.push(timed('others', otherSourcesLane(releaseGroupId)).catch((error) => console.warn('Other sources after import failed', error)));
   await timed('musicbrainz', musicBrainzLane(releaseGroupId));
-  await markSettleDue();
+  await markSettleDue(releaseGroupId);
 }
 
 /** Lookups an import started and did not wait for: Spotify, Genius, Deezer, Discogs. */
@@ -137,22 +137,38 @@ async function otherSourcesLane(releaseGroupId: string): Promise<void> {
 }
 
 const SETTLE_KEY = 'library_settle_due';
+/** The albums imported since the last settle (a JSON list), whose genres it derives. */
+const SETTLE_ALBUMS_KEY = 'library_settle_albums';
 const SETTLED_AT_KEY = 'library_settled_at';
 /** The least time between two settles. */
 export const SETTLE_EVERY_MS = 20 * 60 * 1000;
 
-/** The library has changed: the whole-library passes are due once the queue empties. */
-async function markSettleDue(): Promise<void> {
-  await env.DB.prepare(`INSERT INTO app_setting (key, value) VALUES (?1, '1') ON CONFLICT (key) DO UPDATE SET value = '1'`)
-    .bind(SETTLE_KEY)
-    .run();
+/** The library has changed (an album imported): the passes after imports are due once the queue empties. */
+async function markSettleDue(releaseGroupId: string): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO app_setting (key, value) VALUES (?1, '1') ON CONFLICT (key) DO UPDATE SET value = '1'`).bind(SETTLE_KEY),
+    env.DB.prepare(
+      `INSERT INTO app_setting (key, value) VALUES (?1, json_array(?2))
+       ON CONFLICT (key) DO UPDATE SET value = json_insert(value, '$[#]', ?2)`,
+    ).bind(SETTLE_ALBUMS_KEY, releaseGroupId),
+  ]);
+}
+
+/** The albums imported since the last settle, taken (the list starts again empty). */
+async function takeSettleAlbums(): Promise<string[]> {
+  const row = await env.DB.prepare(`DELETE FROM app_setting WHERE key = ?1 RETURNING value`).bind(SETTLE_ALBUMS_KEY).first<{ value: string }>();
+  try {
+    return [...new Set(JSON.parse(row?.value ?? '[]') as string[])];
+  } catch {
+    return [];
+  }
 }
 
 /**
- * The passes that look at the whole library, a fresh look for lookalikes
- * (the same song on another release, "dustcutter" here and "DUSTCUTTER"
- * there, raised for review straight away rather than at night) and album
- * genres from track genres, run once after a batch of imports rather than
+ * The passes after imports: a fresh look for lookalikes across the whole
+ * library (the same song on another release, "dustcutter" here and
+ * "DUSTCUTTER" there, raised for review straight away rather than at
+ * night) and the imported albums' genres from their tracks' genres, run once after a batch of imports rather than
  * after each album: each reads the whole library, so a discography of
  * forty albums ran them forty times. Nothing runs while imports are still
  * waiting; the run that empties the queue does it. Taking the flag is one
@@ -177,7 +193,13 @@ export async function settleIfIdle(now = new Date()): Promise<boolean> {
     .bind(SETTLED_AT_KEY, now.toISOString())
     .run();
   await detectAnomalies().catch((error) => console.warn('Review check after imports failed', error));
-  await deriveAlbumGenres().catch((error) => console.warn('Genre derivation after imports failed', error));
+  // Only the albums imported since the last settle: the whole library read
+  // about 350,000 rows, and a long import settled every 20 minutes all week
+  // (459 times). Everything is derived again nightly.
+  const albums = await takeSettleAlbums();
+  if (albums.length) {
+    await deriveAlbumGenres(undefined, { albums }).catch((error) => console.warn('Genre derivation after imports failed', error));
+  }
   // Plays of songs the imports brought in point at them now, not overnight.
   await rematchListens(await catalogueIndex()).catch((error) => console.warn('Listen rematch after imports failed', error));
   return true;

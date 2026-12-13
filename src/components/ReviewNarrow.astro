@@ -2,7 +2,9 @@
 /**
  * Narrowing a Review list: a search over titles and artists, then pills
  * for the artists most worth working through (src/lib/review-queue.ts,
- * narrow). Every tab of the Review page that lists things has it.
+ * narrow). Every tab of the Review page that lists things has it, folded
+ * to one line so the first item is in view at once: the line says what
+ * the list is narrowed to, if anything.
  */
 import type { ReviewQueue } from '../lib/review-queue';
 
@@ -17,9 +19,19 @@ interface Props {
 }
 
 const { kind, q, artist, found, link } = Astro.props;
+const narrowed = Boolean(q || artist);
+const summary = narrowed
+  ? [found?.artistName ?? (artist ? 'One artist' : null), q ? `“${q}”` : null].filter(Boolean).join(' · ')
+  : 'Narrow by artist or title';
 ---
 
-<div class="narrow">
+<details class="narrow" open={Boolean(q) && (found?.matched ?? 0) === 0}>
+  <summary>
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /></svg>
+    <span class:list={['what', { on: narrowed }]}>{summary}</span>
+    {found && narrowed && <span class="n tabular">{found.matched}</span>}
+  </summary>
+  <div class="inside">
   <form method="get" action="/manage/review" class="search" role="search">
     <input type="hidden" name="kind" value={kind} />
     <label for="review-q" class="visually-hidden">Search these by title or artist</label>
@@ -50,13 +62,44 @@ const { kind, q, artist, found, link } = Astro.props;
         : `${found.matched} ${found.matched === 1 ? 'item' : 'items'}${found.artistName ? ` by ${found.artistName}` : ''}${q ? ` matching “${q}”` : ''}.`}
     </p>
   )}
-</div>
+  </div>
+</details>
 
 <style>
   /* Narrowing the list: a search, then the artists most worth working through. */
-  .narrow {
+  .narrow > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--target);
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .narrow > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .narrow[open] > summary,
+  .what.on {
+    color: var(--text);
+  }
+
+  .narrow:has(.what.on) > summary {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--surface-1));
+  }
+
+  .inside {
     display: grid;
     gap: var(--space-3);
+    margin-top: var(--space-3);
   }
 
   .narrow p {

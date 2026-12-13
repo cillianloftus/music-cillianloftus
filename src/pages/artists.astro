@@ -13,14 +13,13 @@ import { ownerId } from '../lib/auth/user';
 import { scoreTone } from '../lib/format';
 import { initial, roster, sortRoster, type RosterArtist, type RosterSort } from '../lib/roster';
 
-import { byLibrary } from '../lib/library-cache';
 import { apart } from '../lib/apart';
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
 const requested = Astro.url.searchParams.get('sort');
 const SORT_KEYS: RosterSort[] = ['score', 'rated', 'releases', 'recent', 'name'];
 const sort: RosterSort = SORT_KEYS.includes(requested as RosterSort) ? (requested as RosterSort) : 'score';
-// Kept per library state, once for every order: it groups every credit, and changes only when the library does.
-const everyone = await byLibrary('roster:v2', viewerId, () => roster(viewerId));
+// Kept in parts (roster.ts), once for every order.
+const everyone = await roster(viewerId);
 // The wall is artists with something here: releases of their own, or rated
 // tracks. Those only credited on others' tracks (a producer, a guest) are
 // found by search; on the wall they were 978 of 2,205 faces with nothing to say.

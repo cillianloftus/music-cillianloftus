@@ -223,26 +223,6 @@ const SOURCES: Record<string, string> = {
       )
     }
 
-    {
-      overnight && overnight.answered.length > 0 && (
-        <details class="overnight">
-          <summary>
-            Overnight: {overnight.answered.length} sure {overnight.answered.length === 1 ? 'one' : 'ones'} answered
-            <span class="muted small"> · {new Date(overnight.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>
-          </summary>
-          <p class="muted small">{OVERNIGHT_TALLY(overnight.answered)}</p>
-          <ol role="list" class="overnight-list">
-            {overnight.answered.slice(0, 120).map((x) => (
-              <li>
-                <span class:list={['said', `said--${x.intent}`]}>{OVERNIGHT_SAID[x.intent] ?? x.intent}</span>
-                <span class="what">{x.title}</span>
-              </li>
-            ))}
-          </ol>
-        </details>
-      )
-    }
-
     {total === 0 && !showGaps && !showUnofficial && <EmptyState plain>Nothing to review.</EmptyState>}
 
     {
@@ -251,18 +231,18 @@ const SOURCES: Record<string, string> = {
           <h2 id="unofficial-heading" class="visually-hidden">
             Not official
           </h2>
-          <p class="muted explain">
-            Bootlegs, fan-made albums and unofficial mixtapes: releases MusicBrainz lists but does not count as official.
-            {unofficial.progress.checked < unofficial.progress.artists && (
-              <> Checked {unofficial.progress.checked} of {unofficial.progress.artists} artists so far; more appear as the check goes on.</>
-            )}
-          </p>
           <ReviewNarrow kind="unofficial" q={q} artist={artist} found={unofficial.found} link={link} />
           {unofficial.found.matched === 0 && !q && !artist ? (
             <EmptyState plain>Nothing unofficial in the library.</EmptyState>
           ) : (
             <UnofficialList free={unofficial.free} held={unofficial.held} narrowed={Boolean(q || artist)} artist={artist} q={q} />
           )}
+          <p class="muted explain">
+            Bootlegs, fan-made albums and unofficial mixtapes: releases MusicBrainz lists but does not count as official.
+            {unofficial.progress.checked < unofficial.progress.artists && (
+              <> Checked {unofficial.progress.checked} of {unofficial.progress.artists} artists so far; more appear as the check goes on.</>
+            )}
+          </p>
         </section>
       )
     }
@@ -273,49 +253,26 @@ const SOURCES: Record<string, string> = {
           <h2 id="kind-heading" class="visually-hidden">
             {KINDS[kind].tab}
           </h2>
-          <p class="muted explain">{KINDS[kind].explain}</p>
-
-          <ReviewNarrow kind={kind} q={q} artist={artist} found={queue} link={link} />
-
-          {items.length > 0 && (
-            <div class="progress" data-progress data-left={queue?.matched ?? items.length}>
-              <p class="progress-text">
-                <span data-progress-left class="tabular">{(queue?.matched ?? items.length).toLocaleString('en-GB')}</span> to go
-                <span class="done" data-progress-done hidden>
-                  {' · '}<span class="tabular" data-progress-done-n>0</span> done today
+          {/* The first pair in view at once: narrowing and progress on one line above it, the rest below the list. */}
+          <div class="top">
+            <ReviewNarrow kind={kind} q={q} artist={artist} found={queue} link={link} />
+            {items.length > 0 && (
+              <div class="progress" data-progress data-left={queue?.matched ?? items.length}>
+                <p class="progress-text">
+                  <span data-progress-left class="tabular">{(queue?.matched ?? items.length).toLocaleString('en-GB')}</span> to go
+                  <span class="done" data-progress-done hidden>
+                    {' · '}<span class="tabular" data-progress-done-n>0</span> done today
+                  </span>
+                </p>
+                <span class="bar" aria-hidden="true">
+                  <span data-progress-bar></span>
                 </span>
-              </p>
-              <span class="bar" aria-hidden="true">
-                <span data-progress-bar></span>
-              </span>
-              <p class="keys muted small">Keys: 1, 2, 3 answer · S skips · U undoes · A and B play</p>
-              <p class="swipe-hint muted small">Swipe a card right for one, left for different.</p>
-              <p class="sure-all" data-sure-all hidden>
-                <button class="button button--primary" type="button">Answer the <span data-sure-n class="tabular"></span> sure ones</button>
-                <span class="muted small">Each takes its suggestion: one barcode, one ISRC, or nothing in common. Look over the rest yourself.</span>
-              </p>
-            </div>
-          )}
-
-          {matching.length > 0 && (
-            <form method="post" action="/api/write/review" class="bulk" data-bulk>
-              <input type="hidden" name="kind" value={kind} />
-              <button class="button button--primary" type="submit" name="intent" value="merge_matching">
-                {kind === 'near_duplicate_release_group'
-                  ? `Merge all ${matching.length} that are plainly one album`
-                  : kind === 'version_of_recording'
-                    ? `Link all ${matching.length} as versions`
-                    : `Merge all ${matching.length} that match to the second`}
-              </button>
-              <span class="muted small" data-bulk-status aria-live="polite">
-                {kind === 'near_duplicate_release_group'
-                  ? 'Same artist, same kind, same title once words like “Deluxe” or “Special Edition” are set aside. Each becomes an edition of one album.'
-                  : kind === 'version_of_recording'
-                    ? 'Each one’s title is the song’s with a version named in brackets or after a dash. Look down the list first: anything that is not a version, mark “Not a version”.'
-                    : 'Same title, same artist, lengths within two seconds: the same recording entered twice.'}
-              </span>
-            </form>
-          )}
+              </div>
+            )}
+          </div>
+          <p class="sure-all" data-sure-all hidden>
+            <button class="button button--primary" type="button" title="Each takes its suggestion: one barcode, one ISRC, or nothing in common.">Answer the <span data-sure-n class="tabular"></span> sure ones</button>
+          </p>
 
           <ul role="list" class="items" data-items>
             {items.map((a) => {
@@ -457,7 +414,55 @@ const SOURCES: Record<string, string> = {
             <ol role="list"></ol>
           </details>
           <p class="toast" data-toast role="status" aria-live="polite"></p>
+          <div class="after">
+            <p class="muted explain">{KINDS[kind].explain}</p>
+            {items.length > 0 && (
+              <p class="hints muted small">
+                <span class="keys">Keys: 1, 2, 3 answer · S skips · U undoes · A and B play</span>
+                <span class="swipe-hint">Swipe a card right for one, left for different.</span>
+              </p>
+            )}
+            {matching.length > 0 && (
+              <form method="post" action="/api/write/review" class="bulk" data-bulk>
+                <input type="hidden" name="kind" value={kind} />
+                <button class="button button--primary" type="submit" name="intent" value="merge_matching">
+                  {kind === 'near_duplicate_release_group'
+                    ? `Merge all ${matching.length} that are plainly one album`
+                    : kind === 'version_of_recording'
+                      ? `Link all ${matching.length} as versions`
+                      : `Merge all ${matching.length} that match to the second`}
+                </button>
+                <span class="muted small" data-bulk-status aria-live="polite">
+                  {kind === 'near_duplicate_release_group'
+                    ? 'Same artist, same kind, same title once words like “Deluxe” or “Special Edition” are set aside. Each becomes an edition of one album.'
+                    : kind === 'version_of_recording'
+                      ? 'Each one’s title is the song’s with a version named in brackets or after a dash. Look down the list first: anything that is not a version, mark “Not a version”.'
+                      : 'Same title, same artist, lengths within two seconds: the same recording entered twice.'}
+                </span>
+              </form>
+            )}
+          </div>
         </section>
+      )
+    }
+
+    {
+      overnight && overnight.answered.length > 0 && (
+        <details class="overnight">
+          <summary>
+            Overnight: {overnight.answered.length} sure {overnight.answered.length === 1 ? 'one' : 'ones'} answered
+            <span class="muted small"> · {new Date(overnight.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>
+          </summary>
+          <p class="muted small">{OVERNIGHT_TALLY(overnight.answered)}</p>
+          <ol role="list" class="overnight-list">
+            {overnight.answered.slice(0, 120).map((x) => (
+              <li>
+                <span class:list={['said', `said--${x.intent}`]}>{OVERNIGHT_SAID[x.intent] ?? x.intent}</span>
+                <span class="what">{x.title}</span>
+              </li>
+            ))}
+          </ol>
+        </details>
       )
     }
 
@@ -773,17 +778,46 @@ const SOURCES: Record<string, string> = {
     transition: width 300ms ease;
   }
 
-  .keys {
-    display: none;
+  /* Narrowing and progress share a line above the first item. */
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-4);
   }
 
+  .top > .progress {
+    flex: 1 1 12rem;
+  }
+
+  .top > :global(.narrow[open]) {
+    flex-basis: 100%;
+  }
+
+  .progress-text {
+    margin: 0;
+  }
+
+  /* What the list is and the bulk answers, once the work is under way. */
+  .after {
+    display: grid;
+    gap: var(--space-3);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border);
+  }
+
+  .after > p {
+    margin: 0;
+  }
+
+  .keys,
   .swipe-hint {
     display: none;
   }
 
   @media (pointer: coarse) {
     .swipe-hint {
-      display: block;
+      display: inline;
     }
   }
 
@@ -796,7 +830,7 @@ const SOURCES: Record<string, string> = {
 
   @media (hover: hover) and (pointer: fine) {
     .keys {
-      display: block;
+      display: inline;
     }
   }
 

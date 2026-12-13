@@ -18,7 +18,7 @@ import { PLAY_BATCH, TRACK_BATCH } from './history-parse';
 import { listenTrack } from './listens/keys';
 import { catalogueIndex } from './listens/match';
 import { savePlays, saveTracks } from './listens/store';
-import { byLibrary } from './library-cache';
+import { byDay, byLibrary } from './library-cache';
 
 const spotifyUri = z.string().regex(/^spotify:track:[A-Za-z0-9]{22}$/);
 
@@ -223,10 +223,13 @@ export interface TrackListening {
 
 /**
  * Every played song's count of plays, most first: what a song's rank is read
- * from. Kept per library state; counted per song page, it read 70,000 rows.
+ * from. Kept for the day: counted per song page it read 70,000 rows, and
+ * kept per library state it was counted again after every rating, play and
+ * import (48 times on 12 Dec, from Now playing). The song's own count is
+ * read fresh, so only the others' are up to a day behind.
  */
 export function playCountsByRank(userId: string): Promise<number[]> {
-  return byLibrary('play-counts-by-rank:v1', userId, async () => {
+  return byDay(`play-counts-by-rank:v1:${userId}`, async () => {
     const { results } = await env.DB.prepare(
       `SELECT count(*) AS n FROM play WHERE user_id = ?1 AND counted = 1 AND recording_id IS NOT NULL GROUP BY recording_id ORDER BY n DESC`,
     )
