@@ -245,6 +245,21 @@ export function byDayMap<V>(
   return grownMap(`daymap:${name}:${now.toISOString().slice(0, 10)}`, ids, work);
 }
 
+/**
+ * As byLibraryMap, but kept while the catalogue stands (catalogueStamp): for
+ * per-item facts of the catalogue alone (a song's albums, an album's track
+ * list), asked for over a set that every rating grows. A rating costs only
+ * the items it adds; an import starts the map again. Keyed by the deploy:
+ * the catalogue moves often enough that a deploy's refill is nothing.
+ */
+export async function byCatalogueMap<V>(
+  name: string,
+  ids: string[],
+  work: (missing: string[]) => Promise<Record<string, V>>,
+): Promise<Record<string, V | null>> {
+  return grownMap(`catmap:${BUILD}:${name}:${await catalogueStamp()}`, ids, work);
+}
+
 async function grownMap<V>(
   key: string,
   ids: string[],

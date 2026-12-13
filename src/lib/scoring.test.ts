@@ -6,6 +6,7 @@ import { insert, migratedDb, seedLibrary } from '../test/db';
 import { ALBUM_KEYS, CRAFT_KEYS, DEFAULT_WEIGHTS, calibrate, computeScores, convert, levelGap, outliers, rank, smallPart, type Weights, weakWeight } from './scoring';
 import { activateVersion, activeWeights, saveWeights, scoreInputs, weightsForm, weightsVersions } from './weights';
 import { rebuildGutConversions } from './gut-calibration';
+import { albumScores } from './album-scores';
 
 let db: DatabaseSync;
 
@@ -132,6 +133,19 @@ describe('preview scoring matches the SQL views', () => {
           expect(mine.get(id)!.quality, `${id} quality`).toBeCloseTo(score.quality, 9);
           expect(mine.get(id)!.personal, `${id} personal`).toBeCloseTo(score.personal, 9);
         }
+      }
+
+      // albumScores works v_release_score out from its parts: the same albums, scores and counts.
+      const kept = await albumScores('u-owner');
+      const view = db
+        .prepare(`SELECT release_group_id AS id, quality_score, personal_score, rated_track_count, track_count FROM v_release_score WHERE user_id = 'u-owner'`)
+        .all() as { id: string; quality_score: number; personal_score: number; rated_track_count: number; track_count: number }[];
+      expect(Object.keys(kept).sort()).toEqual(view.map((v) => v.id).sort());
+      for (const v of view) {
+        expect(kept[v.id]!.quality, `${v.id} album quality`).toBeCloseTo(v.quality_score, 9);
+        expect(kept[v.id]!.personal, `${v.id} album personal`).toBeCloseTo(v.personal_score, 9);
+        expect(kept[v.id]!.rated, `${v.id} rated`).toBe(v.rated_track_count);
+        expect(kept[v.id]!.tracks, `${v.id} tracks`).toBe(v.track_count);
       }
     });
   }

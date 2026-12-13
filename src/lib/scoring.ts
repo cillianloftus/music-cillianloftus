@@ -349,27 +349,6 @@ export function computeScores(inputs: ScoreInputs, w: Weights): Scores {
     const rated = [...new Set(inputs.canonical[id] ?? [])]
       .filter((recording) => recordings.has(recording))
       .map((recording) => ({ id: recording, q: recordings.get(recording)!.quality, length: lengths[recording] }));
-    const qualities = rated.map((r) => r.q);
-
-    // A weighted mean: an interlude counts less, and with length switched
-    // on a track counts by its length over the album's mean length.
-    let tracks: number | null = null;
-    if (rated.length > 0) {
-      const known = rated.filter((r) => r.length !== undefined);
-      const mean = known.length > 0 ? known.reduce((a, r) => a + r.length!, 0) / known.length : null;
-      const left = w.release.trim_lowest ? outliers(rated, w.release.outlier_gap) : new Set<string>();
-      const kept = rated.filter((r) => !left.has(r.id));
-      let total = 0;
-      let weight = 0;
-      for (const r of kept) {
-        const kind = kinds[r.id] === 'interlude' ? w.release.interlude : 1;
-        const byLength = r.length === undefined || mean === null ? 1 : 1 - w.release.length + (w.release.length * r.length) / mean;
-        const weak = weakWeight(r.q, w.release.harshness);
-        total += kind * byLength * weak * r.q;
-        weight += kind * byLength * weak;
-      }
-      tracks = weight > 0 ? total / weight : null;
-    }
 
     const rating = inputs.albums[id];
     let album: number | null = null;
@@ -378,17 +357,57 @@ export function computeScores(inputs: ScoreInputs, w: Weights): Scores {
       album = base == null ? null : 10 * base;
     }
 
-    if (tracks == null && album == null && !rating) continue;
-    const blended =
-      tracks != null && album != null
-        ? (w.release.tracks * tracks + w.release.album_axes * album) / (w.release.tracks + w.release.album_axes)
-        : (tracks ?? album);
-    if (blended == null) continue;
-    const quality = clamp(blended);
-    albums.set(id, { quality, personal: quality + (rating?.impact ?? 0), ratedTracks: qualities.length });
+    const score = blendAlbum(tracksScore(rated, kinds, w), album, rating?.impact ?? null, w);
+    if (score) albums.set(id, { ...score, ratedTracks: rated.length });
   }
 
   return { offset, samples, calibration, recordings, albums };
+}
+
+/** A rated song on an album, for its score: id, quality, length (ms) where known. */
+export interface RatedTrack {
+  id: string;
+  q: number;
+  length?: number;
+}
+
+/**
+ * v_release_score's track part: a weighted mean of the album's rated songs,
+ * its odd songs out left out (outliers). An interlude counts less, and with
+ * length switched on a track counts by its length over the album's mean
+ * length; a weak song counts more (weakWeight). Null with none. Pure.
+ */
+export function tracksScore(rated: RatedTrack[], kinds: Record<string, TrackKind>, w: Weights): number | null {
+  if (rated.length === 0) return null;
+  const known = rated.filter((r) => r.length !== undefined);
+  const mean = known.length > 0 ? known.reduce((a, r) => a + r.length!, 0) / known.length : null;
+  const left = w.release.trim_lowest ? outliers(rated, w.release.outlier_gap) : new Set<string>();
+  let total = 0;
+  let weight = 0;
+  for (const r of rated) {
+    if (left.has(r.id)) continue;
+    const kind = kinds[r.id] === 'interlude' ? w.release.interlude : 1;
+    const byLength = r.length === undefined || mean === null ? 1 : 1 - w.release.length + (w.release.length * r.length) / mean;
+    const weak = weakWeight(r.q, w.release.harshness);
+    total += kind * byLength * weak * r.q;
+    weight += kind * byLength * weak;
+  }
+  return weight > 0 ? total / weight : null;
+}
+
+/**
+ * v_release_score's last step: the track part and the album's own rating
+ * (score out of 100), blended by the weights where both are there, then the
+ * album rating's impact on top for the personal score. Null with neither. Pure.
+ */
+export function blendAlbum(tracks: number | null, album: number | null, impact: number | null, w: Weights): Score | null {
+  const blended =
+    tracks != null && album != null
+      ? (w.release.tracks * tracks + w.release.album_axes * album) / (w.release.tracks + w.release.album_axes)
+      : (tracks ?? album);
+  if (blended == null) return null;
+  const quality = clamp(blended);
+  return { quality, personal: quality + (impact ?? 0) };
 }
 
 /** Ids ordered best first, ties broken by id so the order is stable. */

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { d1 } from '../test/d1';
 import { insert, migratedDb, seedLibrary } from '../test/db';
 import { rebuildInheritedScores } from './inherited';
+import { albumScores } from './album-scores';
 import { computeScores, DEFAULT_WEIGHTS } from './scoring';
 import { scoreInputs } from './weights';
 
@@ -52,5 +53,9 @@ describe('versions sharing a score', () => {
     expect(view.quality_score).toBeCloseTo(score('a1')!.q);
     const preview = computeScores(await scoreInputs('u-owner'), DEFAULT_WEIGHTS).albums.get('rg-r')!;
     expect(preview.quality).toBeCloseTo(view.quality_score);
+    // And the kept album scores, which rank the single below albums rated for themselves.
+    const kept = (await albumScores('u-owner'))['rg-r']!;
+    expect(kept.quality).toBeCloseTo(view.quality_score);
+    expect(kept.own).toBe(false);
   });
 });
