@@ -94,15 +94,47 @@ const more = findings.slice(show);
   }
 
   .more {
-    margin-top: var(--space-3);
+    margin-top: var(--space-1);
   }
 
+  /* "N more" reads like the quiet Disclosure's: a full-height target with
+     a chevron after, gone once open. */
   .more summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
     width: fit-content;
-    margin-bottom: var(--space-3);
+    min-height: var(--target);
     color: var(--text-muted);
     font-size: var(--step--1);
     font-weight: 650;
     cursor: pointer;
+    list-style: none;
+  }
+
+  .more summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .more summary::after {
+    content: '';
+    width: 0.55rem;
+    height: 0.55rem;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    rotate: 45deg;
+    translate: 0 -0.2rem;
+  }
+
+  .more summary:hover {
+    color: var(--text);
+  }
+
+  .more[open] > summary {
+    display: none;
+  }
+
+  .more[open] {
+    margin-top: var(--space-3);
   }
 </style>

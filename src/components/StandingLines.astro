@@ -25,7 +25,7 @@ const { lines, label = 'Where it stands' } = Astro.props;
 <style>
   .standing {
     display: grid;
-    gap: var(--space-1);
+    gap: 0;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -33,9 +33,13 @@ const { lines, label = 'Where it stands' } = Astro.props;
     font-weight: 600;
   }
 
+  /* Every line as tall as a linked one, so lines with and without a link
+     sit at one even spacing. */
   .standing li {
     display: flex;
+    align-items: center;
     gap: var(--space-2);
+    min-height: calc(1lh + 2 * max(0.25rem, 4px));
   }
 
   .standing li::before {
