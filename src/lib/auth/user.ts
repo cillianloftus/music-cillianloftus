@@ -12,7 +12,19 @@ export interface AppUser {
  * Cloudflare Access is the allowlist, so anyone who reaches this function
  * has already been let in.
  */
-export async function userForEmail(email: string): Promise<AppUser> {
+export async function userForEmail(email: string, now = Date.now()): Promise<AppUser> {
+  // Remembered in the isolate a few minutes: every signed-in page, kept or not, waited on this read first.
+  const known = seen.get(email);
+  if (known && now - known.at < USER_KEPT_MS) return known.user;
+  const user = await lookUp(email);
+  seen.set(email, { user, at: now });
+  return user;
+}
+
+const USER_KEPT_MS = 5 * 60_000;
+const seen = new Map<string, { user: AppUser; at: number }>();
+
+async function lookUp(email: string): Promise<AppUser> {
   const existing = await env.DB.prepare(
     'SELECT id, email, display_name, is_owner FROM app_user WHERE email = ?',
   )

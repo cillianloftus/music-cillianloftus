@@ -91,7 +91,10 @@ const hereId = local
     : null;
 // The song's row, its rating, facts, rejected lyrics and artists all at once: each
 // waited on the one before it, a round trip apiece.
-const [here, history, weights, factsFound, rejectedLyrics, known] = await Promise.all([
+// Everything about it at a glance (now-facts.ts): begun now, awaited only where it is drawn,
+// so the page streams up to it first. Facts are extra: a failure leaves them out.
+const factsFound = hereId ? nowFacts(user.id, hereId).catch((error) => (console.warn('Now facts failed', error), null)) : Promise.resolve(null);
+const [here, history, weights, rejectedLyrics, known] = await Promise.all([
   hereId
   ? env.DB.prepare(
       `SELECT rec.id, rec.title, g.id AS album_id, g.title AS album_title,
@@ -111,10 +114,8 @@ const [here, history, weights, factsFound, rejectedLyrics, known] = await Promis
       .bind(hereId, user.id)
       .first<Here>()
   : null,
-  // Everything about it at a glance (now-facts.ts), read alongside the rating.
   hereId ? ratingHistory(user.id, 'recording', hereId) : [],
   hereId ? activeWeights(user.id) : null,
-  hereId ? nowFacts(user.id, hereId) : null,
   // LRCLIB entries marked wrong for this song (0081): the page's lyrics pass them over.
   hereId
     ? env.DB.prepare(`SELECT lrclib_id FROM lyrics_rejected WHERE recording_id = ?`)
@@ -138,7 +139,7 @@ const [here, history, weights, factsFound, rejectedLyrics, known] = await Promis
     : [],
 ]);
 // A song id with no row (merged away since): no facts, as before.
-const facts = here ? factsFound : null;
+const factsLater = factsFound.then((facts) => (here ? facts : null));
 const preview = here && weights ? await scorePreview(user.id, 'recording', here.id, history[0], weights) : null;
 const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 /** Where the song's names lead, for the titles under the cover (drawn again by the script below). */
@@ -232,11 +233,6 @@ const ICON = {
             <p class="muted">Start something in Spotify, or press Listen on any track or album here. This page follows along.</p>
           </section>
 
-          {/* Everything about the song at a glance, swapped with the song's part (#now-song) when the song changes. */}
-          <div id="now-facts" class="facts-part" data-song-id={song?.spotifyId ?? ''}>
-            {song && facts && <NowFacts facts={facts} />}
-          </div>
-
           {/* Then the lyrics when there are any, then the rating (16 Nov). */}
           <section aria-labelledby="lyrics-heading" class="lyrics" data-lyrics-box hidden>
             <h2 id="lyrics-heading">Lyrics</h2>
@@ -303,6 +299,12 @@ const ICON = {
             }
           </div>
 
+          {/* Everything about the song at a glance, swapped with the song's part (#now-song) when the song changes.
+              Last in the page, shown above the lyrics (order, below): the slowest part to read, so the player
+              and the rating are sent while it is still being worked out. */}
+          <div id="now-facts" class="facts-part" data-song-id={song?.spotifyId ?? ''}>
+            {song && factsLater.then((facts) => facts && <NowFacts facts={facts} />)}
+          </div>
         </>
       )
     }
@@ -896,6 +898,24 @@ const ICON = {
     padding-top: var(--space-3);
   }
 
+  /* Drawn in this order; the facts come last in the page itself, sent last (see above). */
+  .now > .player,
+  .now > .empty {
+    order: 0;
+  }
+
+  .now > .facts-part {
+    order: 1;
+  }
+
+  .now > .lyrics {
+    order: 2;
+  }
+
+  .now > .song {
+    order: 3;
+  }
+
   .player {
     display: grid;
     gap: var(--space-3);
@@ -1181,11 +1201,6 @@ const ICON = {
     .now {
       --deck-h: 8.5rem;
       padding-bottom: calc(var(--deck-h) + var(--space-4));
-    }
-
-    .now > .player,
-    .now > .empty {
-      order: 0;
     }
 
     .now > .song {

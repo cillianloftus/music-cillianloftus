@@ -5,7 +5,8 @@
  * with one (a sort, a tab). No server imports: it is bundled for the browser.
  */
 
-const LISTS = ['/', '/albums', '/artists', '/diary', '/genres', '/insights', '/lists', '/playlists'];
+/** The pages a tab leads to: kept ahead after a deploy (middleware.ts), fetched ahead by the browser. */
+export const LISTS = ['/', '/albums', '/artists', '/diary', '/genres', '/insights', '/lists', '/playlists'];
 const ONE = ['artist', 'album', 'track', 'genre', 'descriptor', 'year', 'playlist', 'label', 'list'].map((kind) => `/${kind}/:id`);
 
 export const KEPT_PAGE_PATTERNS: string[] = [...LISTS, ...ONE, '/artist/:id/tracks'].flatMap((path) => [path, `${path}\\?*`]);

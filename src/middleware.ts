@@ -24,6 +24,7 @@ import {
   WRITES_HEADER,
   type Stamps,
 } from './lib/page-cache';
+import { LISTS } from './lib/kept-pages';
 import { bodyText, pagesTouched } from './lib/touched';
 import { THEME_COOKIE } from './lib/theme';
 
@@ -105,6 +106,10 @@ async function handle(context: APIContext, next: MiddlewareNext): Promise<Respon
   const moved = movedTo(context.url.pathname);
   if (moved) return context.redirect(`${moved}${context.url.search}`, 301);
 
+  // A kept page's check on the site's state needs no sign-in: begun now, it runs alongside it.
+  const early =
+    !import.meta.env.DEV && context.request.method === 'GET' && isCacheablePage(context.url.pathname) ? currentStamps() : null;
+  early?.catch(() => {});
   const identity = await identify(context.request, context.cookies.get('CF_Authorization')?.value);
   context.locals.user = identity ? await userForEmail(identity.email) : null;
 
@@ -152,7 +157,7 @@ async function handle(context: APIContext, next: MiddlewareNext): Promise<Respon
     // Asked for by the site itself after a write: rendered at the state as it is now, not as remembered.
     const warming = context.request.headers.get(WARM_HEADER) === warmToken();
     // The kept page and the site's state at once: neither waits on the other.
-    const [current, hit] = warming ? [await siteStamps(), null] : await Promise.all([currentStamps(), cache.match(key)]);
+    const [current, hit] = warming ? [await siteStamps(), null] : await Promise.all([early ?? currentStamps(), cache.match(key)]);
     stamps = current;
     const judged = hit ? verdict(hit, stamps, context.url.pathname) : 'dirty';
     if (hit && judged !== 'dirty') {
@@ -173,6 +178,7 @@ async function handle(context: APIContext, next: MiddlewareNext): Promise<Respon
     return next();
   }
 
+  if (ctx && context.locals.user) keepTabsAhead(context, ctx);
   const response = await next();
   if (!isKeepable(response)) return response;
   const kept = toKeep(response, stamps);
@@ -196,6 +202,33 @@ async function warm(paths: string[], context: APIContext): Promise<void> {
       console.warn('Warming failed', path, error);
     }
   }
+}
+
+/** Who this isolate has already kept the tabs' pages for (viewer and theme): once each. */
+const tabsKeptFor = new Set<string>();
+
+/**
+ * A deploy leaves no page kept (the build is in the key), so each tab's page
+ * took seconds the first time. The first page a signed-in visitor misses after
+ * one also renders the other tabs' pages behind it, those not kept yet.
+ */
+function keepTabsAhead(context: APIContext, ctx: { waitUntil(p: Promise<unknown>): void }): void {
+  if (context.request.headers.get(WARM_HEADER)) return;
+  const viewer = context.locals.user!.id;
+  const theme = context.cookies.get(THEME_COOKIE)?.value;
+  const who = `${viewer}:${theme ?? ''}`;
+  if (tabsKeptFor.has(who)) return;
+  tabsKeptFor.add(who);
+  const cache = (caches as unknown as { default: Cache }).default;
+  const job = (async () => {
+    const missing: string[] = [];
+    for (const path of LISTS) {
+      if (path === context.url.pathname) continue;
+      if (!(await cache.match(pageKey(new URL(path, context.url.origin), viewer, theme)))) missing.push(path);
+    }
+    await warm(missing, context);
+  })().catch((error) => console.warn('Keeping the tabs failed', error));
+  ctx.waitUntil(job);
 }
 
 /** Pages being rendered again behind a visit, in this isolate: one at a time each. */
