@@ -8,6 +8,7 @@
 
 import { env } from 'cloudflare:workers';
 import { albumScores } from './album-scores';
+import { byDayMap } from './library-cache';
 import { trackCountsByGenre } from './genres';
 
 /** Two weeks ahead: a big anniversary is worth knowing of before the day. */
@@ -198,15 +199,21 @@ export async function todayPicks(
     ...((people?.results ?? []) as Row[]).map((p) => p.id!),
     ...((albums?.results ?? []) as Row[]).map((a) => a.artist_id).filter((id): id is string => Boolean(id)),
   ];
+  // Kept for the day, artist by artist: the picks are worked out again after
+  // every rating (home keeps them by scores), and these only order them;
+  // one rating barely moves an artist's standing (69,000 rows a time, 23
+  // times on 12 Dec).
   const stats = artistIds.length
-    ? (await env.DB.prepare(ARTIST_STATS).bind(viewerId, JSON.stringify([...new Set(artistIds)])).all<{
-        id: string;
-        average: number | null;
-        rated: number;
-        releases: number;
-      }>()).results
-    : [];
-  const artistCare = new Map(stats.map((a) => [a.id, affinity(a)]));
+    ? await byDayMap(`today-artist-stats:v1:${viewerId ?? '-'}`, [...new Set(artistIds)], async (missing) => {
+        const { results } = await env.DB.prepare(ARTIST_STATS)
+          .bind(viewerId, JSON.stringify(missing))
+          .all<{ id: string; average: number | null; rated: number; releases: number }>();
+        return Object.fromEntries(results.map(({ id, ...s }) => [id, s]));
+      })
+    : {};
+  const artistCare = new Map(
+    Object.entries(stats).flatMap(([id, s]) => (s ? [[id, affinity(s)] as const] : [])),
+  );
 
   for (const p of (people?.results ?? []) as Row[]) {
     const { days, years } = nextOccurrence(p.date!, today);

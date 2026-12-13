@@ -299,9 +299,9 @@ export async function removeReleaseGroup(id: string, reason: 'unofficial' | 'not
       statements.push(env.DB.prepare(`DELETE FROM ${table} WHERE entity_type = ? AND entity_id IN (SELECT value FROM json_each(?))`).bind(type, list));
     }
     statements.push(
-      env.DB.prepare(
-        `DELETE FROM anomaly WHERE entity_type = ?1 AND (entity_a IN (SELECT value FROM json_each(?2)) OR entity_b IN (SELECT value FROM json_each(?2)))`,
-      ).bind(type, list),
+      // A side at a time, each through its own index (0096); with OR, every anomaly of the type was read.
+      env.DB.prepare(`DELETE FROM anomaly WHERE entity_type = ?1 AND entity_a IN (SELECT value FROM json_each(?2))`).bind(type, list),
+      env.DB.prepare(`DELETE FROM anomaly WHERE entity_type = ?1 AND entity_b IN (SELECT value FROM json_each(?2))`).bind(type, list),
       env.DB.prepare(
         `DELETE FROM confirmed_distinct WHERE entity_type = ?1 AND (id_a IN (SELECT value FROM json_each(?2)) OR id_b IN (SELECT value FROM json_each(?2)))`,
       ).bind(type, list),
