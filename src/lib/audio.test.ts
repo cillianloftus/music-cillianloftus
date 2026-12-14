@@ -102,6 +102,23 @@ describe('your files, matched to songs', () => {
   });
 });
 
+describe('covers of songs from several editions', () => {
+  it('are the cover of the edition each song first came out on, in the player and in lists', async () => {
+    db.prepare(`UPDATE release SET art_key = 'art/original' WHERE id = 'r-a'`).run();
+    db.prepare(`UPDATE release SET art_key = 'art/deluxe' WHERE id = 'r-a-deluxe'`).run();
+    db.prepare(`UPDATE recording SET spotify_id = 'sp-' || id WHERE id IN ('a1', 'a2', 'a3', 'a4')`).run();
+    const { songsQueue, editionQueue } = await import('./audio');
+    const art = (q: { recordingId: string; artKey: string | null }[]) => Object.fromEntries(q.map((t) => [t.recordingId, t.artKey]));
+    const expected = { a1: 'art/original', a2: 'art/original', a3: 'art/original', a4: 'art/deluxe' };
+    expect(art(await albumQueue('rg-a', { spotify: true }))).toEqual(expected);
+    // Playing the deluxe, and one song at a time (as the player asks when each starts).
+    expect(art(await editionQueue('r-a-deluxe', { spotify: true }))).toEqual(expected);
+    expect(art(await songsQueue(['a1', 'a4'], { spotify: true }))).toEqual({ a1: 'art/original', a4: 'art/deluxe' });
+    const first = db.prepare(`SELECT recording_id, art_key FROM v_recording_first_art WHERE recording_id LIKE 'a%' ORDER BY recording_id`).all();
+    expect(Object.fromEntries(first.map((r) => [r.recording_id, r.art_key]))).toEqual(expected);
+  });
+});
+
 describe('one queue for your files and Spotify', () => {
   it('plays your file where there is one and the song on Spotify where not, in album order', async () => {
     const bytes = new TextEncoder().encode('not really a flac');

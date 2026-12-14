@@ -280,11 +280,27 @@ export interface PlayableTrack {
   loudness: number | null;
 }
 
+/**
+ * A song's cover in its album: the edition it first came out on (14 Dec:
+ * the deluxe's nine new songs show the deluxe's cover, the original eleven
+ * the original's, whichever edition is playing). The standard edition when
+ * the song is on it, else the earliest edition with it and a cover, else
+ * any of the album's covers. Matches v_recording_first_art (0097) inside
+ * one album; the player stays in the album rather than a single's cover.
+ */
+const EDITION_ART = `coalesce(
+           (SELECT y.art_key FROM track u JOIN release y ON y.id = u.release_id
+            WHERE u.recording_id = r.id AND y.release_group_id = g.id AND y.art_key IS NOT NULL
+            ORDER BY y.id <> (SELECT c.release_id FROM v_release_group_canonical c WHERE c.release_group_id = g.id),
+                     substr(coalesce(y.date, '9999') || '-99-99', 1, 10), y.id
+            LIMIT 1),
+           (SELECT y.art_key FROM release y WHERE y.release_group_id = g.id AND y.art_key IS NOT NULL LIMIT 1))`;
+
 const PLAYABLE = `
   SELECT f.id AS fileId, r.id AS recordingId, coalesce(t.title_on_release, r.title) AS title,
          (SELECT group_concat(coalesce(c.credited_as, a.name), ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
           WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role = 'primary') AS artist,
-         g.title AS album, g.id AS albumId, coalesce(x.art_key, (SELECT y.art_key FROM release y WHERE y.release_group_id = g.id AND y.art_key IS NOT NULL LIMIT 1)) AS artKey,
+         g.title AS album, g.id AS albumId, ${EDITION_ART} AS artKey,
          r.length_ms AS lengthMs, r.spotify_id AS spotifyId, f.loudness_lufs AS loudness`;
 
 /** Where a queue may take songs from: your files only, or Spotify too for the rest. */
