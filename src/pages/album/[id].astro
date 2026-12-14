@@ -435,8 +435,11 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
           lossless={uploadedState === 'some' || uploadedState === 'none' ? { artist: album.credits[0]?.name ?? '', album: album.title } : null}
         />
 
-        {/* On a phone, under the actions; on a computer, atop the column beside the songs (below). */}
-        <div class="chips-here"><AlbumPills genres={genres} /></div>
+      </Fragment>
+
+      {/* The genres: under the cover on a computer, after the actions on a phone. */}
+      <Fragment slot="aside">
+        <AlbumPills genres={genres} />
       </Fragment>
     </EntityHero>
 
@@ -563,8 +566,6 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     </section>
 
     <div class="aside">
-    {/* The same pills, beside the songs rather than above them: the tracklist starts after the actions. */}
-    <div class="chips-beside"><AlbumPills genres={genres} /></div>
     {
       byRole.size > 0 && (
         <CreditsPanel
@@ -799,21 +800,6 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
   /* The songs close under the top of the page. */
   .album {
     row-gap: var(--space-5);
-  }
-
-  /* The pills: under the actions on a phone, beside the songs from 48rem. */
-  .chips-beside {
-    display: none;
-  }
-
-  @media (min-width: 48rem) {
-    .chips-here {
-      display: none;
-    }
-
-    .chips-beside {
-      display: block;
-    }
   }
 
   /* The same breathing room above as the artist and track pages. */
@@ -1175,7 +1161,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
   /* One line each: the edition, then what tells it apart. */
   .edition-switch a {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-2);
     min-height: var(--target);
     padding: var(--space-2) var(--space-3);
