@@ -5,6 +5,7 @@
  * statement (D1 refuses one statement that expands too many views).
  */
 
+import { kindsOf } from '../track-kinds';
 import { env } from 'cloudflare:workers';
 import { byLibrary } from '../library-cache';
 import { MIN_COUNTED_MS } from '../listens/dedupe';
@@ -304,8 +305,11 @@ export async function recapFor(userId: string, slug: string | undefined, now = D
   const range = parseRange(slug, now, earliest);
   if (!range) return null;
   const [view, setApart] = await Promise.all([byLibrary(`recap:v2:${range.slug}:${range.from}:${range.to}`, userId, () => loadRecap(userId, range)), apart()]);
-  // A friend set apart (apart.ts) is listened to and named like anyone, but never offered for rating.
-  if (setApart.recordings.size === 0) return view;
-  const unrated = view.recap.ratings.unrated.filter((s) => !s.recording || !setApart.recordings.has(s.recording));
+  // A friend set apart (apart.ts) is listened to and named like anyone, but never offered for
+  // rating; nor is a skit, which is never rated at all (track-kinds.ts). Ten songs at most to look up.
+  const skits = await kindsOf(view.recap.ratings.unrated.map((s) => s.recording).filter((id): id is string => id !== null));
+  const offered = (id: string | null) => !id || (!setApart.recordings.has(id) && skits.get(id) !== 'skit');
+  if (view.recap.ratings.unrated.every((s) => offered(s.recording))) return view;
+  const unrated = view.recap.ratings.unrated.filter((s) => offered(s.recording));
   return { ...view, recap: { ...view.recap, ratings: { ...view.recap.ratings, unrated } } };
 }

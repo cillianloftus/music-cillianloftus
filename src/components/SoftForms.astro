@@ -103,13 +103,16 @@ const soft = editing || path === '/manage' || path.startsWith('/manage/') || pat
       event.preventDefault();
       const submitter = event.submitter as HTMLButtonElement | HTMLInputElement | null;
       const body = new FormData(form, submitter);
+      // A button with an address of its own (formaction: Undo on an "Edited" mark) posts there,
+      // not to the form's (it saved the form again, undoing nothing, 14 Dec).
+      const action = submitter?.hasAttribute('formaction') ? submitter.formAction : form.action;
       const root = document.documentElement;
       root.dataset.saving = '';
       if (submitter) submitter.disabled = true;
       try {
         // x-soft-form: answer where the save leads rather than the page there, which
         // fetch would follow and render only to be thrown away (middleware.ts softAnswer).
-        const response = await fetch(form.action, { method: 'POST', body, credentials: 'same-origin', headers: { 'x-soft-form': '1' } });
+        const response = await fetch(action, { method: 'POST', body, credentials: 'same-origin', headers: { 'x-soft-form': '1' } });
         const soft = response.headers.get('x-soft-location');
         const landed = (soft ? pathOf(new URL(soft, location.href).href) : pathOf(response.url)) ?? here();
         if (!response.ok && response.status >= 500) throw new Error(String(response.status));
@@ -134,6 +137,7 @@ const soft = editing || path === '/manage' || path.startsWith('/manage/') || pat
           carry.value = submitter.value;
           form.appendChild(carry);
         }
+        form.action = action;
         HTMLFormElement.prototype.submit.call(form);
       }
     });

@@ -1,13 +1,15 @@
 import type { APIRoute } from 'astro';
 import { z } from 'zod';
 import { ReauthorizationRequired, SpotifyNotConfigured, spotifyFor } from '../../../lib/spotify/client';
+import { libraryNames } from '../../../lib/now-names';
 import { control, nowPlaying, PlayerError, upNext, type PlayerCommand } from '../../../lib/spotify/player';
 
 /**
  * Now playing, for the signed-in listener: GET is what Spotify is playing,
  * POST a command (play, pause, next, previous, seek, shuffle, repeat, or
  * start a track or album). Behind Access like every /api/write route.
- * Spotify only, no database beyond the token: polled every few seconds.
+ * Polled every few seconds: beyond the token, only the song's library
+ * names, by Spotify id, held in the Worker (now-names.ts).
  */
 
 const spotifyId = z.string().regex(/^[A-Za-z0-9]{22}$/);
@@ -46,6 +48,13 @@ export const GET: APIRoute = async ({ locals, url }) => {
     // ?next=1 also asks Spotify's queue, side by side so it costs no time.
     const [state, next] = await Promise.all([nowPlaying(client), url.searchParams.has('next') ? upNext(client) : undefined]);
     if (state && next !== undefined) state.next = next;
+    // A song in the library goes by the library's names (now-names.ts), not Spotify's.
+    const names = state?.track ? await libraryNames(state.track.spotifyId, state.track.album).catch(() => null) : null;
+    if (state?.track && names) {
+      state.track.title = names.title;
+      if (names.artists.length) state.track.artists = names.artists;
+      if (names.album) state.track.album = names.album;
+    }
     return Response.json(state, { headers: { 'cache-control': 'no-store' } });
   } catch (error) {
     return failure(error);

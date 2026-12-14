@@ -15,6 +15,7 @@ import { MARKET, ReauthorizationRequired, SpotifyNotConfigured, spotifyFor, type
 import { sendPush, type PushTarget, type Vapid } from './push/webpush';
 import { findRecording } from './recording-match';
 import { isApart } from './apart';
+import { kindsOf } from './track-kinds';
 
 /** The notification's tag on the device: one nudge at a time. */
 export const NUDGE_TAG = 'rate-now';
@@ -156,8 +157,9 @@ async function nudgeUser(userId: string, keys: Vapid): Promise<void> {
   if ((await env.CACHE.get(lastKey(userId))) === track.spotifyId) return;
   await env.CACHE.put(lastKey(userId), track.spotifyId, { expirationTtl: 6 * 3600 });
   const recording = await inLibrary(track, userId);
-  // Nothing set apart is ever a prompt to rate (apart.ts).
+  // Nothing set apart (apart.ts), and no skit (never rated: track-kinds.ts), is ever a prompt to rate.
   if (!recording || recording.rated || (await isApart('recording', recording.id))) return;
+  if ((await kindsOf([recording.id])).get(recording.id) === 'skit') return;
   await pushToUser(userId, nudgeMessage(track, recording.id), keys);
 }
 
