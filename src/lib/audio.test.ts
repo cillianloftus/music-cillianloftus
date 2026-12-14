@@ -113,6 +113,8 @@ describe('covers of songs from several editions', () => {
     expect(art(await albumQueue('rg-a', { spotify: true }))).toEqual(expected);
     // Playing the deluxe, and one song at a time (as the player asks when each starts).
     expect(art(await editionQueue('r-a-deluxe', { spotify: true }))).toEqual(expected);
+    // Its added song at the end plays first, then the album.
+    expect((await editionQueue('r-a-deluxe', { spotify: true })).map((t) => t.recordingId)).toEqual(['a4', 'a1', 'a2', 'a3']);
     expect(art(await songsQueue(['a1', 'a4'], { spotify: true }))).toEqual({ a1: 'art/original', a4: 'art/deluxe' });
     // Named and linked as the edition it came out on; the standard's songs as the album.
     const named = Object.fromEntries((await editionQueue('r-a-deluxe', { spotify: true })).map((t) => [t.recordingId, [t.album, t.editionId]]));

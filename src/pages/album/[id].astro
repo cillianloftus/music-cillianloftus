@@ -18,13 +18,12 @@ import { similarAlbums } from '../../lib/pages';
 import AlbumCard from '../../components/AlbumCard.astro';
 import Shelf from '../../components/Shelf.astro';
 import PageActions from '../../components/PageActions.astro';
-import ChipFlow from '../../components/ChipFlow.astro';
+import AlbumPills from '../../components/AlbumPills.astro';
 import CoverGallery from '../../components/CoverGallery.astro';
 import { KIND_LABELS, releaseImages } from '../../lib/release-images';
 import CreditsPanel from '../../components/CreditsPanel.astro';
 import EntityHero from '../../components/EntityHero.astro';
 import ImpactNote from '../../components/ImpactNote.astro';
-import GenreChips from '../../components/GenreChips.astro';
 import StandingLines from '../../components/StandingLines.astro';
 import Disclosure from '../../components/Disclosure.astro';
 import { groupCredits } from '../../lib/credits';
@@ -145,19 +144,12 @@ const albumFindings = discover(albumFacts, { albumId: album.id, limit: 4, minGro
 // Side B's sixteen songs, which are what Side B is, was silly (28 Nov).
 const standardRecordings = new Set(standardTracks.map((t) => t.recording_id));
 const isExtra = (recordingId: string) => !isStandard && !standardRecordings.has(recordingId);
-const extraCount = isStandard ? 0 : tracks.filter((t) => isExtra(t.recording_id)).length;
-const missingCount = isStandard
-  ? 0
-  : standardTracks.filter((t) => !tracks.some((s) => s.recording_id === t.recording_id)).length;
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const differences = [
-  extraCount > 0 ? `${plural(extraCount, 'song')} not on the standard edition` : null,
-  missingCount > 0 ? `${plural(missingCount, 'standard track')} missing` : null,
-].filter(Boolean);
-const editionNote = `${
-  differences.length > 0 ? differences.join(', and ') : 'Same recordings as the standard edition'
-}. Album scores always use the standard edition.`.replace(/^./, (c) => c.toUpperCase());
+// Added songs all after the standard's (a deluxe, the vinyl's side C): shown and played
+// first, keeping their numbers, as they are what you open this edition for. Scattered
+// among the rest (an extended cut), the edition runs in its own order (Cillian, 14 Dec).
+const inOrder = [...tracks].sort((a, b) => a.disc - b.disc || a.position - b.position);
+const firstAdded = inOrder.findIndex((t) => isExtra(t.recording_id));
+const addedFirst = firstAdded > 0 && inOrder.slice(firstAdded).every((t) => isExtra(t.recording_id));
 
 // Editions with titles of their own ("The Instrumentals") go by them, minus
 // the album's name; otherwise by format, year and country, then by whatever
@@ -201,7 +193,11 @@ const uploadedState: 'all' | 'some' | 'none' | null = !isOwner
       : 'none';
 const totalPlays = [...plays.values()].reduce((a, b) => a + b, 0);
 
-const discs = [...new Set(tracks.map((t) => t.disc))];
+const discsInOrder = [...new Set(tracks.map((t) => t.disc))];
+// A disc that is all added songs goes first too, when added songs come first.
+const discs = addedFirst
+  ? [...discsInOrder].sort((a, b) => Number(tracks.filter((t) => t.disc === b).every((t) => isExtra(t.recording_id))) - Number(tracks.filter((t) => t.disc === a).every((t) => isExtra(t.recording_id))))
+  : discsInOrder;
 // How each disc of the edition shown sits against the standard edition.
 const discLayout = new Map(
   discs.map((disc) => {
@@ -217,8 +213,10 @@ const discLayout = new Map(
         // Every song new: the disc is what this edition adds.
         allNew: !isStandard && on.length > 0 && extras.length === on.length,
         original,
-        // New songs after the standard's, as a deluxe adds them: one heading over the run.
+        // New songs after the standard's, as a deluxe adds them: shown first (addedFirst),
+        // a line marking where the original album begins.
         tailFrom: tail ? on[firstExtra]!.recording_id : null,
+        originalFrom: tail && addedFirst ? on[0]!.recording_id : null,
         // Scattered among the standard's: marked one by one.
         scattered: extras.length > 0 && extras.length < on.length && !tail,
       },
@@ -418,22 +416,15 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
           lossless={uploadedState === 'some' || uploadedState === 'none' ? { artist: album.credits[0]?.name ?? '', album: album.title } : null}
         />
 
-      </Fragment>
-
-      {/* Under the cover on a computer, where there was empty room; last on a phone. */}
-      <Fragment slot="aside">
-        <ChipFlow>
-          <GenreChips genres={genres} />
-          <GenreChips genres={descriptors.filter((d) => d.facet === 'type')} kind="descriptor" label="Type" />
-          <GenreChips genres={descriptors.filter((d) => d.facet === 'mood')} kind="descriptor" label="Mood" mood />
-        </ChipFlow>
+        {/* On a phone, under the actions; on a computer, atop the column beside the songs (below). */}
+        <div class="chips-here"><AlbumPills genres={genres} descriptors={descriptors} /></div>
       </Fragment>
     </EntityHero>
 
     <section class="tracks" aria-labelledby="tracklist-heading">
       {/* The heading and the editions on one line, the note and your-edition on the next: the songs come sooner. */}
       <div class="tracks-head">
-      <h2 id="tracklist-heading">Tracklist</h2>
+      <h2 id="tracklist-heading" class="visually-hidden">Tracklist</h2>
 
       {
         allEditions.length > 1 && (
@@ -452,16 +443,6 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
               ))}
             </ul>
           </nav>
-        )
-      }
-      </div>
-
-      {
-        ((shown && !isStandard) || (user && allEditions.length > 1 && shown && (shown.id !== defaultId || yoursId))) && (
-      <div class="edition-line">
-      {
-        shown && !isStandard && (
-          <p class="edition-note">{editionNote}</p>
         )
       }
 
@@ -483,8 +464,6 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
         )
       }
       </div>
-        )
-      }
 
       {
         tracks.length === 0 ? (
@@ -502,9 +481,11 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
               <ol class="tracklist" role="list">
                 {tracks
                   .filter((track) => track.disc === disc)
+                  .sort((a, b) => (discLayout.get(disc)?.originalFrom ? Number(isExtra(b.recording_id)) - Number(isExtra(a.recording_id)) : 0) || a.position - b.position)
                   .map((track) => (
                     <Fragment>
-                    {discLayout.get(disc)?.tailFrom === track.recording_id && <li class="added-run">Added on this edition</li>}
+                    {!discLayout.get(disc)?.originalFrom && discLayout.get(disc)?.tailFrom === track.recording_id && <li class="added-run">Added on this edition</li>}
+                    {discLayout.get(disc)?.originalFrom === track.recording_id && <li class="added-run">The original album</li>}
                     <li class="track">
                       <span class="position tabular" aria-hidden="true">{track.position}</span>
                       <div class="title">
@@ -573,6 +554,8 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     </section>
 
     <div class="aside">
+    {/* The same pills, beside the songs rather than above them: the tracklist starts after the actions. */}
+    <div class="chips-beside"><AlbumPills genres={genres} descriptors={descriptors} /></div>
     {
       byRole.size > 0 && (
         <CreditsPanel
@@ -802,6 +785,26 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     align-content: start;
   }
 
+  /* The songs close under the top of the page. */
+  .album {
+    row-gap: var(--space-5);
+  }
+
+  /* The pills: under the actions on a phone, beside the songs from 48rem. */
+  .chips-beside {
+    display: none;
+  }
+
+  @media (min-width: 48rem) {
+    .chips-here {
+      display: none;
+    }
+
+    .chips-beside {
+      display: block;
+    }
+  }
+
   /* The same breathing room above as the artist and track pages. */
 
   /* The title block at the top, the score panel at the bottom: beside the
@@ -888,19 +891,8 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     margin-bottom: var(--space-3);
   }
 
-  .tracks-head h2 {
-    margin: 0;
-  }
-
-  /* Why this edition differs, and making it yours: one quiet line over the songs. */
-  .edition-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0 var(--space-3);
-    margin-bottom: var(--space-2);
-    color: var(--text-muted);
-    font-size: var(--step--1);
+  .tracks-head:empty {
+    display: none;
   }
 
   .your-edition {
@@ -909,9 +901,11 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     align-items: baseline;
     gap: var(--space-2) var(--space-3);
     margin: 0;
+    color: var(--text-muted);
+    font-size: var(--step--1);
   }
 
-  /* A button that reads as a link, in the quiet line. */
+  /* A button that reads as a link, beside the editions. */
   .link-button {
     padding: max(0.25rem, 4px) 0;
     border: 0;
@@ -945,8 +939,8 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
        above and below it, one line or two (a featured artist beneath). */
     align-content: center;
     column-gap: var(--space-3);
-    min-height: 3.5rem;
-    padding-block: var(--space-3);
+    min-height: 3rem;
+    padding-block: var(--space-2);
     border-bottom: 1px solid var(--border);
   }
 
@@ -1063,6 +1057,23 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
   .plays {
     color: var(--text-subtle);
     font-size: var(--step--1);
+  }
+
+  /* Where there is room, plays sit at the right of the title's line, not on a
+     line of their own: most rows one line, so more songs to the screen. */
+  @media (min-width: 48rem) {
+    .track .title {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: var(--space-3);
+      align-items: baseline;
+    }
+
+    .track .title > .plays {
+      grid-column: 2;
+      grid-row: 1;
+      text-align: right;
+    }
   }
 
   .held {
@@ -1209,9 +1220,6 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     font-size: var(--step--1);
   }
 
-  .edition-line .edition-note {
-    margin: 0;
-  }
 
   .tag {
     display: inline-block;
@@ -1244,7 +1252,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     .album {
       grid-template-columns: 20rem minmax(0, 1fr);
       column-gap: var(--space-7);
-      row-gap: var(--space-7);
+      row-gap: var(--space-5);
     }
 
     .album > :global(.hero) {

@@ -1,0 +1,23 @@
+---
+/**
+ * An album's pills, run on together (ChipFlow): its genres, then what kind
+ * of record it is, then how it feels. The album page shows them in two
+ * places, one hidden by width (under the actions on a phone, beside the
+ * songs on a computer), so it draws them from here.
+ */
+import ChipFlow from './ChipFlow.astro';
+import GenreChips from './GenreChips.astro';
+
+interface Props {
+  genres: { id: string; name: string }[];
+  descriptors: { id: string; name: string; facet: string }[];
+}
+
+const { genres, descriptors } = Astro.props;
+---
+
+<ChipFlow>
+  <GenreChips genres={genres} />
+  <GenreChips genres={descriptors.filter((d) => d.facet === 'type')} kind="descriptor" label="Type" />
+  <GenreChips genres={descriptors.filter((d) => d.facet === 'mood')} kind="descriptor" label="Mood" mood />
+</ChipFlow>

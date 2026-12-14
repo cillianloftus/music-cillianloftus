@@ -390,7 +390,12 @@ export async function editionQueue(releaseId: string, { spotify = false }: Queue
     .bind(releaseId)
     .all<PlayableRow>();
   const seen = new Set<string>();
-  return asPlayable(results.filter((t) => !seen.has(t.recordingId) && Boolean(seen.add(t.recordingId))));
+  const queue = await asPlayable(results.filter((t) => !seen.has(t.recordingId) && Boolean(seen.add(t.recordingId))));
+  // Songs not on the standard edition (editionId) all after its own: they play first,
+  // as the album page shows them (Cillian, 14 Dec: the vinyl's side C before the album).
+  // Scattered through it (an extended cut), the edition plays as it runs.
+  const first = queue.findIndex((t) => t.editionId);
+  return first > 0 && queue.slice(first).every((t) => t.editionId) ? [...queue.slice(first), ...queue.slice(0, first)] : queue;
 }
 
 /** One song, if you have its audio: for a track page, a long-press, or a song alone. */
