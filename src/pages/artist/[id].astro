@@ -449,7 +449,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
                 <ul role="list">
                   {shelf.items.map((album) => (
                     <li>
-                      <AlbumCard album={album} />
+                      <AlbumCard album={album} pageArtist={{ id: artist.id, name: artist.name }} />
                     </li>
                   ))}
                 </ul>

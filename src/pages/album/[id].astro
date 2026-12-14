@@ -696,7 +696,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     </section>
 
     {/* What kind of record, and how it feels: kept for search and playlists, so low down. */}
-    <AlbumPills descriptors={descriptors} />
+    <div class="kinds"><AlbumPills descriptors={descriptors} /></div>
     </div>
     {/* Lists and awards it is on: after the music and its credits, not in the header (15 Nov). */}
     {
@@ -795,6 +795,15 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-7);
     align-content: start;
+  }
+
+  /* The type and mood pills close under what comes before, not a section's gap away. */
+  .kinds {
+    margin-top: calc(var(--space-4) - var(--space-7));
+  }
+
+  .kinds:empty {
+    display: none;
   }
 
   /* The songs close under the top of the page. */

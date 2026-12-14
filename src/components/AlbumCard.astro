@@ -10,11 +10,16 @@ interface Props {
   priority?: boolean;
   /** The title's heading level: 3 under a section's heading (the default), 2 straight under the page's. */
   level?: 2 | 3;
+  /** On that artist's own page: a byline that only repeats them is left out
+      (a joint album, or one under a side name, keeps it). */
+  pageArtist?: { id: string; name: string };
 }
 
-const { album, priority = false, level = 3 } = Astro.props;
+const { album, priority = false, level = 3, pageArtist } = Astro.props;
 const Heading = level === 2 ? 'h2' : 'h3';
 const year = yearOf(album.first_release_date);
+const only = album.credits.length === 1 ? album.credits[0] : null;
+const byline = !(pageArtist && only && only.artist_id === pageArtist.id && only.name === pageArtist.name);
 ---
 
 <article class="card album-card link-host">
@@ -27,7 +32,8 @@ const year = yearOf(album.first_release_date);
   />
   <div class="meta">
     <Heading class="title"><a class="link-whole" href={`/album/${album.id}`}>{album.title}</a></Heading>
-    <p class="artist"><CreditLine credits={album.credits} /></p>
+    {/* Left empty rather than out, so a card beside a joint album keeps its rows level. */}
+    <p class="artist">{byline && <CreditLine credits={album.credits} />}</p>
     <p class="detail">
       {year && <span>{year}</span>}
       {album.status === 'announced' && <span>Announced</span>}
@@ -75,6 +81,10 @@ const year = yearOf(album.first_release_date);
 
   .artist {
     margin-top: 0.15rem;
+  }
+
+  .artist:empty {
+    margin-top: 0;
   }
 
   .detail {

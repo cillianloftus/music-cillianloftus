@@ -28,9 +28,11 @@ interface Props {
   scoreSize?: 's' | 'm';
   /** A person's picture (a picture key, pictures.ts), shown round, in place of a cover. */
   picture?: string | null | undefined;
+  /** Not rated: a predicted score (prediction.ts), shown quietly in the score's place. */
+  predicted?: number | null | undefined;
 }
 
-const { href, title, hiddenTitle, artKey = null, artTitle, rank, score = null, ranked = false, scoreSize = 'm', picture = null } = Astro.props;
+const { href, title, hiddenTitle, artKey = null, artTitle, rank, score = null, ranked = false, scoreSize = 'm', picture = null, predicted = null } = Astro.props;
 ---
 
 <li class:list={['media-row', 'link-host', { 'has-rank': rank !== undefined, 'has-aside': Astro.slots.has('aside') }]}>
@@ -53,8 +55,17 @@ const { href, title, hiddenTitle, artKey = null, artTitle, rank, score = null, r
   </span>
   {Astro.slots.has('aside') && <span class="aside"><slot name="aside" /></span>}
   {
+    /* A cell of its own width whether a score is there or not, so the lengths before it line up. */
     score && (
-      <Score quality={score.quality} personal={score.personal} completeness={score.completeness} size={scoreSize} ranked={ranked} quietWhenEmpty />
+      <span class="score-cell">
+        {score.quality == null && predicted != null ? (
+          <span class="predicted tabular" title={`Predicted: ${predicted}`}>
+            ≈{predicted}
+          </span>
+        ) : (
+          <Score quality={score.quality} personal={score.personal} completeness={score.completeness} size={scoreSize} ranked={ranked} quietWhenEmpty />
+        )}
+      </span>
     )
   }
 </li>
@@ -85,6 +96,19 @@ const { href, title, hiddenTitle, artKey = null, artTitle, rank, score = null, r
   .aside {
     color: var(--text-muted);
     font-size: var(--step--1);
+    text-align: right;
+  }
+
+  .score-cell {
+    display: flex;
+    justify-content: flex-end;
+    min-width: 2.75rem;
+  }
+
+  .predicted {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    font-weight: 700;
   }
 
   /* A narrow phone keeps the room for the title. */

@@ -891,8 +891,16 @@ export class LocalPlayer {
       this.schedule();
       this.broadcast();
     } else if (r.playing && Date.now() - r.startedAt > 8000) {
-      // Spotify has moved on from it (skipped on Spotify, or its own autoplay after it ended): on with the queue.
-      this.finished();
+      // Spotify has moved on from it. Near its end (within a poll of it), Spotify's own autoplay
+      // took over after it ended: on with the queue. Well before, he chose something else on
+      // Spotify itself: the queue stops here and leaves Spotify alone (it pulled him back to
+      // the last album played, 14 Dec), no pause sent.
+      const left = (r.durationMs || Infinity) - this.remotePosition();
+      if (left < 15_000) this.finished();
+      else {
+        r.playing = false;
+        this.audio.pause();
+      }
     }
   }
 

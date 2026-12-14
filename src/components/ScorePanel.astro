@@ -47,11 +47,13 @@ const axes: readonly (readonly [string, number | 'n/a' | null])[] = trackAxes.le
   : [];
 // Nothing to show beside the number: the panel hugs it rather than frame
 // an empty space.
+// An album's panel (no track axes): words, not meters.
+const album = trackAxes.length === 0;
 const bare = coverage === null && axes.length === 0 && !best && !(rating && rating.gut_score != null);
 ---
 
 {!(apart && score == null) && (
-<section class:list={['panel', { rateable: rateHref, bare }]} aria-label="Score">
+<section class:list={['panel', { rateable: rateHref, bare, 'album-panel': album }]} aria-label="Score">
   {
     /* The whole panel is the way to (re)rate: a link stretched over it, with
        any links inside lifted above it so they still work on their own. */
@@ -106,7 +108,43 @@ const bare = coverage === null && axes.length === 0 && !best && !(rating && rati
           )}
         </div>
 
-        {!bare && <div class:list={['details', { pairs: axes.length >= 4 && coverage === null && !best, trio: axes.length === 3 && trackAxes.length === 0 }]}>
+        {/* An album: its songs do the talking, so a line or two of words, no bars. */}
+        {!bare && album && (
+          <div class="notes">
+            {coverage !== null && (
+              <p>
+                {(ratedTracks ?? 0) >= trackCount! ? `All ${trackCount} songs rated` : `${ratedTracks ?? 0} of ${trackCount} songs rated`}
+                {nextHref && (
+                  <>
+                    {' · '}
+                    <a class="lifted next" href={nextHref}>
+                      Rate the next
+                    </a>
+                  </>
+                )}
+              </p>
+            )}
+            {axes.length > 0 && (
+              <p class="axes tabular">
+                {axes.map(([label, value]) => (
+                  <span>
+                    {label} <b>{value}</b>
+                  </span>
+                ))}
+              </p>
+            )}
+            {rating && axes.length === 0 && rating.gut_score != null && <p>Gut score {rating.gut_score} of 10</p>}
+            {best && (
+              <p class="best">
+                <span>Best track</span>
+                <a class="lifted" href={best.href}>{best.title}</a>
+                <span class="tabular best-score">{Math.round(best.quality)}</span>
+              </p>
+            )}
+          </div>
+        )}
+
+        {!bare && !album && <div class:list={['details', { pairs: axes.length >= 4 && coverage === null && !best }]}>
           {coverage !== null && (
             <div class="meter">
               <p class="meter-label">
@@ -261,23 +299,38 @@ const bare = coverage === null && axes.length === 0 && !best && !(rating && rati
     gap: var(--space-2) var(--space-4);
   }
 
-  /* An album's three axes side by side in one row, as a track's sit two
-     by two; tracks rated and the best track take the whole width. */
-  .details.trio {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* An album: the panel hugs the number and a line or two of words. */
+  .panel.album-panel {
+    /* Number and words side by side, on a phone too. */
+    grid-template-columns: auto minmax(0, auto);
+    width: fit-content;
     gap: var(--space-2) var(--space-4);
+    padding-inline: var(--space-4) var(--space-5);
   }
 
-  .trio > :not(.axis) {
-    grid-column: 1 / -1;
+  .notes {
+    display: grid;
+    gap: 0.2rem;
+    min-width: 0;
+    color: var(--text-muted);
+    font-size: var(--step--1);
   }
 
-  .pairs .meter-label,
-  .trio .meter-label {
+  .axes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-3);
+  }
+
+  .axes b {
+    color: var(--text);
+    font-weight: 700;
+  }
+
+  .pairs .meter-label {
     gap: var(--space-2);
   }
 
-  .trio .meter-label > span:first-child,
   .pairs .meter-label > span:first-child {
     min-width: 0;
     overflow: hidden;
@@ -403,8 +456,11 @@ const bare = coverage === null && axes.length === 0 && !best && !(rating && rati
     stroke-linejoin: round;
   }
 
-  .next {
+  .details .next {
     margin-right: var(--space-2);
+  }
+
+  .next {
     color: var(--accent);
     font-weight: 650;
   }

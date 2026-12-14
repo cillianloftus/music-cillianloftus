@@ -29,6 +29,8 @@ import { encodeDefinition } from '../lib/query/builder';
 import { recapFor } from '../lib/recap/load';
 import { spotifyLink } from '../lib/spotify/links';
 import { ordinal, todayIn, todayPicks, whenText, type Pick } from '../lib/today';
+import { storedToday } from '../lib/today-playlist';
+import TodayCard from '../components/TodayCard.astro';
 
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
 const isOwner = Boolean(Astro.locals.user);
@@ -39,7 +41,7 @@ const today = todayIn();
 // or hour, not with each album imported: kept by scores (library-cache.ts),
 // so a discography import does not make the top work them out again.
 const hour = new Date().toISOString().slice(0, 13);
-const [ratings, topAlbum, stats, picked, facts, week, setApart] = await Promise.all([
+const [ratings, topAlbum, stats, picked, facts, week, setApart, todayList] = await Promise.all([
   // Shared with the Recently rated section (HomeSection), which reads the same.
   byLibrary('home:recent-ratings:v1', viewerId, () => recentRatings(viewerId, 30)),
   byScores('home:top-album:v2', viewerId, () => topByType(viewerId, ['album'], 1)),
@@ -56,6 +58,8 @@ const [ratings, topAlbum, stats, picked, facts, week, setApart] = await Promise.
   // The week's listening is yours alone (kept by the recap, recap/load.ts).
   isOwner ? recapFor(Astro.locals.user!.id, 'last-7-days').catch(() => null) : Promise.resolve(null),
   apart(),
+  // The day's playlist as kept (one row); never built here.
+  storedToday().catch(() => null),
 ]);
 const picksAll = picked.all;
 const pickLines = new Map(picked.lines);
@@ -103,7 +107,6 @@ const listening: Listening | null = week
   : null;
 
 const pickCredits = (p: Pick) => pickLines.get(p.id) ?? null;
-const todayLabel = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Dublin' }).format(new Date());
 
 /** What a pick is marking, in a few words. */
 function pickLine(p: Pick): string {
@@ -183,14 +186,13 @@ if (lovedRating) {
       )
     }
 
+    {/* The day's playlist: one of the main things, straight under the top. */}
+    {todayList && <TodayCard today={todayList} mine={isOwner} />}
+
     {
       picks.length > 0 && (
         <section aria-labelledby="today-heading">
-          <SectionHead id="today-heading" heading="For today">
-            <span>
-              {todayLabel} · <a class="today-link" href="/today">Today’s playlist</a>
-            </span>
-          </SectionHead>
+          <SectionHead id="today-heading" heading="For today" />
           <RowColumns label="today’s picks">
             {picks.map((p) => (
               <ActionRow
@@ -305,12 +307,6 @@ if (lovedRating) {
 </script>
 
 <style>
-  .today-link {
-    padding-block: max(0.25rem, 4px);
-    color: var(--accent);
-    font-weight: 650;
-  }
-
   .home {
     display: grid;
     /* One column the page's width: a sideways list inside scrolls, never widens it. */

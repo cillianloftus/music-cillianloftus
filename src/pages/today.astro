@@ -121,6 +121,7 @@ const error = Astro.url.searchParams.get('error');
                     rank={i + 1}
                     score={{ quality: r.quality_score, personal: r.personal_score }}
                     scoreSize="s"
+                    predicted={s.predicted}
                   >
                     <span>
                       <CreditLine credits={r.credits} />
@@ -135,12 +136,6 @@ const error = Astro.url.searchParams.get('error');
                           <span aria-hidden="true">{formatDuration(r.length_ms)}</span>
                           <span class="visually-hidden">{describeDuration(r.length_ms)}</span>
                         </>
-                      )}
-                      {/* Where a score would be, so the lengths line up. */}
-                      {s.predicted != null && r.quality_score == null && (
-                        <span class="predicted" title={`Predicted: ${s.predicted}`}>
-                          ≈{s.predicted}
-                        </span>
                       )}
                     </span>
                   </MediaRow>
@@ -263,13 +258,6 @@ const error = Astro.url.searchParams.get('error');
     display: inline-flex;
     gap: var(--space-2);
     align-items: baseline;
-  }
-
-  .predicted {
-    min-width: 2.6rem;
-    color: var(--text-muted);
-    font-weight: 700;
-    text-align: right;
   }
 
   .small {

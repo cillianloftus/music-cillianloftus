@@ -1,0 +1,133 @@
+---
+/**
+ * The day's playlist (today-playlist.ts) as a card: its picture, the date,
+ * how many songs from which pools, and Play / Open in Spotify for him.
+ * Reads only what is kept; the playlist is never built here (/today does).
+ */
+import type { TodayPlaylist, Pool } from '../lib/today-playlist';
+
+interface Props {
+  today: TodayPlaylist;
+  /** The owner: play it here, open it on Spotify. */
+  mine: boolean;
+}
+
+const { today, mine } = Astro.props;
+const POOLS: Record<Pool, string> = {
+  liked: 'favourites',
+  played: 'played, not rated',
+  anniversary: 'anniversaries',
+  new: 'new',
+  predicted: 'predicted',
+};
+const mix = (Object.keys(POOLS) as Pool[])
+  .map((p) => ({ label: POOLS[p], n: today.songs.filter((s) => s.pool === p).length }))
+  .filter((c) => c.n > 0);
+const date = new Date(`${today.date}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+---
+
+<section class="today link-host" aria-labelledby="today-card-heading">
+  {
+    today.cover ? (
+      <img class="cover" src={`/today/cover.jpg?d=${today.date}`} alt="" width="160" height="160" loading="lazy" />
+    ) : (
+      <span class="cover cover--blank" aria-hidden="true" />
+    )
+  }
+  <div class="words">
+    <p class="kicker">{date}</p>
+    <h2 id="today-card-heading" class="title">
+      <a class="link-whole" href="/today">Today</a>
+    </h2>
+    <p class="mix">
+      <span class="tabular">{today.songs.length} songs</span>
+      {mix.map((c) => (
+        <>
+          {' · '}
+          <span class="tabular">{c.n}</span> {c.label}
+        </>
+      ))}
+    </p>
+    {
+      mine && (
+        <p class="actions">
+          <a class="button button--primary lifted" href="/play?today">
+            Play
+          </a>
+          {today.spotify.playlistId && (
+            <a class="button lifted" href={`https://open.spotify.com/playlist/${today.spotify.playlistId}`} rel="external">
+              Open in Spotify
+            </a>
+          )}
+        </p>
+      )
+    }
+  </div>
+</section>
+
+<style>
+  .today {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-3);
+    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+    border-radius: var(--radius-l);
+    background: color-mix(in srgb, var(--surface-1) 80%, transparent);
+    --link-radius: var(--radius-l);
+  }
+
+  .cover {
+    display: block;
+    width: clamp(6rem, 22vw, 9rem);
+    aspect-ratio: 1;
+    border-radius: var(--radius-m);
+    object-fit: cover;
+  }
+
+  .cover--blank {
+    background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 30%, var(--surface-2)));
+  }
+
+  .words {
+    display: grid;
+    gap: 0.2rem;
+    min-width: 0;
+  }
+
+  .kicker,
+  .mix {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+  }
+
+  .title {
+    font-size: var(--step-2);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+  }
+
+  .title a {
+    text-decoration: none;
+  }
+
+  .today:hover .title a {
+    text-decoration: underline;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+  }
+
+  /* Above the stretched link, so each works on its own. */
+  .lifted {
+    position: relative;
+    z-index: 2;
+  }
+</style>
