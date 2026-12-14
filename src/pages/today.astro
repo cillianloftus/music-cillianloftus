@@ -61,16 +61,21 @@ const error = Astro.url.searchParams.get('error');
       ) : (
         <>
           <section class="intro" aria-label="About today’s playlist">
-            <p class="date">{dateText}</p>
-            <p class="count tabular">{summary}</p>
-            <p class="mix">
-              {counts.map((c, i) => (
-                <>
-                  {i > 0 && ' · '}
-                  <span class="tabular">{c.n}</span> {c.label.toLowerCase()}
-                </>
-              ))}
-            </p>
+            <div class:list={['head', { 'has-cover': today.cover }]}>
+              {today.cover && <img class="cover" src={`/today/cover.jpg?d=${today.date}`} alt={today.cover.about} width="320" height="320" />}
+              <div class="facts">
+                <p class="date">{dateText}</p>
+                <p class="count tabular">{summary}</p>
+                <p class="mix">
+                  {counts.map((c, i) => (
+                    <>
+                      {i > 0 && ' · '}
+                      <span class="tabular">{c.n}</span> {c.label.toLowerCase()}
+                    </>
+                  ))}
+                </p>
+              </div>
+            </div>
             {mine && (
               <div class="actions">
                 {rows.length > 0 && (
@@ -96,6 +101,11 @@ const error = Astro.url.searchParams.get('error');
             {mine && sent && <p class="note" role="status">Sent: {sent} songs are in “Today” on Spotify.</p>}
             {mine && error && <p class="note error" role="alert">Spotify said: {error}</p>}
             {mine && !sent && !error && today.spotify.error && <p class="note error">The morning’s send to Spotify failed: {today.spotify.error}</p>}
+            {today.cover && (
+              <p class="credit">
+                Cover: <a href={today.cover.page} rel="external">{today.cover.about}</a> Photo by {today.cover.artist}, {today.cover.license}, Wikimedia Commons picture of the day.
+              </p>
+            )}
           </section>
 
           <section aria-label="Songs">
@@ -166,6 +176,47 @@ const error = Astro.url.searchParams.get('error');
 
   .intro p {
     margin: 0;
+  }
+
+  /* The picture beside what the day holds. */
+  .facts {
+    display: grid;
+    gap: var(--space-2);
+    align-content: center;
+  }
+
+  .has-cover {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    column-gap: var(--space-4);
+    align-items: center;
+  }
+
+  .cover {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: var(--radius-m, 0.5rem);
+    background: var(--surface-2, #222);
+  }
+
+  @media (min-width: 40rem) {
+    .has-cover {
+      grid-template-columns: 11rem minmax(0, 1fr);
+      column-gap: var(--space-5);
+    }
+  }
+
+  .credit {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+    max-width: 70ch;
+  }
+
+  .credit a {
+    color: inherit;
+    padding-block: max(0.25rem, 4px);
   }
 
   .date {

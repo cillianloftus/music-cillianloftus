@@ -42,6 +42,7 @@ import { spotifyLink } from '../../lib/spotify/links';
 import { splitVersion } from '../../lib/versions';
 import { trackLinks, type LinkedTrack } from '../../lib/song-links';
 import { isApart } from '../../lib/apart';
+import { predictedScores } from '../../lib/prediction';
 
 const id = Astro.params.id!;
 const user = Astro.locals.user;
@@ -58,7 +59,9 @@ if (!track) {
   return Astro.rewrite('/404');
 }
 
-const [appearances, credits, versions, genres, history, plays, songLinks, candidates, albumChoices, setApartSong, facts] = await Promise.all([
+// For the owner, a song not rated shows what his ratings predict (prediction.ts), quietly.
+const owner = user ? await ownerId() : null;
+const [appearances, credits, versions, genres, history, plays, songLinks, candidates, albumChoices, setApartSong, facts, predicted] = await Promise.all([
   trackAppearances(id, viewerId),
   trackCredits(id),
   otherVersions(id, track.work_id, viewerId),
@@ -72,6 +75,7 @@ const [appearances, credits, versions, genres, history, plays, songLinks, candid
   user ? albumsForSong(id) : Promise.resolve([]),
   isApart('recording', id),
   viewerId && track.quality_score !== null ? libraryFacts(viewerId) : Promise.resolve(null),
+  owner && user?.id === owner && track.quality_score === null ? predictedScores(owner, [id]).then((m) => m.get(id) ?? null) : Promise.resolve(null),
 ]);
 // What it takes from and what takes from it, each kind only when there is some.
 const linkGroups = [
@@ -215,7 +219,7 @@ function ordinalOf(n: number): string {
         </Fragment>
 
         <Fragment slot="panel">
-        <ScorePanel quality={track.quality_score} personal={track.personal_score} rating={null} trackAxes={axes} rateHref={user && rateHref ? rateHref : null} apart={rateHref === null} />
+        <ScorePanel quality={track.quality_score} personal={track.personal_score} predicted={setApartSong ? null : predicted} rating={null} trackAxes={axes} rateHref={user && rateHref ? rateHref : null} apart={rateHref === null} />
         </Fragment>
 
       <Fragment slot="more">

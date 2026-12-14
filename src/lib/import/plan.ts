@@ -42,6 +42,8 @@ export interface PlanArtist {
   name: string;
   sort_name: string;
   disambiguation: string | null;
+  /** An artist already here, chosen by Cillian among several of the name (files.ts): used as it is. */
+  existing_id?: string | null;
 }
 
 export interface PlanWork {

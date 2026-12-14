@@ -21,7 +21,8 @@ import { groupAlbums, splitArtist, type AlbumGroup, type FileRecord } from '../t
 import { normaliseTitle, withoutCredits } from '../text';
 import { sortName } from './manual';
 import type { ImportPlan, PlanArtist, PlanCredit, PlanRecording, PlanTrack, ReleaseGroupType } from './plan';
-import { writePlan } from './write';
+import { byNameChoice, writePlan } from './write';
+import { pictureAt } from '../pictures';
 
 export const MAX_FILES = 2000;
 
@@ -59,6 +60,8 @@ export const filesPayload = z
      * becoming a second copy.
      */
     choices: z.record(z.string().max(2000), z.string().max(64)).default({}),
+    /** Which artist a name means, where several share it (artistOptions), by the name in lower case. */
+    artistChoices: z.record(z.string().max(500), z.string().max(64)).default({}),
   })
   .strict();
 
@@ -78,9 +81,66 @@ export interface Candidate {
   likely: boolean;
 }
 
+/** One of several artists a tagged name could mean, for Cillian to pick. */
+export interface ArtistOption {
+  id: string;
+  name: string;
+  disambiguation: string | null;
+  /** Songs credited to them, counted up to 1,000. */
+  songs: number;
+  /** Their picture, small. */
+  picture: string | null;
+  /** The one meant unless he says otherwise (byNameChoice: far the most known). */
+  likely: boolean;
+}
+
+/**
+ * For each tagged artist name that more than one artist answers to (Logic
+ * the rapper, Logic the acid-jazz act), the artists it could be, most known
+ * first. Names only one artist has need no question.
+ */
+export async function artistOptions(names: string[]): Promise<Record<string, ArtistOption[]>> {
+  const wanted = [...new Set(names.map((n) => n.trim()).filter(Boolean))].slice(0, 200);
+  if (!wanted.length) return {};
+  const { results } = await env.DB.prepare(
+    `SELECT DISTINCT lower(n.asked) AS asked, a.id, a.name, a.disambiguation,
+            (SELECT count(*) FROM (SELECT 1 FROM artist_credit c WHERE c.artist_id = a.id AND c.entity_type = 'recording' LIMIT 1000)) AS songs,
+            (SELECT i.key FROM artist_image i WHERE i.artist_id = a.id AND i.hidden = 0 ORDER BY i.position LIMIT 1) AS picture
+     FROM (SELECT j.value AS asked, a1.id FROM json_each(?1) j JOIN artist a1 ON a1.name = j.value COLLATE NOCASE
+           UNION SELECT j.value, x.artist_id FROM json_each(?1) j JOIN artist_alias x ON x.name = j.value COLLATE NOCASE) n
+     JOIN artist a ON a.id = n.id`,
+  )
+    .bind(JSON.stringify(wanted))
+    .all<{ asked: string; id: string; name: string; disambiguation: string | null; songs: number; picture: string | null }>();
+  const byName = new Map<string, typeof results>();
+  for (const r of results) byName.set(r.asked, [...(byName.get(r.asked) ?? []), r]);
+  const out: Record<string, ArtistOption[]> = {};
+  for (const [asked, rows] of byName) {
+    const unique = [...new Map(rows.map((r) => [r.id, r])).values()].sort((a, b) => b.songs - a.songs);
+    if (unique.length < 2) continue;
+    const likely = byNameChoice(unique.map((r) => ({ id: r.id, mbid: null, spotify_id: null, credits: r.songs })), { mbid: null })?.id ?? null;
+    out[asked] = unique.map((r) => ({
+      id: r.id,
+      name: r.name,
+      disambiguation: r.disambiguation,
+      songs: r.songs,
+      picture: r.picture ? pictureAt(r.picture, 160) : null,
+      likely: r.id === likely,
+    }));
+  }
+  return out;
+}
+
 export const albumQuestion = z.object({
   albums: z
-    .array(z.object({ key: z.string().max(2000), artist: z.string().max(500), title: z.string().max(500), tracks: z.array(z.string().max(500)).max(200) }))
+    .array(z.object({
+        key: z.string().max(2000),
+        artist: z.string().max(500),
+        title: z.string().max(500),
+        tracks: z.array(z.string().max(500)).max(200),
+        /** Every artist the tracks name (primaries and features), for artistOptions. */
+        artists: z.array(z.string().max(500)).max(200).optional(),
+      }))
     .max(500),
 });
 
@@ -198,14 +258,14 @@ export function releaseGroupType(tag: string | null): ReleaseGroupType {
   return 'album';
 }
 
-export function buildFilesPlan(album: AlbumGroup): ImportPlan {
+export function buildFilesPlan(album: AlbumGroup, artistChoices: Record<string, string> = {}): ImportPlan {
   const date = parsePartialDate(album.date ?? '');
   const today = new Date().toISOString().slice(0, 10);
 
   const artists = new Map<string, PlanArtist>();
   const artistKey = (name: string) => {
     const key = `artist:${name.toLowerCase()}`;
-    if (!artists.has(key)) artists.set(key, { key, mbid: null, name, sort_name: sortName(name), disambiguation: null });
+    if (!artists.has(key)) artists.set(key, { key, mbid: null, name, sort_name: sortName(name), disambiguation: null, existing_id: artistChoices[name.toLowerCase()] ?? null });
     return key;
   };
   const credits: PlanCredit[] = [];
@@ -437,7 +497,7 @@ export async function importFiles(input: z.input<typeof filesPayload>): Promise<
       continue;
     }
 
-    const written = await writePlan(buildFilesPlan(album));
+    const written = await writePlan(buildFilesPlan(album, input.artistChoices ?? {}));
     // Tagged as demos (RELEASETYPE=demo): an album underneath, shelved as Demos (0091).
     if (/\bdemos?\b/.test(album.releaseType ?? '')) await env.DB.prepare(`INSERT INTO album_demo (release_group_id) VALUES (?) ON CONFLICT DO NOTHING`).bind(written.releaseGroupId).run();
     await attachFiles(written.releaseId, files);

@@ -34,6 +34,14 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
       case 'merge': {
         // A duplicate of this artist, by name: folded into this one (its
         // credits, names, pictures and links move here; its page redirects).
+        const keepName = form.keep_name === 'on';
+        // One of several of that name, chosen from the list the page shows.
+        if (form.other_id) {
+          const other = await env.DB.prepare(`SELECT id, name FROM artist WHERE id = ?1 AND id <> ?2`).bind(form.other_id, id).first<{ id: string; name: string }>();
+          if (!other) return back({ error: 'That artist is not here any more.' });
+          await mergeArtists(id, other.id, { keepName });
+          return back({ done: `Merged “${other.name}” into this artist.` });
+        }
         const name = (form.other ?? '').trim();
         if (!name) return back({ error: 'Name the duplicate to merge in.' });
         const { results } = await env.DB.prepare(
@@ -43,8 +51,10 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
           .bind(name, id)
           .all<{ id: string; name: string }>();
         if (results.length === 0) return back({ error: `No other artist is called “${name}”.` });
-        if (results.length > 1) return back({ error: `More than one other artist is called “${name}”. Merge from one of their pages instead.` });
-        await mergeArtists(id, results[0]!.id, { keepName: form.keep_name === 'on' });
+        if (results.length > 1) {
+          return back({ error: `${results.length} other artists are called “${name}”: pick the duplicate below.`, merge_name: name, ...(keepName ? { keep_name: 'on' } : {}) });
+        }
+        await mergeArtists(id, results[0]!.id, { keepName });
         return back({ done: `Merged “${results[0]!.name}” into this artist.` });
       }
       case 'image_order': {

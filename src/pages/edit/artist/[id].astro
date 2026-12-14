@@ -30,6 +30,22 @@ const [about, row, allImages, names] = await Promise.all([
   env.DB.prepare(`SELECT name FROM artist WHERE id <> ? ORDER BY sort_name`).bind(id).all<{ name: string }>(),
 ]);
 const edits = await editsOf('artist', id);
+// A merge by a name several others share: each of them, to pick the duplicate.
+const mergeName = Astro.url.searchParams.get('merge_name');
+const namesakes = mergeName
+  ? (
+      await env.DB.prepare(
+        `SELECT DISTINCT a.id, a.name, a.disambiguation, a.mbid IS NOT NULL AS known, a.created_at,
+                (SELECT count(*) FROM (SELECT 1 FROM artist_credit c WHERE c.artist_id = a.id AND c.entity_type = 'recording' LIMIT 1000)) AS songs
+         FROM artist a LEFT JOIN artist_alias x ON x.artist_id = a.id
+         WHERE a.id <> ?2 AND (a.name = ?1 COLLATE NOCASE OR x.name = ?1 COLLATE NOCASE)
+         ORDER BY songs`,
+      )
+        .bind(mergeName, id)
+        .all<{ id: string; name: string; disambiguation: string | null; known: number; created_at: string; songs: number }>()
+    ).results
+  : [];
+const addedOn = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const apartNow = await isApart('artist', id);
 const params = Astro.url.searchParams;
 const links = [
@@ -197,14 +213,41 @@ const links = [
           <span>Its credits keep its name (GSP, Sir Robert Bryson Hall II), linked here</span>
         </label>
       </form>
+      {
+        namesakes.length > 0 && (
+          <ul role="list" class="namesakes" aria-label={`Artists called ${mergeName}`}>
+            {namesakes.map((n) => (
+              <li>
+                <div class="namesake">
+                  <a href={`/artist/${n.id}`}>{n.name}</a>
+                  <span class="muted small">
+                    {[n.disambiguation, `${n.songs.toLocaleString('en-GB')}${n.songs >= 1000 ? '+' : ''} ${n.songs === 1 ? 'song' : 'songs'}`, n.known ? 'on MusicBrainz' : 'added here', `since ${addedOn(n.created_at)}`]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </div>
+                <form method="post" action="/api/write/artist/edit" data-merge data-name={`${n.name}${n.disambiguation ? ` (${n.disambiguation})` : ''}`}>
+                  <input type="hidden" name="id" value={id} />
+                  <input type="hidden" name="intent" value="merge" />
+                  <input type="hidden" name="other_id" value={n.id} />
+                  {params.get('keep_name') === 'on' && <input type="hidden" name="keep_name" value="on" />}
+                  <button class="button button--quiet" type="submit">
+                    Merge this one
+                  </button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        )
+      }
     </section>
 
     <script>
       // A merge cannot be taken back from here: one question first.
       for (const form of document.querySelectorAll<HTMLFormElement>('form[data-merge]')) {
         form.addEventListener('submit', (event) => {
-          const other = form.querySelector<HTMLInputElement>('input[name="other"]')?.value.trim();
-          const here = form.querySelector('button')?.textContent?.replace(/^Merge into /, '') ?? 'this artist';
+          const other = form.dataset.name ?? form.querySelector<HTMLInputElement>('input[name="other"]')?.value.trim();
+          const here = document.querySelector('h1')?.textContent?.trim() || 'this artist';
           if (!confirm(`Merge “${other}” into ${here}? “${other}” stops being an artist of its own.`)) event.preventDefault();
         });
       }
@@ -410,6 +453,27 @@ const links = [
     gap: var(--space-2);
     color: var(--text-muted);
     font-size: var(--step--1);
+  }
+
+  .namesakes {
+    display: grid;
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .namesakes li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .namesake {
+    display: grid;
+    min-width: 0;
   }
 
   .pictures {

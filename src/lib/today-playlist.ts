@@ -14,11 +14,12 @@
 
 import { env } from 'cloudflare:workers';
 import { trackFacts } from './discover';
-import { predict, train, accuracy, type Known, type Model } from './predict';
+import { predictionModel, modelAccuracy, predictedScores } from './prediction';
 import { playedUnrated } from './queue';
 import { apart } from './apart';
 import { todayIn } from './today';
 import { seeded } from './home-feed';
+import { todayCover, uploadTodayCover, type TodayCover } from './today-cover';
 
 export type Pool = 'liked' | 'played' | 'anniversary' | 'new' | 'predicted';
 
@@ -128,22 +129,18 @@ interface SongRow {
   spotify_id: string | null;
   local: number;
   album_id: string | null;
-  credits: string | null;
-  genres: string | null;
+  artists: string | null;
   skit: number;
 }
 
-interface SongFacts extends SongRow {
+interface SongFacts extends Omit<SongRow, 'artists'> {
   artists: string[];
-  artistNames: string[];
-  producers: string[];
-  genreIds: string[];
 }
 
 /** A version of something rather than the thing (as on home's calendar). */
 const VERSION = /\b(remix(es|ed)?|edit|version|live|acoustic|instrumental|sped[ -]?up|slowed|reverb|demo|rework|bootleg|skit|interlude)\b/i;
 
-/** What a song needs for the list and for a prediction, for many songs at once. */
+/** What a song needs for the list (its prediction: prediction.ts), for many songs at once. */
 async function songFacts(ids: string[]): Promise<Map<string, SongFacts>> {
   const out = new Map<string, SongFacts>();
   for (let i = 0; i < ids.length; i += 400) {
@@ -151,38 +148,14 @@ async function songFacts(ids: string[]): Promise<Map<string, SongFacts>> {
       `SELECT r.id, r.title, r.length_ms, r.spotify_id,
               EXISTS (SELECT 1 FROM file f WHERE f.recording_id = r.id AND f.audio_key IS NOT NULL) AS local,
               (SELECT ra.release_group_id FROM v_recording_album ra WHERE ra.recording_id = r.id LIMIT 1) AS album_id,
-              (SELECT json_group_array(json_object('id', c.artist_id, 'role', c.role, 'name', coalesce(c.credited_as, a.name)))
-               FROM artist_credit c JOIN artist a ON a.id = c.artist_id
-               WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role IN ('primary', 'producer')) AS credits,
-              (SELECT json_group_array(gt.genre_id) FROM genre_tag gt WHERE gt.entity_type = 'recording' AND gt.entity_id = r.id) AS genres,
+              (SELECT json_group_array(c.artist_id) FROM artist_credit c
+               WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role = 'primary') AS artists,
               EXISTS (SELECT 1 FROM recording_kind k WHERE k.recording_id = r.id AND k.kind = 'skit') AS skit
        FROM json_each(?1) j JOIN recording r ON r.id = j.value`,
     )
       .bind(JSON.stringify(ids.slice(i, i + 400)))
       .all<SongRow>();
-    for (const r of results) {
-      const credits = JSON.parse(r.credits ?? '[]') as { id: string; role: string; name: string }[];
-      const primary = credits.filter((c) => c.role === 'primary');
-      out.set(r.id, {
-        ...r,
-        artists: primary.map((c) => c.id),
-        artistNames: primary.map((c) => c.name),
-        producers: credits.filter((c) => c.role === 'producer').map((c) => c.id),
-        genreIds: JSON.parse(r.genres ?? '[]') as string[],
-      });
-    }
-  }
-  // Songs with no genre of their own take their album's.
-  const albums = [...new Set([...out.values()].filter((s) => s.genreIds.length === 0 && s.album_id).map((s) => s.album_id!))];
-  if (albums.length) {
-    const { results } = await env.DB.prepare(
-      `SELECT entity_id AS album, json_group_array(genre_id) AS genres FROM genre_tag
-       WHERE entity_type = 'release_group' AND entity_id IN (SELECT value FROM json_each(?1)) GROUP BY entity_id`,
-    )
-      .bind(JSON.stringify(albums))
-      .all<{ album: string; genres: string }>();
-    const byAlbum = new Map(results.map((r) => [r.album, JSON.parse(r.genres) as string[]]));
-    for (const s of out.values()) if (s.genreIds.length === 0 && s.album_id) s.genreIds = byAlbum.get(s.album_id) ?? [];
+    for (const r of results) out.set(r.id, { ...r, artists: JSON.parse(r.artists ?? '[]') as string[] });
   }
   return out;
 }
@@ -203,6 +176,8 @@ export interface TodayPlaylist {
   /** How far off predictions are on his own ratings, in points (and guessing his average). */
   accuracy: { error: number; baseline: number; n: number } | null;
   spotify: { playlistId: string | null; pushedAt: string | null; pushed: number; error: string | null };
+  /** The day's picture (today-cover.ts), absent before 15 Dec 2026. */
+  cover?: TodayCover | null;
 }
 
 const KEY = 'today_playlist';
@@ -225,7 +200,14 @@ async function store(today: TodayPlaylist): Promise<void> {
 /** Today's playlist: the one kept if it is today's, else made now. */
 export async function todayPlaylist(userId: string, now = new Date()): Promise<TodayPlaylist> {
   const kept = await storedToday();
-  if (kept && kept.date === todayIn(now)) return kept;
+  if (kept && kept.date === todayIn(now)) {
+    // Made before covers were: fetched once, then kept like the rest.
+    if (kept.cover === undefined) {
+      kept.cover = await todayCover(kept.date, null);
+      await store(kept);
+    }
+    return kept;
+  }
   return buildToday(userId, now, kept);
 }
 
@@ -234,17 +216,8 @@ export async function buildToday(userId: string, now = new Date(), kept: TodayPl
   const today = todayIn(now);
   const mmdd = today.slice(5);
   const facts = await trackFacts(userId);
-  const known: Known[] = facts.map((f) => ({
-    id: f.id,
-    score: f.score,
-    artists: f.credits.filter((c) => c.role === 'primary').map((c) => c.id),
-    album: f.albumId,
-    genres: f.genres.map((g) => g.id),
-    producers: f.credits.filter((c) => c.role === 'producer').map((c) => c.id),
-  }));
-  const model: Model = train(known);
+  const prediction = await predictionModel(userId, facts);
   const scoreOf = new Map(facts.map((f) => [f.id, f.score]));
-  const playsOf = new Map(facts.map((f) => [f.id, f.plays]));
   const since = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
 
   const [recentRows, played, away, anniversaries, birthdays, fresh] = await Promise.all([
@@ -293,19 +266,26 @@ export async function buildToday(userId: string, now = new Date(), kept: TodayPl
   const recent = new Set(recentRows.results.map((r) => r.id));
 
   // The unrated songs by the artists he rates best, for the predicted pool.
-  const leaning = [...model.artist.entries()]
-    .filter(([, s]) => s.n >= 3)
-    .map(([id, s]) => [id, s.sum / (s.n + 4)] as const)
-    .filter(([, l]) => l >= 3)
+  const artistLeans = prediction.model.leans[0]!;
+  const leaning = [...artistLeans.entries()]
+    .filter(([id, l]) => (prediction.model.counts.get(id) ?? 0) >= 3 && l >= 3)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 40)
     .map(([id]) => id);
   const gems = leaning.length
     ? await albumSongs(
-        `SELECT c.entity_id AS id, c.artist_id AS album, '' AS title, NULL AS date, NULL AS extra
-         FROM artist_credit c
-         WHERE c.artist_id IN (SELECT value FROM json_each(?1)) AND c.entity_type = 'recording' AND c.role = 'primary'`,
+        // Twelve unrated songs an artist, a different twelve each day (ordered
+        // by the ids from a point the day picks): each is read in full to be
+        // predicted, and 40 artists' whole catalogues came to 6,700 songs.
+        `SELECT id, album, '' AS title, NULL AS date, NULL AS extra FROM (
+           SELECT c.entity_id AS id, c.artist_id AS album,
+                  row_number() OVER (PARTITION BY c.artist_id ORDER BY substr(c.entity_id, ?2) || c.entity_id) AS n
+           FROM artist_credit c
+           WHERE c.artist_id IN (SELECT value FROM json_each(?1)) AND c.entity_type = 'recording' AND c.role = 'primary'
+             AND NOT EXISTS (SELECT 1 FROM rating y WHERE y.entity_type = 'recording' AND y.entity_id = c.entity_id))
+         WHERE n <= 12`,
         JSON.stringify(leaning),
+        (Number(today.slice(8, 10)) % 30) + 1,
       )
     : [];
 
@@ -320,7 +300,7 @@ export async function buildToday(userId: string, now = new Date(), kept: TodayPl
     ...fresh.map((s) => s.id),
     ...gems.filter((g) => !scoreOf.has(g.id)).map((g) => g.id),
   ]);
-  const songs = await songFacts([...wanted]);
+  const [songs, predictedOf] = await Promise.all([songFacts([...wanted]), predictedScores(userId, [...wanted], prediction)]);
 
   const candidates: Candidate[] = [];
   const offer = (
@@ -335,7 +315,8 @@ export async function buildToday(userId: string, now = new Date(), kept: TodayPl
     const score = exact == null ? null : Math.round(exact);
     if (score !== null && score < 65) return null;
     if (score === null && VERSION.test(s.title)) return null;
-    const predicted = score === null ? predict(model, { artists: s.artists, album: s.album_id, genres: s.genreIds, producers: s.producers, plays: playsOf.get(id) }).score : null;
+    const predicted = score === null ? (predictedOf.get(id) ?? null) : null;
+    if (score === null && predicted === null) return null;
     const likely = score ?? predicted!;
     if (likely < min) return null;
     const said = why(score, predicted);
@@ -388,11 +369,13 @@ export async function buildToday(userId: string, now = new Date(), kept: TodayPl
   }
 
   const chosen = assemble(candidates, { seed: today });
+  const cover = await todayCover(today, kept?.cover);
   const result: TodayPlaylist = {
+    cover,
     date: today,
     builtAt: now.toISOString(),
     songs: chosen.map((c) => ({ id: c.id, pool: c.pool, why: c.why, predicted: c.predicted, localOnly: !c.spotify })),
-    accuracy: known.length >= 20 ? accuracy(known) : null,
+    accuracy: modelAccuracy(prediction),
     spotify: { playlistId: kept?.spotify.playlistId ?? null, pushedAt: null, pushed: 0, error: null },
   };
   await store(result);
@@ -415,9 +398,12 @@ export async function pushToday(userId: string): Promise<TodayPlaylist> {
     const uris = [...new Set(ids.flatMap((id) => (matched.has(id) ? [`spotify:track:${matched.get(id)}`] : [])))];
     const playlist = await ensurePlaylist(spotify, today.spotify.playlistId, {
       name: 'Today',
-      description: `Made for you each morning: favourites, new music, anniversaries and songs you play but have not rated. ${today.date}, music.cillianloftus.com/today`,
+      description: `Made for you each morning: favourites, new music, anniversaries and songs you play but have not rated. ${today.date}, music.cillianloftus.com/today${
+        today.cover ? `. Cover: ${today.cover.artist.slice(0, 60)}, Wikimedia Commons (${today.cover.license})` : ''
+      }`,
     });
     await replaceItems(spotify, playlist.id, uris);
+    await uploadTodayCover(spotify, playlist.id, today.cover ?? null);
     today.spotify = { playlistId: playlist.id, pushedAt: new Date().toISOString(), pushed: uris.length, error: null };
   } catch (error) {
     today.spotify = { ...today.spotify, error: error instanceof Error ? error.message : String(error) };

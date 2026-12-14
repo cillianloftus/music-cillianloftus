@@ -24,9 +24,11 @@ interface Props {
   nextHref?: string | null;
   /** Set apart (apart.ts): unrated, it shows nothing, not even "Not rated yet". */
   apart?: boolean;
+  /** Not rated: what his ratings predict (prediction.ts), shown quietly. */
+  predicted?: number | null;
 }
 
-const { quality, personal, ratedTracks, trackCount, rating, best, trackAxes = [], rateHref = null, nextHref = null, apart = false } = Astro.props;
+const { quality, personal, ratedTracks, trackCount, rating, best, trackAxes = [], rateHref = null, nextHref = null, apart = false, predicted = null } = Astro.props;
 const qualityRounded = quality == null ? null : Math.round(quality);
 const impact = quality != null && personal != null ? Math.round(personal - quality) : 0;
 // The number is quality; impact is shown beside it, not added (it mostly
@@ -69,6 +71,11 @@ const bare = coverage === null && axes.length === 0 && !best && !(rating && rati
     score == null ? (
       <div class="unrated">
         <p class="label">Not rated yet</p>
+        {predicted != null && (
+          <p class="muted-small predicted tabular" title="A guess from how you rate its artist, album, genres, producers and writers, and how much you play it">
+            ≈{predicted} predicted
+          </p>
+        )}
         {trackCount ? (
           <p class="muted-small">
             {ratedTracks ?? 0} of {trackCount} tracks rated

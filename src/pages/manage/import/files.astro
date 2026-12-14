@@ -40,6 +40,7 @@ import { MAX_FILES } from '../../../lib/import/files';
 
     <section class="preview" data-preview hidden aria-labelledby="preview-heading">
       <h2 id="preview-heading" tabindex="-1" data-preview-heading>What will be added</h2>
+      <div class="who" data-who></div>
       <ul role="list" class="albums" data-albums></ul>
       <div class="buttons">
         <button class="button button--primary" type="button" data-add>Add to catalogue</button>
@@ -69,7 +70,7 @@ import { MAX_FILES } from '../../../lib/import/files';
 </Base>
 
 <script>
-  import { groupAlbums, type AlbumGroup, type FileRecord } from '../../../lib/tags/albums';
+  import { groupAlbums, splitArtist, type AlbumGroup, type FileRecord } from '../../../lib/tags/albums';
   import { AUDIO_EXTENSIONS } from '../../../lib/tags/albums';
   import { readTags } from '../../../lib/tags/read';
   import { currentUpload, uploadInBackground, UPLOAD_CHANNEL, type UploadState } from '../../../lib/client/background-uploads';
@@ -167,14 +168,88 @@ import { MAX_FILES } from '../../../lib/import/files';
   /** Each album's answer: an album already held, or 'new'. */
   let choices: Record<string, string> = {};
 
+  type ArtistOption = { id: string; name: string; disambiguation: string | null; songs: number; picture: string | null; likely: boolean };
+  /** Which artist each shared name means (lower case): an artist's id, or 'new'. */
+  let artistChoices: Record<string, string> = {};
+  let artistOptions: Record<string, ArtistOption[]> = {};
+
+  /** Every artist an album's tags name: its own, and each track's main and featured artists. */
+  const namesIn = (a: AlbumGroup) => [
+    ...new Set([a.artist, ...a.tracks.flatMap((t) => { const { primary, featured } = splitArtist(t.artist); return [primary, ...featured]; })]),
+  ];
+
   async function findCandidates(albums: AlbumGroup[]): Promise<Record<string, Candidate[]>> {
     const response = await fetch('/api/write/import/files-check', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ albums: albums.map((a) => ({ key: a.key, artist: a.artist, title: a.title, tracks: a.tracks.map((t) => t.title) })) }),
+      body: JSON.stringify({ albums: albums.map((a) => ({ key: a.key, artist: a.artist, title: a.title, tracks: a.tracks.map((t) => t.title), artists: namesIn(a) })) }),
     }).catch(() => null);
     if (!response?.ok) return {};
-    return ((await response.json()) as { candidates: Record<string, Candidate[]> }).candidates;
+    const body = (await response.json()) as { candidates: Record<string, Candidate[]>; artists?: Record<string, ArtistOption[]> };
+    artistOptions = body.artists ?? {};
+    return body.candidates;
+  }
+
+  let currentAlbums: AlbumGroup[] = [];
+  /** The names that matter: those on albums being added as new (files joining an album already here keep its artists). */
+  const neededNames = () => new Set(currentAlbums.filter((a) => choices[a.key] === 'new').flatMap((a) => namesIn(a).map((n) => n.toLowerCase())));
+  /** Import waits for an answer to every "Which Logic?" that matters. */
+  const unanswered = () => {
+    const needed = neededNames();
+    return Object.keys(artistOptions).filter((name) => needed.has(name) && !artistChoices[name]);
+  };
+
+  function readyToAdd() {
+    const needed = neededNames();
+    for (const q of document.querySelectorAll<HTMLFieldSetElement>('[data-who] fieldset')) q.hidden = !needed.has(q.dataset.name ?? '');
+    const left = unanswered();
+    addButton.disabled = left.length > 0;
+    status.textContent = left.length ? `Say which ${left.map((n) => artistOptions[n]![0]!.name).join(' and which ')} you mean first.` : status.textContent?.startsWith('Say which') ? '' : status.textContent;
+  }
+
+  /** "Is this the Logic you mean?" for each name several artists share. */
+  function renderWho() {
+    const who = $<HTMLElement>('[data-who]');
+    who.replaceChildren();
+    artistChoices = {};
+    for (const [index, [name, options]] of Object.entries(artistOptions).entries()) {
+      const shown = options[0]!.name;
+      const likely = options.find((o) => o.likely);
+      if (likely) artistChoices[name] = likely.id;
+      const fieldset = document.createElement('fieldset');
+      fieldset.className = 'same who-question';
+      fieldset.dataset.name = name;
+      const legend = document.createElement('legend');
+      legend.textContent = likely ? `Is this the ${shown} you mean?` : `Which ${shown} do you mean?`;
+      fieldset.appendChild(legend);
+      const list = document.createElement('div');
+      list.className = 'options';
+      const pick = (value: string) => () => {
+        artistChoices[name] = value;
+        readyToAdd();
+      };
+      for (const o of options) {
+        const art = o.picture ? Object.assign(document.createElement('img'), { src: o.picture, alt: '', width: 48, height: 48, loading: 'lazy' }) : document.createElement('span');
+        art.className = 'thumb face';
+        art.addEventListener('error', () => art.removeAttribute('src'));
+        const text = document.createElement('span');
+        text.className = 'option-text';
+        const title = document.createElement('strong');
+        title.textContent = o.likely ? `Yes, ${o.name}` : o.name;
+        const meta = document.createElement('span');
+        meta.className = 'muted';
+        meta.textContent = [o.disambiguation, `${o.songs.toLocaleString('en-GB')}${o.songs >= 1000 ? '+' : ''} ${o.songs === 1 ? 'song' : 'songs'} in your library`].filter(Boolean).join(' · ');
+        text.appendChild(title);
+        text.appendChild(meta);
+        list.appendChild(option(`who-${index}`, o.id, artistChoices[name] === o.id, [art, text], pick(o.id)));
+      }
+      const other = document.createElement('span');
+      other.className = 'option-text';
+      other.textContent = `Someone else: a new ${shown}`;
+      list.appendChild(option(`who-${index}`, 'new', false, [document.createElement('span'), other], pick('new')));
+      fieldset.appendChild(list);
+      who.appendChild(fieldset);
+    }
   }
 
   const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
@@ -200,6 +275,7 @@ import { MAX_FILES } from '../../../lib/import/files';
   function render(albums: AlbumGroup[], candidates: Record<string, Candidate[]>) {
     list.replaceChildren();
     choices = {};
+    currentAlbums = albums;
     for (const [index, album] of albums.entries()) {
       const item = template.content.firstElementChild!.cloneNode(true) as HTMLLIElement;
       // Tag text is untrusted: textContent only.
@@ -217,6 +293,7 @@ import { MAX_FILES } from '../../../lib/import/files';
         const pick = (value: string) => () => {
           choices[album.key] = value;
           source.textContent = describe(album, value, found);
+          readyToAdd();
         };
         for (const c of found) {
           const art = c.art ? Object.assign(document.createElement('img'), { src: c.art, alt: '', width: 48, height: 48, loading: 'lazy' }) : document.createElement('span');
@@ -259,8 +336,9 @@ import { MAX_FILES } from '../../../lib/import/files';
     const size = records.reduce((sum, r) => sum + r.size, 0);
     const amount = size > 1024 ** 3 ? `${(size / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(size / 1024 ** 2))} MB`;
     addButton.textContent = `${albums.length === 1 ? 'Import it' : `Import all ${albums.length}`} and upload ${amount}`;
-    addButton.disabled = false;
+    renderWho();
     preview.hidden = false;
+    readyToAdd();
     $<HTMLElement>('#preview-heading').focus();
   }
 
@@ -271,7 +349,7 @@ import { MAX_FILES } from '../../../lib/import/files';
       const response = await fetch('/api/write/import/files', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ root: rootInput.value.trim(), files: records, choices }),
+        body: JSON.stringify({ root: rootInput.value.trim(), files: records, choices, artistChoices }),
       });
       const body = (await response.json()) as {
         error?: string;
@@ -508,7 +586,7 @@ import { MAX_FILES } from '../../../lib/import/files';
     display: none;
   }
 
-  .albums :global(.same) {
+  :is(.albums, .who) :global(.same) {
     display: grid;
     gap: var(--space-2);
     margin: 0;
@@ -517,18 +595,18 @@ import { MAX_FILES } from '../../../lib/import/files';
     min-width: 0;
   }
 
-  .albums :global(.same legend) {
+  :is(.albums, .who) :global(.same legend) {
     padding: 0;
     margin-bottom: var(--space-2);
     font-weight: 600;
   }
 
-  .albums :global(.options) {
+  :is(.albums, .who) :global(.options) {
     display: grid;
     gap: var(--space-2);
   }
 
-  .albums :global(.option) {
+  :is(.albums, .who) :global(.option) {
     display: grid;
     grid-template-columns: auto 3rem 1fr;
     align-items: center;
@@ -540,18 +618,18 @@ import { MAX_FILES } from '../../../lib/import/files';
     cursor: pointer;
   }
 
-  .albums :global(.option:has(input:checked)) {
+  :is(.albums, .who) :global(.option:has(input:checked)) {
     border-color: var(--accent);
     background: color-mix(in srgb, var(--accent) 8%, transparent);
   }
 
-  .albums :global(.option input) {
+  :is(.albums, .who) :global(.option input) {
     accent-color: var(--accent);
     width: 1.1rem;
     height: 1.1rem;
   }
 
-  .albums :global(.thumb) {
+  :is(.albums, .who) :global(.thumb) {
     width: 3rem;
     height: 3rem;
     border-radius: var(--radius-s, 4px);
@@ -559,14 +637,31 @@ import { MAX_FILES } from '../../../lib/import/files';
     background: var(--surface-2);
   }
 
-  .albums :global(.option-text) {
+  .who {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .who:empty {
+    display: none;
+  }
+
+  .who :global(fieldset[hidden]) {
+    display: none;
+  }
+
+  .who :global(.face) {
+    border-radius: 50%;
+  }
+
+  :is(.albums, .who) :global(.option-text) {
     display: grid;
     gap: 2px;
     min-width: 0;
     overflow-wrap: anywhere;
   }
 
-  .albums :global(.option-text .muted) {
+  :is(.albums, .who) :global(.option-text .muted) {
     font-size: var(--step--1);
   }
 

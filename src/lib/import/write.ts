@@ -76,7 +76,10 @@ async function resolveExisting(plan: ImportPlan): Promise<Record<Table, Map<stri
     // artist and alias read, 9,800 rows an import; this way about 30).
     // NOCASE folds case as lower() does, ASCII only, so the matches are the same.
     env.DB.prepare(
-      `SELECT DISTINCT n.id, lower(n.name) AS name, a.mbid, a.spotify_id
+      // With how much each is credited on, up to 200: enough to tell the
+      // artist of that name from a stray one.
+      `SELECT DISTINCT n.id, lower(n.name) AS name, a.mbid, a.spotify_id,
+              (SELECT count(*) FROM (SELECT 1 FROM artist_credit c WHERE c.artist_id = n.id LIMIT 200)) AS credits
        FROM (SELECT a1.id, a1.name FROM json_each(?1) j JOIN artist a1 ON a1.name = j.value COLLATE NOCASE
              UNION
              SELECT al.artist_id AS id, al.name FROM json_each(?1) j JOIN artist_alias al ON al.name = j.value) n
@@ -116,10 +119,19 @@ async function resolveExisting(plan: ImportPlan): Promise<Record<Table, Map<stri
   // Spotify (no MusicBrainz id) is the John Lindahl a MusicBrainz import
   // brings, and gains the id; two artists that both have MusicBrainz ids
   // are never joined on a name.
-  const byName = new Map<string, { id: string; mbid: string | null; spotify_id: string | null }[]>();
-  for (const row of results[i++]!.results) byName.set(row.name, [...(byName.get(row.name) ?? []), row]);
+  const byName = new Map<string, NameCandidate[]>();
+  for (const row of results[i++]!.results as unknown as (NameCandidate & { name: string })[]) byName.set(row.name, [...(byName.get(row.name) ?? []), row]);
   const merged = new Map(results[i]!.results.map((row) => [row.ext, row]));
   const mergedNames = new Map<string, string>();
+  // Chosen by hand among namesakes: that one, if it is still here.
+  const chosenArtists = plan.artists.filter((a) => a.existing_id && a.existing_id !== NEW_ARTIST);
+  if (chosenArtists.length) {
+    const { results: there } = await env.DB.prepare(`SELECT id FROM artist WHERE id IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(chosenArtists.map((a) => a.existing_id)))
+      .all<{ id: string }>();
+    const exists = new Set(there.map((r) => r.id));
+    for (const a of chosenArtists) if (exists.has(a.existing_id!)) resolved.artist.set(a.key, a.existing_id!);
+  }
   for (const artist of plan.artists) {
     const m = artist.mbid ? merged.get(artist.mbid) : undefined;
     if (!m || resolved.artist.has(artist.key)) continue;
@@ -127,15 +139,42 @@ async function resolveExisting(plan: ImportPlan): Promise<Record<Table, Map<stri
     mergedNames.set(artist.key, artist.name);
   }
   for (const artist of plan.artists) {
-    if (resolved.artist.has(artist.key)) continue;
-    const candidates = byName.get(artist.name.toLowerCase()) ?? [];
-    if (new Set(candidates.map((c) => c.id)).size !== 1) continue;
-    const c = candidates[0]!;
+    // "Someone else": a new artist, whoever else has the name.
+    if (resolved.artist.has(artist.key) || artist.existing_id === NEW_ARTIST) continue;
+    const c = byNameChoice(byName.get(artist.name.toLowerCase()) ?? [], artist);
+    if (!c) continue;
     const mbidFits = !c.mbid || !artist.mbid || c.mbid === artist.mbid;
     const spotifyFits = !c.spotify_id || !artist.spotify_id || c.spotify_id === artist.spotify_id;
     if (mbidFits && spotifyFits) resolved.artist.set(artist.key, c.id);
   }
   return Object.assign(resolved, { mergedNames });
+}
+
+/** PlanArtist.existing_id for "none of those: a new artist". */
+export const NEW_ARTIST = 'new';
+
+interface NameCandidate {
+  id: string;
+  mbid: string | null;
+  spotify_id: string | null;
+  /** Credits, counted up to 200. */
+  credits: number;
+}
+
+/**
+ * Which of the artists answering to a name an artist no id identifies is:
+ * the only one; or, with several (Logic the rapper and Logic the 1990s
+ * acid-jazz act), the one so much more in the library (five times the
+ * credits of any other) that a name typed or tagged means them. Files
+ * tagged Logic made a new Logic each upload before (14 Dec 2026). A plan
+ * artist with a MusicBrainz or Spotify id is never guessed onto anyone.
+ */
+export function byNameChoice(candidates: NameCandidate[], artist: { mbid: string | null; spotify_id?: string | null }): NameCandidate | null {
+  const unique = [...new Map(candidates.map((c) => [c.id, c])).values()];
+  if (unique.length === 1) return unique[0]!;
+  if (unique.length === 0 || artist.mbid || artist.spotify_id) return null;
+  const [first, second] = [...unique].sort((a, b) => b.credits - a.credits);
+  return first!.credits >= 5 * Math.max(1, second!.credits) ? first! : null;
 }
 
 export interface WriteOptions {

@@ -131,6 +131,70 @@ describe('writePlan', () => {
     expect(db.prepare(`SELECT DISTINCT artist_id, credited_as FROM artist_credit`).all()).toEqual([{ artist_id: 'logic', credited_as: 'Sir Robert Bryson Hall II' }]);
   });
 
+  it('puts a single tagged only "Logic" on the Logic the library knows, not a new one or the obscure namesake', async () => {
+    db.prepare(`INSERT INTO artist (id, name, sort_name, mbid, source) VALUES ('rapper', 'Logic', 'Logic', 'mb-rapper', 'musicbrainz')`).run();
+    db.prepare(`INSERT INTO artist (id, name, sort_name, mbid, source) VALUES ('acid-jazz', 'Logic', 'Logic', 'mb-acid', 'musicbrainz')`).run();
+    const song = db.prepare(`INSERT INTO recording (id, title, source) VALUES (?, ?, 'manual')`);
+    const add = db.prepare(`INSERT INTO artist_credit (id, entity_type, entity_id, artist_id, role, position) VALUES (?, 'recording', ?, ?, 'primary', 1)`);
+    const credit = { run: (id: string, songId: string, artist: string) => (song.run(songId, songId), add.run(id, songId, artist)) };
+    for (let n = 0; n < 12; n++) credit.run(`r${n}`, `song-${n}`, 'rapper');
+    credit.run('a0', 'song-x', 'acid-jazz');
+    const single = (title: string): ImportPlan =>
+      plan({
+        source: 'manual',
+        artists: [{ key: 'artist:logic', mbid: null, name: 'Logic', sort_name: 'Logic', disambiguation: null }],
+        works: [],
+        recordings: [{ key: 'rec', mbid: null, title, length_ms: 1000, first_release_date: null, date_precision: 'unknown', isrc: null, work_key: null }],
+        releaseGroup: { key: 'rg', mbid: null, title, type: 'single', status: 'released', first_release_date: '2019', date_precision: 'year' },
+        release: { key: 'rel', mbid: null, title, date: '2019', date_precision: 'year', country: null, label: null, format: null },
+        tracks: [{ recording_key: 'rec', disc: 1, position: 1, title_on_release: null }],
+        credits: [
+          { entity: 'release_group', entity_key: 'rg', artist_key: 'artist:logic', role: 'primary', position: 1, credited_as: null, join_phrase: '' },
+          { entity: 'recording', entity_key: 'rec', artist_key: 'artist:logic', role: 'primary', position: 1, credited_as: null, join_phrase: '' },
+        ],
+        releaseGroupGenres: [],
+      });
+    await writePlan(single('No Pressure Freestyle'));
+    await writePlan(single('YSIV Freestyle'));
+    expect(count('artist')).toBe(2);
+    expect(db.prepare(`SELECT DISTINCT artist_id FROM artist_credit WHERE id NOT LIKE 'r%' AND id NOT LIKE 'a0'`).all()).toEqual([{ artist_id: 'rapper' }]);
+  });
+
+  it('uses the artist Cillian picked among namesakes, or a new one when he says someone else', async () => {
+    db.prepare(`INSERT INTO artist (id, name, sort_name, mbid, source) VALUES ('rapper', 'Logic', 'Logic', 'mb-rapper', 'musicbrainz')`).run();
+    db.prepare(`INSERT INTO artist (id, name, sort_name, mbid, source) VALUES ('acid-jazz', 'Logic', 'Logic', 'mb-acid', 'musicbrainz')`).run();
+    const withChoice = (existing_id: string, rg: string) =>
+      plan({
+        source: 'files',
+        artists: [{ key: 'artist:logic', mbid: null, name: 'Logic', sort_name: 'Logic', disambiguation: null, existing_id }],
+        works: [],
+        recordings: [{ key: 'rec', mbid: null, title: rg, length_ms: 1000, first_release_date: null, date_precision: 'unknown', isrc: null, work_key: null }],
+        releaseGroup: { key: 'rg', mbid: null, title: rg, type: 'single', status: 'released', first_release_date: '2019', date_precision: 'year' },
+        release: { key: 'rel', mbid: null, title: rg, date: '2019', date_precision: 'year', country: null, label: null, format: null },
+        tracks: [{ recording_key: 'rec', disc: 1, position: 1, title_on_release: null }],
+        credits: [{ entity: 'release_group', entity_key: 'rg', artist_key: 'artist:logic', role: 'primary', position: 1, credited_as: null, join_phrase: '' }],
+        releaseGroupGenres: [],
+      });
+    const picked = await writePlan(withChoice('acid-jazz', 'Picked'));
+    expect(db.prepare(`SELECT artist_id FROM artist_credit WHERE entity_id = ?`).get(picked.releaseGroupId)).toEqual({ artist_id: 'acid-jazz' });
+    const fresh = await writePlan(withChoice('new', 'Someone else'));
+    const freshArtist = db.prepare(`SELECT artist_id FROM artist_credit WHERE entity_id = ?`).get(fresh.releaseGroupId)!.artist_id;
+    expect(['rapper', 'acid-jazz']).not.toContain(freshArtist);
+    expect(count('artist')).toBe(3);
+  });
+
+  it('makes a new artist rather than guess between two namesakes about as known', async () => {
+    db.prepare(`INSERT INTO artist (id, name, sort_name, mbid, source) VALUES ('one', 'Artist', 'Artist', 'mb-1', 'musicbrainz')`).run();
+    db.prepare(`INSERT INTO artist (id, name, sort_name, mbid, source) VALUES ('two', 'Artist', 'Artist', 'mb-2', 'musicbrainz')`).run();
+    const song = db.prepare(`INSERT INTO recording (id, title, source) VALUES (?, ?, 'manual')`);
+    const add = db.prepare(`INSERT INTO artist_credit (id, entity_type, entity_id, artist_id, role, position) VALUES (?, 'recording', ?, ?, 'primary', 1)`);
+    const credit = { run: (id: string, songId: string, artist: string) => (song.run(songId, songId), add.run(id, songId, artist)) };
+    for (let n = 0; n < 4; n++) credit.run(`o${n}`, `s1-${n}`, 'one');
+    for (let n = 0; n < 2; n++) credit.run(`t${n}`, `s2-${n}`, 'two');
+    await writePlan(plan({ source: 'manual', artists: [{ key: 'm-artist', mbid: null, name: 'Artist', sort_name: 'Artist', disambiguation: null }] }));
+    expect(count('artist')).toBe(3);
+  });
+
   it('keeps the credits of a track edited by hand exactly as they are', async () => {
     await writePlan(plan());
     const rec = db.prepare(`SELECT id FROM recording WHERE mbid = 'm-rec2'`).get()!.id as string;
