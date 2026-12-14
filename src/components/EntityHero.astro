@@ -5,9 +5,11 @@
  * actions and genres. One layout for both, so the two stay alike: a change
  * here changes both pages.
  *
- * Slots: art, titles, panel, more. On phones everything stacks, the cover
- * full width; from 48rem the cover sits beside the text, the titles at its
- * top and the panel along its bottom edge.
+ * Slots: art, titles, panel, more, aside. On phones everything stacks, the
+ * cover full width; from 48rem the cover sits beside the text, the titles at
+ * its top and the panel along its bottom edge, and aside (an album's genre
+ * and mood pills) fills the room under the cover, so what comes after the
+ * hero (the tracklist) starts sooner. On phones aside comes last.
  */
 interface Props {
   /** The cover's width beside the text on wide screens. */
@@ -36,6 +38,13 @@ const { artWidth = '20rem', hasArt = true } = Astro.props;
   <div class="more">
     <slot name="more" />
   </div>
+  {
+    Astro.slots.has('aside') && (
+      <div class="aside">
+        <slot name="aside" />
+      </div>
+    )
+  }
 </header>
 
 <style>
@@ -74,7 +83,8 @@ const { artWidth = '20rem', hasArt = true } = Astro.props;
     min-width: 0;
   }
 
-  .more {
+  .more,
+  .aside {
     display: grid;
     align-content: start;
     gap: var(--space-4);
@@ -101,6 +111,11 @@ const { artWidth = '20rem', hasArt = true } = Astro.props;
 
     .hero:not(.no-art) .more {
       grid-column: 2;
+    }
+
+    .hero:not(.no-art) .aside {
+      grid-column: 1;
+      grid-row: 2;
     }
   }
 

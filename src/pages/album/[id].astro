@@ -418,16 +418,21 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
           lossless={uploadedState === 'some' || uploadedState === 'none' ? { artist: album.credits[0]?.name ?? '', album: album.title } : null}
         />
 
+      </Fragment>
+
+      {/* Under the cover on a computer, where there was empty room; last on a phone. */}
+      <Fragment slot="aside">
         <ChipFlow>
           <GenreChips genres={genres} />
           <GenreChips genres={descriptors.filter((d) => d.facet === 'type')} kind="descriptor" label="Type" />
           <GenreChips genres={descriptors.filter((d) => d.facet === 'mood')} kind="descriptor" label="Mood" mood />
         </ChipFlow>
-
       </Fragment>
     </EntityHero>
 
     <section class="tracks" aria-labelledby="tracklist-heading">
+      {/* The heading and the editions on one line, the note and your-edition on the next: the songs come sooner. */}
+      <div class="tracks-head">
       <h2 id="tracklist-heading">Tracklist</h2>
 
       {
@@ -449,7 +454,11 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
           </nav>
         )
       }
+      </div>
 
+      {
+        ((shown && !isStandard) || (user && allEditions.length > 1 && shown && (shown.id !== defaultId || yoursId))) && (
+      <div class="edition-line">
       {
         shown && !isStandard && (
           <p class="edition-note">{editionNote}</p>
@@ -466,11 +475,14 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
                 <button class="link-button" type="submit" name="release" value="">Open on the standard instead</button>
               </>
             ) : (
-              <button class="button button--quiet" type="submit" name="release" value={isStandard ? '' : shown.id}>
+              <button class="link-button" type="submit" name="release" value={isStandard ? '' : shown.id}>
                 {isStandard ? 'Open on the standard again' : 'Make this your edition'}
               </button>
             )}
           </form>
+        )
+      }
+      </div>
         )
       }
 
@@ -868,13 +880,52 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     list-style: none;
   }
 
-  .your-edition {
+  .tracks-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2) var(--space-3);
-    margin: var(--space-2) 0 var(--space-3);
+    gap: var(--space-2) var(--space-4);
+    margin-bottom: var(--space-3);
+  }
+
+  .tracks-head h2 {
+    margin: 0;
+  }
+
+  /* Why this edition differs, and making it yours: one quiet line over the songs. */
+  .edition-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-3);
+    margin-bottom: var(--space-2);
+    color: var(--text-muted);
     font-size: var(--step--1);
+  }
+
+  .your-edition {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2) var(--space-3);
+    margin: 0;
+  }
+
+  /* A button that reads as a link, in the quiet line. */
+  .link-button {
+    padding: max(0.25rem, 4px) 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
+  }
+
+  .link-button:hover {
+    color: var(--accent);
   }
 
   .tracklist {
@@ -1107,8 +1158,11 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
 
   /* Edition switcher: a row of pills that scrolls sideways on a phone
      rather than wrapping into a tall block above the tracks. */
+  /* Beside the heading on a computer; on a phone, a line of its own (below). */
   .edition-switch {
-    margin: 0 calc(var(--gutter) * -1) var(--space-4);
+    flex: 1 1 100%;
+    min-width: 0;
+    margin: 0 calc(var(--gutter) * -1);
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -1122,14 +1176,18 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     width: max-content;
   }
 
+  /* One line each: the edition, then what tells it apart. */
   .edition-switch a {
-    display: grid;
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
     min-height: var(--target);
-    padding: var(--space-2) var(--space-4);
+    padding: var(--space-2) var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-m);
     text-decoration: none;
     line-height: 1.25;
+    white-space: nowrap;
   }
 
   .edition-switch a:hover {
@@ -1151,13 +1209,8 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     font-size: var(--step--1);
   }
 
-  .edition-note {
-    margin-bottom: var(--space-4);
-    padding: var(--space-3) var(--space-4);
-    border-left: 3px solid var(--accent);
-    background: var(--surface-1);
-    color: var(--text-muted);
-    font-size: var(--step--1);
+  .edition-line .edition-note {
+    margin: 0;
   }
 
   .tag {
@@ -1174,6 +1227,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
 
   @media (min-width: 48rem) {
     .edition-switch {
+      flex-basis: 0;
       margin-inline: 0;
     }
 
