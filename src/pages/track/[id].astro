@@ -218,12 +218,15 @@ function ordinalOf(n: number): string {
         <ImpactNote text={latest?.impact_note} />
         </Fragment>
 
+        <Fragment slot="lines">
+          <StandingLines lines={standingLines} />
+        </Fragment>
+
         <Fragment slot="panel">
         <ScorePanel quality={track.quality_score} personal={track.personal_score} predicted={setApartSong ? null : predicted} rating={null} trackAxes={axes} rateHref={user && rateHref ? rateHref : null} apart={rateHref === null} />
         </Fragment>
 
       <Fragment slot="more">
-        <StandingLines lines={standingLines} />
 
         {
           (track.listen_count != null || track.mb_rating != null) && (

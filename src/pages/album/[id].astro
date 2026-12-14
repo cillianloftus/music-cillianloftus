@@ -248,7 +248,12 @@ const discLayout = new Map(
 const standardEdition = allEditions.find((e) => e.id === standardId) ?? null;
 const standardLength = (standardTracks.length ? standardTracks : tracks).reduce((sum, t) => sum + (t.length_ms ?? 0), 0);
 // The standard edition's label, as a page of its own when MusicBrainz knows it.
-const standardLabel = extras.labels.find((l) => l.release_id === standardId) ?? null;
+// A label that is only the artists' own name ("KSI & Randolph" on New Age) says nothing the
+// artist line does not: left out.
+const squash = (t: string) => t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const theirs = new Set([squash(album.credits.map((c) => c.name).join('')), ...album.credits.map((c) => squash(c.name))]);
+const ownLabel = (name: string | null | undefined) => (name && !theirs.has(squash(name)) ? name : null);
+const standardLabel = extras.labels.find((l) => l.release_id === standardId && ownLabel(l.name)) ?? null;
 // Another edition shown (?edition=, the deluxe): the heading and facts are its own.
 const ownEdition = shown && !isStandard ? shown : null;
 const heading = ownEdition?.title ?? album.title;
@@ -261,7 +266,7 @@ const facts = [
       ? `${album.track_count} ${album.track_count === 1 ? 'track' : 'tracks'}`
       : null,
   ownEdition ? (ownLength > 0 ? describeLength(ownLength) : null) : standardLength > 0 ? describeLength(standardLength) : null,
-  ownEdition ? ownEdition.label : standardLabel ? null : (standardEdition?.label ?? null),
+  ownLabel(ownEdition ? ownEdition.label : standardLabel ? null : (standardEdition?.label ?? null)),
 ].filter(Boolean);
 // What MusicBrainz's voters make of it, last in the line rather than a line of its own.
 const community = extras.rating ? `${extras.rating.value.toFixed(1)} of 5 on MusicBrainz` : null;
@@ -407,6 +412,10 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
         <ImpactNote text={album.impact_note} />
         </Fragment>
 
+        <Fragment slot="lines">
+          <StandingLines lines={standingLines} />
+        </Fragment>
+
         <Fragment slot="panel">
         <ScorePanel
           quality={album.quality_score}
@@ -421,7 +430,6 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
         </Fragment>
 
       <Fragment slot="more">
-        <StandingLines lines={standingLines} />
 
 
         <PageActions

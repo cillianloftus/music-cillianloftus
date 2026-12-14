@@ -10,7 +10,7 @@
  * song's part (#now-song), so the rating form and credits follow along.
  */
 import { env } from 'cloudflare:workers';
-import { artistLines, creditJoins } from '../lib/catalogue';
+import { artistLines } from '../lib/catalogue';
 import Base from '../layouts/Base.astro';
 import NowFacts from '../components/NowFacts.astro';
 import RatingSheet from '../components/RatingSheet.astro';
@@ -156,10 +156,8 @@ const links = song
             ? `/album/${here.album_id}`
             : null,
       artists: ours?.artists
-        ? (() => {
-            const joins = creditJoins(ours.artists);
-            return ours.artists.map((a, i) => ({ name: a.name, href: `/artist/${a.artist_id}`, join: joins[i] ?? '' }));
-          })()
+        ? // Everyone with commas, guests too: no "feat." here (Cillian, 14 Dec: cleaner).
+          ours.artists.map((a) => ({ name: a.name, href: `/artist/${a.artist_id}`, join: ', ' }))
         : song.artists.map((name, i) => {
             const a = known.find((k) => k.spotify_id === song.artistIds[i]) ?? known.find((k) => fold(k.name) === fold(name));
             return { name, href: a ? `/artist/${a.id}` : null, join: ', ' };
