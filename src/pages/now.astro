@@ -10,6 +10,7 @@
  * song's part (#now-song), so the rating form and credits follow along.
  */
 import { env } from 'cloudflare:workers';
+import { artistLines, creditJoins } from '../lib/catalogue';
 import Base from '../layouts/Base.astro';
 import NowFacts from '../components/NowFacts.astro';
 import RatingSheet from '../components/RatingSheet.astro';
@@ -126,16 +127,8 @@ const [here, history, weights, rejectedLyrics, known, credited] = await Promise.
         .all<{ id: string; name: string; spotify_id: string | null }>()
         .then((r) => r.results)
     : [],
-  // The song's own credits, under the names they carry: shown in place of Spotify's.
-  hereId
-    ? env.DB.prepare(
-        `SELECT a.id, coalesce(c.credited_as, a.name) AS name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
-         WHERE c.entity_type = 'recording' AND c.entity_id = ? AND c.role = 'primary' ORDER BY c.position`,
-      )
-        .bind(hereId)
-        .all<{ id: string; name: string }>()
-        .then((r) => r.results)
-    : [],
+  // The song's own credits (artists, then featured guests), under the names they carry: shown in place of Spotify's.
+  hereId ? artistLines('recording', [hereId]).then((lines) => lines.get(hereId) ?? []) : [],
 ]);
 // A song id with no row (merged away since): no facts, as before.
 const factsLater = factsFound.then((facts) => (here ? facts : null));
@@ -163,10 +156,13 @@ const links = song
             ? `/album/${here.album_id}`
             : null,
       artists: ours?.artists
-        ? ours.artists.map((a) => ({ name: a.name, href: `/artist/${a.id}` }))
+        ? (() => {
+            const joins = creditJoins(ours.artists);
+            return ours.artists.map((a, i) => ({ name: a.name, href: `/artist/${a.artist_id}`, join: joins[i] ?? '' }));
+          })()
         : song.artists.map((name, i) => {
             const a = known.find((k) => k.spotify_id === song.artistIds[i]) ?? known.find((k) => fold(k.name) === fold(name));
-            return { name, href: a ? `/artist/${a.id}` : null };
+            return { name, href: a ? `/artist/${a.id}` : null, join: ', ' };
           }),
       names: ours ? { title: ours.title, album: ours.album } : null,
     }
@@ -204,7 +200,7 @@ const ICON = {
               <p class="by" data-by>
                 {links?.artists.map((a, i) => (
                   <>
-                    {i > 0 && ', '}
+                    {i > 0 && links.artists[i - 1]!.join}
                     {a.href ? <a href={a.href}>{a.name}</a> : a.name}
                   </>
                 ))}
@@ -371,7 +367,8 @@ const ICON = {
     song: string;
     track: string | null;
     album: string | null;
-    artists: { name: string; href: string | null }[];
+    /** join: what follows the name in the library's credit line (" feat. ", " & "). */
+    artists: { name: string; href: string | null; join?: string }[];
     /** The library's own names for a song it holds, over Spotify's. */
     names?: { title: string; album: string } | null;
   }
@@ -584,7 +581,7 @@ const ICON = {
       // The library's credits once the song's part says what they are, else Spotify's names.
       const names = links?.names ? links.artists : track.artists.map((name, i) => ({ name, href: links?.artists[i]?.href ?? null }));
       names.forEach((a, i) => {
-        if (i > 0) by.appendChild(document.createTextNode(', '));
+        if (i > 0) by.appendChild(document.createTextNode((names[i - 1] as { join?: string }).join ?? ', '));
         by.appendChild(linkOrText(a.name, a.href));
       });
       $('[data-album]').replaceChildren(linkOrText(links?.names?.album ?? track.album, links?.album));
