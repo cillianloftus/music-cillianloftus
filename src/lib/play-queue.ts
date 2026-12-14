@@ -1,5 +1,5 @@
 /**
- * What a Play button asks for (?album, ?track, ?playlist), as the songs to
+ * What a Play button asks for (?album, ?track, ?playlist, ?today), as the songs to
  * play and where to start: for /play and for the player that keeps going
  * between pages (src/lib/client/local-player.ts).
  *
@@ -59,7 +59,11 @@ export async function playQueue(params: URLSearchParams, sources: QueueSources =
   const songId = params.get('song');
   let queue: PlayableTrack[] = [];
   if (songId) queue = await songQueue(songId, { spotify: true });
-  else if (playlistId) {
+  else if (params.has('today')) {
+    // Today's playlist (today-playlist.ts), as made this morning.
+    const { storedToday } = await import('./today-playlist');
+    queue = await songsQueue((await storedToday())?.songs.map((s) => s.id) ?? [], sources);
+  } else if (playlistId) {
     // A playlist of tracks, in its order.
     const saved = await getDefinition(playlistId);
     if (saved && saved.definition.entity === 'recording') {

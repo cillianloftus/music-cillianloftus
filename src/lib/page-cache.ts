@@ -153,7 +153,7 @@ export function verdict(kept: Response, stamps: Stamps, path: string, now = Date
  * measured, notification and playing settings. Every other write by a
  * signed-in person moves writes_version (bumpWrites).
  */
-const QUIET_WRITES = ['/api/write/player', '/api/write/audio/played', '/api/write/audio/loudness', '/api/write/push', '/api/write/play-prefer'];
+const QUIET_WRITES = ['/api/write/player', '/api/write/audio/played', '/api/write/audio/loudness', '/api/write/push', '/api/write/play-prefer', '/api/write/today'];
 export const movesPages = (pathname: string) => !QUIET_WRITES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
 /**

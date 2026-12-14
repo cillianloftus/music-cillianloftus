@@ -187,7 +187,9 @@ if (lovedRating) {
       picks.length > 0 && (
         <section aria-labelledby="today-heading">
           <SectionHead id="today-heading" heading="For today">
-            <span>{todayLabel}</span>
+            <span>
+              {todayLabel} · <a class="today-link" href="/today">Today’s playlist</a>
+            </span>
           </SectionHead>
           <RowColumns label="today’s picks">
             {picks.map((p) => (
@@ -303,6 +305,12 @@ if (lovedRating) {
 </script>
 
 <style>
+  .today-link {
+    padding-block: max(0.25rem, 4px);
+    color: var(--accent);
+    font-weight: 650;
+  }
+
   .home {
     display: grid;
     /* One column the page's width: a sideways list inside scrolls, never widens it. */

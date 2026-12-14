@@ -1,0 +1,232 @@
+---
+/**
+ * Today's playlist (src/lib/today-playlist.ts): made fresh each morning
+ * from everything (favourites not heard lately, songs played and never
+ * rated, anniversaries, new music, songs predicted to suit), on Spotify as
+ * "Today" and here with the songs only in your own files too. Each row
+ * says why it is there; a song not rated shows its predicted score (≈).
+ */
+import Base from '../layouts/Base.astro';
+import PageHeader from '../components/PageHeader.astro';
+import RowList from '../components/RowList.astro';
+import MediaRow from '../components/MediaRow.astro';
+import CreditLine from '../components/CreditLine.astro';
+import EmptyState from '../components/EmptyState.astro';
+import { ownerId } from '../lib/auth/user';
+import { hydrateTracks } from '../lib/query/run';
+import { todayPlaylist, type Pool } from '../lib/today-playlist';
+import { describeDuration, formatDuration } from '../lib/format';
+
+const owner = await ownerId();
+const user = Astro.locals.user;
+const mine = Boolean(user && user.id === owner);
+const today = owner ? await todayPlaylist(owner) : null;
+const rows = today ? await hydrateTracks(today.songs.map((s) => s.id), owner) : [];
+const song = new Map(today?.songs.map((s) => [s.id, s]) ?? []);
+
+const ms = (list: typeof rows) => list.reduce((n, r) => n + (r.length_ms ?? 210_000), 0);
+const onSpotify = rows.filter((r) => !song.get(r.id)?.localOnly);
+const onlyHere = rows.filter((r) => song.get(r.id)?.localOnly);
+const length = (total: number) => {
+  const h = Math.floor(total / 3_600_000);
+  const m = Math.round((total % 3_600_000) / 60_000);
+  return h ? `${h} hr ${m} min` : `${m} min`;
+};
+const summary = [
+  `${rows.length} songs`,
+  length(ms(rows)),
+  onlyHere.length ? `${onlyHere.length} from your files only, not on Spotify` : null,
+]
+  .filter(Boolean)
+  .join(' · ');
+const dateText = today ? new Date(`${today.date}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }) : '';
+const POOLS: Record<Pool, string> = {
+  liked: 'Favourites',
+  played: 'Played, not rated',
+  anniversary: 'Anniversaries',
+  new: 'New',
+  predicted: 'Predicted for you',
+};
+const counts = (Object.keys(POOLS) as Pool[]).map((p) => ({ label: POOLS[p], n: today?.songs.filter((s) => s.pool === p).length ?? 0 })).filter((c) => c.n > 0);
+const sent = Astro.url.searchParams.get('sent');
+const error = Astro.url.searchParams.get('error');
+---
+
+<Base title="Today" description="A playlist made fresh each morning">
+  <div class="wrap page">
+    <PageHeader title="Today" />
+    {
+      !today ? (
+        <EmptyState>Nothing yet: today’s playlist is made once someone has signed in.</EmptyState>
+      ) : (
+        <>
+          <section class="intro" aria-label="About today’s playlist">
+            <p class="date">{dateText}</p>
+            <p class="count tabular">{summary}</p>
+            <p class="mix">
+              {counts.map((c, i) => (
+                <>
+                  {i > 0 && ' · '}
+                  <span class="tabular">{c.n}</span> {c.label.toLowerCase()}
+                </>
+              ))}
+            </p>
+            {mine && (
+              <div class="actions">
+                {rows.length > 0 && (
+                  <a class="button button--primary" href="/play?today">
+                    Play
+                  </a>
+                )}
+                {today.spotify.playlistId && (
+                  <a class="button" href={`https://open.spotify.com/playlist/${today.spotify.playlistId}`} rel="external">
+                    Open in Spotify
+                  </a>
+                )}
+                <form method="post" action="/api/write/today" class="inline">
+                  <button class="button button--quiet" type="submit" name="intent" value="push">
+                    {today.spotify.pushedAt ? 'Send to Spotify again' : 'Send to Spotify'}
+                  </button>
+                  <button class="button button--quiet" type="submit" name="intent" value="rebuild">
+                    Make a new one
+                  </button>
+                </form>
+              </div>
+            )}
+            {mine && sent && <p class="note" role="status">Sent: {sent} songs are in “Today” on Spotify.</p>}
+            {mine && error && <p class="note error" role="alert">Spotify said: {error}</p>}
+            {mine && !sent && !error && today.spotify.error && <p class="note error">The morning’s send to Spotify failed: {today.spotify.error}</p>}
+          </section>
+
+          <section aria-label="Songs">
+            <RowList ordered>
+              {rows.map((r, i) => {
+                const s = song.get(r.id)!;
+                return (
+                  <MediaRow
+                    href={`/track/${r.id}`}
+                    title={r.title}
+                    artKey={r.art_key}
+                    artTitle={r.album_title ?? r.title}
+                    rank={i + 1}
+                    score={{ quality: r.quality_score, personal: r.personal_score }}
+                    scoreSize="s"
+                  >
+                    <span>
+                      <CreditLine credits={r.credits} />
+                    </span>
+                    <span class="why">
+                      {s.why}
+                      {s.localOnly && <span class="only"> · your file</span>}
+                    </span>
+                    <span slot="aside" class="aside tabular">
+                      {r.length_ms != null && (
+                        <>
+                          <span aria-hidden="true">{formatDuration(r.length_ms)}</span>
+                          <span class="visually-hidden">{describeDuration(r.length_ms)}</span>
+                        </>
+                      )}
+                      {/* Where a score would be, so the lengths line up. */}
+                      {s.predicted != null && r.quality_score == null && (
+                        <span class="predicted" title={`Predicted: ${s.predicted}`}>
+                          ≈{s.predicted}
+                        </span>
+                      )}
+                    </span>
+                  </MediaRow>
+                );
+              })}
+            </RowList>
+          </section>
+
+          {today.accuracy && (
+            <p class="muted small footnote">
+              ≈ is a predicted score, from how you rate each song’s artist, album, genres and producers. Tried on your{' '}
+              {today.accuracy.n.toLocaleString('en-GB')} rated songs, each left out in turn, it is off by {today.accuracy.error.toFixed(1)} points on average
+              (guessing your average every time is off by {today.accuracy.baseline.toFixed(1)}).
+            </p>
+          )}
+          {onSpotify.length === 0 && <EmptyState>Nothing for Spotify today.</EmptyState>}
+        </>
+      )
+    }
+  </div>
+</Base>
+
+<style>
+  .page {
+    display: grid;
+    gap: var(--space-5);
+  }
+
+  .intro {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .intro p {
+    margin: 0;
+  }
+
+  .date {
+    font-size: var(--step-1);
+    font-weight: 700;
+  }
+
+  .count,
+  .mix {
+    color: var(--text-muted);
+  }
+
+  .actions,
+  .inline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .actions {
+    margin-top: var(--space-2);
+  }
+
+  .note {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .note.error {
+    color: var(--danger, oklch(0.65 0.18 25));
+  }
+
+  .why {
+    color: var(--text-muted);
+    font-size: var(--step--1);
+  }
+
+  .only {
+    color: var(--accent);
+    font-weight: 650;
+  }
+
+  .aside {
+    display: inline-flex;
+    gap: var(--space-2);
+    align-items: baseline;
+  }
+
+  .predicted {
+    min-width: 2.6rem;
+    color: var(--text-muted);
+    font-weight: 700;
+    text-align: right;
+  }
+
+  .small {
+    font-size: var(--step--1);
+  }
+
+  .footnote {
+    margin: 0;
+    max-width: 60ch;
+  }
+</style>

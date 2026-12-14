@@ -118,7 +118,7 @@ const PAGES = 'pages-v1';
 const PAGE_FOR_MS = 10 * 60 * 1000;
 const PAGES_KEPT = 60;
 const AT = 'x-sw-kept-at';
-const QUIET = ['/api/write/player', '/api/write/audio/played', '/api/write/audio/loudness', '/api/write/push', '/api/write/play-prefer'];
+const QUIET = ['/api/write/player', '/api/write/audio/played', '/api/write/audio/loudness', '/api/write/push', '/api/write/play-prefer', '/api/write/today'];
 /** Counts writes from this device: a page fetched before one is not kept after it. */
 let generation = 0;
 

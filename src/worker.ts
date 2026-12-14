@@ -15,6 +15,7 @@ import { deriveAlbumGenres } from './lib/genres';
 import { warmGenreVectors } from './lib/kin';
 import { warmAlbumProfiles } from './lib/pages';
 import { rosterArtists } from './lib/roster';
+import { morningToday } from './lib/today-playlist';
 import { connection, spotifyFor } from './lib/spotify/client';
 import { linkAlbumsToSpotify, preferExplicitEditions } from './lib/spotify/link';
 import { detectAnomalies } from './lib/review';
@@ -157,6 +158,9 @@ export default {
             // The artists index's day list (roster.ts): its day turns now, and working it
             // out on a visit left D1 refusing other requests for some seconds.
             ['Artists index for the day', async () => void (await rosterArtists())],
+            // Last of all, on the night's genres, new releases and scores:
+            // the day's playlist, made and sent to Spotify (today-playlist.ts).
+            ['Today’s playlist', morningToday],
           ]);
           // What /manage/health shows of the night.
           await recordNightly(runs).catch((error) => console.error('Recording the night failed', error));

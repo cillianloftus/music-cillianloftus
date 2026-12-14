@@ -70,7 +70,7 @@ function descriptionFor(description: string | null): string {
 }
 
 /** Updates the existing playlist, or creates one if there is none (or it was deleted on Spotify). */
-async function ensurePlaylist(
+export async function ensurePlaylist(
   spotify: SpotifyClient,
   existingId: string | null,
   details: { name: string; description: string },
@@ -86,7 +86,7 @@ async function ensurePlaylist(
   return spotify.post<Playlist>('/me/playlists', { ...details, public: false });
 }
 
-async function replaceItems(spotify: SpotifyClient, playlistId: string, uris: string[]): Promise<void> {
+export async function replaceItems(spotify: SpotifyClient, playlistId: string, uris: string[]): Promise<void> {
   // PUT replaces the whole playlist with its first 100; the rest are appended.
   await spotify.put(`/playlists/${playlistId}/items`, { uris: uris.slice(0, MAX_ITEMS_PER_REQUEST) });
   for (let i = MAX_ITEMS_PER_REQUEST; i < uris.length; i += MAX_ITEMS_PER_REQUEST) {
