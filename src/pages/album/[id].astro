@@ -166,6 +166,25 @@ const shortTitle = (e: Edition) => {
 // ("The Extended Cut") when there is one, else format, year and country.
 const plainLabel = (e: Edition) => e.note || [e.format, yearOf(e.date), e.country].filter(Boolean).join(' · ') || e.title;
 const editionLabel = (e: Edition) => (ownTitles ? shortTitle(e) : plainLabel(e));
+// Under each edition's name, only what tells them apart (Cillian, 14 Dec: "they're all
+// 2024, how is that useful", "Vinyl says vinyl twice"): a format other than its name
+// and other than plain digital, a year when the years differ, the tracks, and yours.
+const differ = (pick: (e: Edition) => string | null) => new Set(allEditions.map(pick)).size > 1;
+const formatsDiffer = differ((e) => e.format);
+const yearsDiffer = differ((e) => yearOf(e.date));
+const switchDetail = (e: Edition) => {
+  const label = editionLabel(e).toLowerCase();
+  const said = (part: string | null) => part && !label.includes(part.toLowerCase());
+  return [
+    formatsDiffer && e.format && !/digital/i.test(e.format) && said(e.format) ? e.format : null,
+    yearsDiffer && said(yearOf(e.date)) ? yearOf(e.date) : null,
+    `${e.track_count} ${e.track_count === 1 ? 'track' : 'tracks'}`,
+    !ownTitles && e.id === standardId ? 'standard' : null,
+    e.id === yoursId ? 'yours' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+};
 const editionHref = (e: Edition) =>
   e.id === defaultId ? `${Astro.url.pathname}#tracklist-heading` : `${Astro.url.pathname}?edition=${e.id}#tracklist-heading`;
 
@@ -417,12 +436,12 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
         />
 
         {/* On a phone, under the actions; on a computer, atop the column beside the songs (below). */}
-        <div class="chips-here"><AlbumPills genres={genres} descriptors={descriptors} /></div>
+        <div class="chips-here"><AlbumPills genres={genres} /></div>
       </Fragment>
     </EntityHero>
 
     <section class="tracks" aria-labelledby="tracklist-heading">
-      {/* The heading and the editions on one line, the note and your-edition on the next: the songs come sooner. */}
+      {/* The editions, straight over the songs. Long-press or right-click one for more (QuickActions): edit it, make it yours. */}
       <div class="tracks-head">
       <h2 id="tracklist-heading" class="visually-hidden">Tracklist</h2>
 
@@ -432,12 +451,17 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
             <ul role="list">
               {allEditions.map((edition) => (
                 <li>
-                  <a href={editionHref(edition)} aria-current={edition.id === releaseId ? 'true' : undefined}>
+                  <a
+                    href={editionHref(edition)}
+                    aria-current={edition.id === releaseId ? 'true' : undefined}
+                    data-edition={edition.id}
+                    data-edition-album={album.id}
+                    data-edition-title={edition.title}
+                    data-edition-standard={edition.id === standardId ? '' : undefined}
+                    data-edition-yours={edition.id === yoursId ? '' : undefined}
+                  >
                     <span class="switch-label">{editionLabel(edition)}</span>
-                    <span class="switch-detail">
-                      {ownTitles && `${[edition.format, yearOf(edition.date)].filter(Boolean).join(' · ')} · `}
-                      {edition.track_count} tracks{edition.id === standardId && ' · standard'}{edition.id === yoursId && ' · yours'}
-                    </span>
+                    <span class="switch-detail">{switchDetail(edition)}</span>
                   </a>
                 </li>
               ))}
@@ -446,23 +470,6 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
         )
       }
 
-      {
-        user && allEditions.length > 1 && shown && (shown.id !== defaultId || yoursId) && (
-          <form class="your-edition" method="post" action="/api/write/album/your-edition">
-            <input type="hidden" name="album" value={album.id} />
-            {shown.id === yoursId ? (
-              <>
-                <span class="muted">Your edition: the album opens on it and Play plays it.</span>
-                <button class="link-button" type="submit" name="release" value="">Open on the standard instead</button>
-              </>
-            ) : (
-              <button class="link-button" type="submit" name="release" value={isStandard ? '' : shown.id}>
-                {isStandard ? 'Open on the standard again' : 'Make this your edition'}
-              </button>
-            )}
-          </form>
-        )
-      }
       </div>
 
       {
@@ -493,22 +500,24 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
                           <span class="visually-hidden">Track {track.position}: </span>
                           <a class="track-link" href={`/track/${track.recording_id}`}>{track.title}</a>
                           {discLayout.get(disc)?.scattered && isExtra(track.recording_id) && <span class="tag">Added</span>}
-                          {kinds.has(track.recording_id) && <span class="tag">{kinds.get(track.recording_id) === 'skit' ? 'Skit' : 'Interlude'}</span>}
+                          {kinds.has(track.recording_id) && <span class="kind">{kinds.get(track.recording_id) === 'skit' ? 'skit' : 'interlude'}</span>}
                         </span>
                         {track.credits.map((c) => c.artist_id).join() !== albumArtistKey && (
                           <span class="track-artist">
                             <CreditLine credits={track.credits} />
                           </span>
                         )}
-                        {(plays.has(track.recording_id) || depths.has(track.recording_id)) && (
-                          <span class="plays tabular">
-                            {depths.get(track.recording_id) === 'gut' && <span class="depth">Gut score</span>}
-                            {depths.get(track.recording_id) === 'borrowed' && <span class="depth">Score from another version</span>}
-                            {depths.has(track.recording_id) && plays.has(track.recording_id) && ' · '}
-                            {plays.has(track.recording_id) && `${plays.get(track.recording_id)} ${plays.get(track.recording_id) === 1 ? 'play' : 'plays'}`}
-                          </span>
-                        )}
                       </div>
+                      {/* Your plays: a column of their own, a small play mark and the count. */}
+                      <span class="plays tabular" title={plays.has(track.recording_id) ? `${plays.get(track.recording_id)} ${plays.get(track.recording_id) === 1 ? 'play' : 'plays'}` : undefined}>
+                        {plays.has(track.recording_id) && (
+                          <>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" /></svg>
+                            <span aria-hidden="true">{plays.get(track.recording_id)}</span>
+                            <span class="visually-hidden">{plays.get(track.recording_id)} {plays.get(track.recording_id) === 1 ? 'play' : 'plays'}</span>
+                          </>
+                        )}
+                      </span>
                       <span class="length tabular">
                         {track.length_ms != null && (
                           <>
@@ -518,7 +527,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
                         )}
                       </span>
                       <span class="track-score">
-                        <Score quality={track.quality_score} personal={track.personal_score} size="s" quietWhenEmpty />
+                        <Score quality={track.quality_score} personal={track.personal_score} size="s" quietWhenEmpty depth={(depths.get(track.recording_id) as 'gut' | 'borrowed' | undefined) ?? null} />
                       </span>
                       {/* A skit is not rated, but keeps the column, so its length lines up. */}
                       {user && (kinds.get(track.recording_id) === 'skit' || setApart.recordings.has(track.recording_id)) && (
@@ -555,7 +564,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
 
     <div class="aside">
     {/* The same pills, beside the songs rather than above them: the tracklist starts after the actions. */}
-    <div class="chips-beside"><AlbumPills genres={genres} descriptors={descriptors} /></div>
+    <div class="chips-beside"><AlbumPills genres={genres} /></div>
     {
       byRole.size > 0 && (
         <CreditsPanel
@@ -685,6 +694,8 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
       }
     </section>
 
+    {/* What kind of record, and how it feels: kept for search and playlists, so low down. */}
+    <AlbumPills descriptors={descriptors} />
     </div>
     {/* Lists and awards it is on: after the music and its credits, not in the header (15 Nov). */}
     {
@@ -895,32 +906,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     display: none;
   }
 
-  .your-edition {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--space-2) var(--space-3);
-    margin: 0;
-    color: var(--text-muted);
-    font-size: var(--step--1);
-  }
 
-  /* A button that reads as a link, beside the editions. */
-  .link-button {
-    padding: max(0.25rem, 4px) 0;
-    border: 0;
-    background: none;
-    color: var(--text);
-    font: inherit;
-    font-weight: 600;
-    text-decoration: underline;
-    text-underline-offset: 0.2em;
-    cursor: pointer;
-  }
-
-  .link-button:hover {
-    color: var(--accent);
-  }
 
   .tracklist {
     margin: 0;
@@ -931,7 +917,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
 
   .track {
     display: grid;
-    grid-template-columns: 1.75rem minmax(0, 1fr) auto auto;
+    grid-template-columns: 1.75rem minmax(0, 1fr) auto auto auto;
     /* Number, length and score sit on the title's first line, so a row
        with a featured artist beneath reads the same as one without. */
     align-items: baseline;
@@ -939,13 +925,13 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
        above and below it, one line or two (a featured artist beneath). */
     align-content: center;
     column-gap: var(--space-3);
-    min-height: 3rem;
-    padding-block: var(--space-2);
+    min-height: 3.25rem;
+    padding-block: 0.7rem;
     border-bottom: 1px solid var(--border);
   }
 
   .track:has(.rate) {
-    grid-template-columns: 1.75rem minmax(0, 1fr) auto auto auto;
+    grid-template-columns: 1.75rem minmax(0, 1fr) auto auto auto auto;
   }
 
   .position {
@@ -970,12 +956,6 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
   .length {
     color: var(--text-muted);
     font-size: var(--step--1);
-  }
-
-  /* A score by gut alone, or borrowed: said quietly, in the score's colour family. */
-  .depth {
-    color: var(--accent);
-    font-weight: 600;
   }
 
   .track-score {
@@ -1054,26 +1034,31 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     display: grid;
   }
 
+  /* Plays: a quiet column, the play mark small beside the count. */
   .plays {
+    display: inline-flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    gap: 0.2em;
+    min-width: 2.5rem;
     color: var(--text-subtle);
     font-size: var(--step--1);
   }
 
-  /* Where there is room, plays sit at the right of the title's line, not on a
-     line of their own: most rows one line, so more songs to the screen. */
-  @media (min-width: 48rem) {
-    .track .title {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      column-gap: var(--space-3);
-      align-items: baseline;
-    }
+  .plays svg {
+    width: 0.7em;
+    height: 0.7em;
+    fill: currentColor;
+    opacity: 0.8;
+  }
 
-    .track .title > .plays {
-      grid-column: 2;
-      grid-row: 1;
-      text-align: right;
-    }
+  /* An interlude or skit: said after the title, quietly. */
+  .kind {
+    margin-left: var(--space-2);
+    color: var(--text-subtle);
+    font-size: var(--step--1);
+    font-style: italic;
+    font-weight: 400;
   }
 
   .held {

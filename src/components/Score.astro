@@ -26,9 +26,15 @@ interface Props {
    * rank by how complete their rating is, album-scores.ts).
    */
   completeness?: { rated: number; of: number } | null | undefined;
+  /**
+   * How firm the score is: by gut alone (a dotted underline, as for a
+   * rough figure) or borrowed from another version of the song (italic).
+   * Said in the tooltip and aloud; nothing when rated in full.
+   */
+  depth?: 'gut' | 'borrowed' | null | undefined;
 }
 
-const { quality, personal, size = 'm', quietWhenEmpty = false, ranked = false, completeness = null } = Astro.props;
+const { quality, personal, size = 'm', quietWhenEmpty = false, ranked = false, completeness = null, depth = null } = Astro.props;
 const partial = completeness && completeness.rated < completeness.of ? completeness : null;
 // How far along the line is filled, in percent.
 const filled = partial ? Math.max(4, Math.round((partial.rated / partial.of) * 100)) : 0;
@@ -39,7 +45,7 @@ const level = impact <= 0 ? 0 : impact <= 4 ? 1 : impact <= 7 ? 2 : 3;
 const label =
   rounded == null
     ? 'Not rated'
-    : `Score ${rounded} out of 100${impact > 0 ? `, and an impact of ${impact} out of 10` : ''}${partial ? (partial.rated ? `, from ${partial.rated} of ${partial.of} tracks rated` : `, rated as a whole, none of its ${partial.of} tracks yet`) : ''}`;
+    : `${depth === 'gut' ? 'Gut score' : depth === 'borrowed' ? 'Score from another version' : 'Score'} ${rounded} out of 100${impact > 0 ? `, and an impact of ${impact} out of 10` : ''}${partial ? (partial.rated ? `, from ${partial.rated} of ${partial.of} tracks rated` : `, rated as a whole, none of its ${partial.of} tracks yet`) : ''}`;
 const tone = rounded == null ? null : scoreTone(rounded);
 ---
 
@@ -51,7 +57,12 @@ const tone = rounded == null ? null : scoreTone(rounded);
     </span>
   ) : (
     <span class:list={['score', `score--${size}`, { 'score--ranked': ranked }]}>
-      <span aria-hidden="true" class={`tabular ${tone!.className}`} style={tone!.style}>
+      <span
+        aria-hidden="true"
+        class:list={['tabular', tone!.className, depth && `depth--${depth}`]}
+        style={tone!.style}
+        title={depth === 'gut' ? 'Gut score' : depth === 'borrowed' ? 'Score from another version' : undefined}
+      >
         {rounded}
       </span>
       {level > 0 && (
@@ -73,6 +84,17 @@ const tone = rounded == null ? null : scoreTone(rounded);
 }
 
 <style>
+  /* By gut: underlined in dots, as a rough figure is. Borrowed: leaning, someone else's. */
+  .depth--gut {
+    text-decoration: underline dotted;
+    text-decoration-thickness: 0.09em;
+    text-underline-offset: 0.2em;
+  }
+
+  .depth--borrowed {
+    font-style: italic;
+  }
+
   /* The mark hangs in reserved space to the right, so numbers line up
      with each other whether or not they carry one. */
   .score {

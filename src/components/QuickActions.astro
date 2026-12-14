@@ -12,6 +12,11 @@
  * data-play) and /api/write/player. What a song is (its Spotify id, its
  * album) comes from /api/quick when the sheet opens; the actions that need
  * nothing appear at once.
+ *
+ * An album page's edition tabs (links with data-edition) get an edition's
+ * own sheet: show it, play it, make it yours or go back to the standard,
+ * edit it, copy its link (14 Dec: in place of a "Make this your edition"
+ * button, used too rarely to sit over every tracklist).
  */
 ---
 
@@ -52,9 +57,11 @@
     let opener: HTMLElement | null = null;
     let asked = 0;
 
-    const target = (el: EventTarget | null): { a: HTMLAnchorElement; kind: 'track' | 'album'; id: string } | null => {
+    type Found = { a: HTMLAnchorElement; kind: 'track' | 'album' | 'edition'; id: string };
+    const target = (el: EventTarget | null): Found | null => {
       const a = (el as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
       if (!a || a.closest('[data-quick]')) return null;
+      if (a.dataset.edition && a.dataset.editionAlbum) return { a, kind: 'edition', id: a.dataset.edition };
       const match = /^\/(track|album)\/([0-9a-f-]{8,64})\/?$/i.exec(new URL(a.href, location.href).pathname);
       if (!match || new URL(a.href, location.href).origin !== location.origin) return null;
       return { a, kind: match[1] === 'track' ? 'track' : 'album', id: match[2]! };
@@ -142,13 +149,63 @@
       return actions;
     };
 
-    const open = async (found: { a: HTMLAnchorElement; kind: 'track' | 'album'; id: string }, at: { x: number; y: number } | null) => {
+    /** An edition tab's sheet: everything it needs is on the tab. */
+    const editionActions = (a: HTMLAnchorElement, id: string): Action[] => {
+      const album = a.dataset.editionAlbum!;
+      const yours = a.dataset.editionYours !== undefined;
+      const standard = a.dataset.editionStandard !== undefined;
+      const anyYours = Boolean(document.querySelector('[data-edition-yours]'));
+      const setYours = (release: string) => async () => {
+        const form = new FormData();
+        form.set('album', album);
+        form.set('release', release);
+        const res = await fetch('/api/write/album/your-edition', { method: 'POST', body: form }).catch(() => null);
+        if (!res?.ok) {
+          status.textContent = 'That did not save. Try again.';
+          return;
+        }
+        location.assign(`/album/${album}#tracklist-heading`);
+      };
+      const play = `/play?edition=${id}`;
+      const actions: Action[] = [
+        { label: 'Show this edition', icon: 'open', href: a.href },
+        {
+          label: 'Play this edition',
+          icon: 'play',
+          run: () => {
+            dialog.close();
+            void startLocal(new URL(play, location.href).searchParams).then((ok) => !ok && location.assign(play));
+          },
+        },
+      ];
+      // Yours: the album page opens on it and Play plays it. The standard is yours when none is set.
+      if (yours) actions.push({ label: 'Open on the standard again', icon: 'album', run: setYours('') });
+      else if (!standard) actions.push({ label: 'Make it your edition', icon: 'rate', run: setYours(id) });
+      else if (anyYours) actions.push({ label: 'Make it your edition again', icon: 'rate', run: setYours('') });
+      actions.push({ label: 'Edit this edition', icon: 'edit', href: `/edit/album/${album}#edition-${id}` });
+      actions.push({
+        label: 'Copy link',
+        icon: 'link',
+        run: async () => {
+          try {
+            await navigator.clipboard.writeText(a.href.replace(/#.*$/, ''));
+            status.textContent = 'Link copied.';
+          } catch {
+            status.textContent = 'Could not copy here.';
+          }
+        },
+      });
+      return actions;
+    };
+
+    const open = async (found: Found, at: { x: number; y: number } | null) => {
       const ask = ++asked;
       opener = found.a;
-      kindLine.textContent = found.kind === 'track' ? 'Song' : 'Album';
-      title.textContent = found.a.textContent?.trim() || (found.kind === 'track' ? 'This song' : 'This album');
+      kindLine.textContent = found.kind === 'track' ? 'Song' : found.kind === 'edition' ? 'Edition' : 'Album';
+      title.textContent =
+        (found.kind === 'edition' ? found.a.dataset.editionTitle : found.a.textContent?.trim()) || (found.kind === 'track' ? 'This song' : 'This album');
       status.textContent = '';
-      render(actionsFor(found.kind, found.id, null));
+      render(found.kind === 'edition' ? editionActions(found.a, found.id) : actionsFor(found.kind, found.id, null));
       // Beside the pointer on a wide screen; a sheet from the bottom on a phone (CSS).
       if (at && matchMedia('(min-width: 48rem)').matches) {
         dialog.style.setProperty('--x', `${Math.min(at.x, innerWidth - 300)}px`);
@@ -157,6 +214,7 @@
       } else delete dialog.dataset.at;
       if (!dialog.open) dialog.showModal();
       navigator.vibrate?.(10);
+      if (found.kind === 'edition') return;
       const res = await fetch(`/api/quick?${new URLSearchParams({ kind: found.kind, id: found.id })}`).catch(() => null);
       if (ask !== asked || !res?.ok) return;
       const info = (await res.json()) as Info;

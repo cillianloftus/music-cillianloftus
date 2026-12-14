@@ -339,8 +339,9 @@ import { isStandInKey } from '../../../lib/stand-in-art';
       <h2 id="editions-heading">{allEditions.length === 1 ? 'The edition' : `Editions (${allEditions.length})`}</h2>
       <ul role="list" class="editions">
         {allEditions.map((e) => (
-          <li>
-            <details>
+          <li id={`edition-${e.id}`}>
+            {/* Opened when linked to (an edition tab's "Edit this edition", QuickActions). */}
+            <details data-edition-details>
               <summary>
                 <span class="ed-title">{e.title}</span>
                 <span class="muted small">
@@ -543,6 +544,18 @@ import { isStandInKey } from '../../../lib/stand-in-art';
     <datalist id="artist-list" data-artist-names></datalist>
     <script>
       import '../../../lib/client/artist-names';
+    </script>
+    <script>
+      // #edition-<id>: that edition's form open and in view (its section unfolds itself, CollapsibleSections).
+      const openLinked = () => {
+        const li = location.hash.startsWith('#edition-') ? document.getElementById(location.hash.slice(1)) : null;
+        const details = li?.querySelector<HTMLDetailsElement>('[data-edition-details]');
+        if (!details) return;
+        details.open = true;
+        li!.scrollIntoView({ block: 'start' });
+      };
+      openLinked();
+      addEventListener('hashchange', openLinked);
     </script>
   </div>
 </Base>
