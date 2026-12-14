@@ -1,6 +1,7 @@
 ---
 /**
- * The top of the front page, as one board of tiles scrolling sideways: the
+ * The top of the front page, as one board of tiles (sideways on a phone,
+ * the whole board at once wider): the
  * album up front (lately loved, or the best there is), songs rated this
  * week (and the fortnight's days as bars), time listened against the week
  * before, the song, artist and album on repeat, the best new rating, what
@@ -18,7 +19,7 @@ import { yearOf } from '../lib/dates';
 import { formatRelative, scoreTone, typeLabel } from '../lib/format';
 import type { ReleaseGroupSummary } from '../lib/catalogue';
 import type { RatingPulse } from '../lib/home-pulse';
-import { closeUpColumns, type TileAsk } from '../lib/tile-layout';
+import { closeUpColumns, evenRows, type TileAsk } from '../lib/tile-layout';
 import { hueOf } from '../lib/art/playlist';
 
 export interface Listening {
@@ -110,11 +111,15 @@ if (late !== null) add('late');
 add('library');
 add('ratings');
 const asks: TileAsk[] = tiles.map((t) => ({ w: t.w, h: t.kind === 'album' ? 2 : 1 }));
+// A phone: columns of four rows, scrolling sideways. Wider: rows of four
+// or five columns, nothing to scroll, singles near the end widened so the
+// rows come out even (evenRows).
 const sm = closeUpColumns(asks, 4);
-const lg = closeUpColumns(asks, 2);
+const md = evenRows(asks, 4);
+const lg = evenRows(asks, 5);
 const place = (kind: Kind) => {
   const i = tiles.findIndex((t) => t.kind === kind);
-  return `--w: ${asks[i]!.w}; --h: ${sm[i]}; --hl: ${lg[i]}`;
+  return `--w: ${asks[i]!.w}; --h: ${sm[i]}; --wm: ${md[i]}; --wl: ${lg[i]}; --hw: ${asks[i]!.h}`;
 };
 ---
 
@@ -321,8 +326,8 @@ const place = (kind: Kind) => {
 </section>
 
 <style>
-  /* A board of tiles filled column by column, scrolling sideways: four rows
-     on a phone, two wide, with the next column peeking in at the edge. */
+  /* On a phone, a board of tiles filled column by column, scrolling
+     sideways: four rows, two wide, the next column peeking in at the edge. */
   .pulse {
     --row: 10rem;
     --gap: var(--space-3);
@@ -353,22 +358,36 @@ const place = (kind: Kind) => {
     scroll-snap-align: start;
   }
 
+  /* Wider screens: the whole board at once, in rows across the page's
+     width (four columns, then five), nothing to scroll. */
   @media (min-width: 40rem) {
     .pulse {
-      grid-auto-columns: calc((100% - 3 * var(--gap)) / 3.4);
+      --row: 10.5rem;
+      --gap: var(--space-4);
+      grid-template-rows: none;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-auto-rows: var(--row);
+      grid-auto-flow: row dense;
+      margin: 0;
+      padding: 0;
+      overflow: visible;
+      scroll-snap-type: none;
+    }
+
+    .pulse > .tile {
+      grid-column: span var(--wm, 1);
+      grid-row: span var(--hw, 1);
     }
   }
 
   @media (min-width: 64rem) {
     .pulse {
-      --row: 10.5rem;
-      --gap: var(--space-4);
-      grid-template-rows: repeat(2, var(--row));
-      grid-auto-columns: calc((100% - 4 * var(--gap)) / 4.4);
+      --row: 11.5rem;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
     }
 
     .pulse > .tile {
-      grid-row: span var(--hl, 1);
+      grid-column: span var(--wl, 1);
     }
   }
 
@@ -540,8 +559,15 @@ const place = (kind: Kind) => {
     text-transform: uppercase;
   }
 
+  /* Sized by the tile, not the window, so "34h 45" stays on one line in a
+     narrow column. */
+  .tile {
+    container-type: inline-size;
+  }
+
   .big {
-    font-size: clamp(2.1rem, 1.6rem + 2vw, 2.9rem);
+    font-size: clamp(1.9rem, 24cqi, 3.2rem);
+    white-space: nowrap;
     font-weight: 850;
     letter-spacing: -0.04em;
     line-height: 1;

@@ -465,6 +465,45 @@ export interface CataloguedFile {
   loudness_lufs: number | null;
 }
 
+export interface DownloadFile {
+  id: string;
+  path: string;
+  bytes: number;
+  title: string;
+  /** The album's own artists (not the song's features), else the song's. */
+  album_artist: string | null;
+  album_id: string | null;
+  album_title: string | null;
+  /** Disc × 1000 + position on the edition you listen to, else the standard one. */
+  place: number | null;
+}
+
+/**
+ * Every uploaded file, with what a music folder is sorted by: the album's
+ * artist, the album, and where the song sits on it (for "01 Title.flac").
+ */
+export async function downloadList(): Promise<DownloadFile[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT f.id, f.path, f.audio_bytes AS bytes, r.title, g.id AS album_id, g.title AS album_title,
+            coalesce(
+              (SELECT group_concat(n, ' & ') FROM (SELECT coalesce(c.credited_as, a.name) AS n FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+               WHERE c.entity_type = 'release_group' AND c.entity_id = g.id AND c.role = 'primary' ORDER BY c.position)),
+              (SELECT group_concat(n, ' & ') FROM (SELECT coalesce(c.credited_as, a.name) AS n FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+               WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role = 'primary' ORDER BY c.position))
+            ) AS album_artist,
+            (SELECT t.disc * 1000 + t.position FROM track t JOIN release x ON x.id = t.release_id
+             WHERE t.recording_id = r.id AND x.release_group_id = g.id
+             ORDER BY x.id = g.listen_release_id DESC, x.id = g.preferred_release_id DESC, x.created_at LIMIT 1) AS place
+     FROM file f
+     JOIN recording r ON r.id = f.recording_id
+     LEFT JOIN v_recording_album ra ON ra.recording_id = r.id
+     LEFT JOIN release_group g ON g.id = ra.release_group_id
+     WHERE f.audio_key IS NOT NULL
+     ORDER BY f.path`,
+  ).all<DownloadFile>();
+  return results;
+}
+
 /** Every catalogued file, by path, with what it is a recording of. */
 export async function catalogue(): Promise<CataloguedFile[]> {
   const { results } = await env.DB.prepare(

@@ -55,7 +55,10 @@ function redirect(type: string, goneId: string, keepId: string, row: Record<stri
   ).bind(type, goneId, keepId, JSON.stringify(row));
 }
 
-const FILLABLE = ['mbid', 'spotify_id', 'wikidata_id', 'disambiguation', 'kind', 'area', 'enriched_at'] as const;
+const FILLABLE = [
+  'mbid', 'spotify_id', 'discogs_id', 'wikidata_id', 'disambiguation', 'kind', 'area', 'enriched_at',
+  'bio', 'bio_url', 'occupations', 'instruments',
+] as const;
 
 /**
  * keepName: the songs credited to the merged artist go on showing its name
@@ -100,7 +103,7 @@ export async function mergeArtists(keepId: string, goneId: string, { keepName }:
 
   await db.batch([
     // Unique ids first leave the old row, so the kept row can take them.
-    db.prepare(`UPDATE artist SET mbid = NULL, spotify_id = NULL WHERE id = ?`).bind(goneId),
+    db.prepare(`UPDATE artist SET mbid = NULL, spotify_id = NULL, discogs_id = NULL WHERE id = ?`).bind(goneId),
     ...fills.map((c) => db.prepare(`UPDATE artist SET ${c} = ? WHERE id = ?`).bind(gone[c], keepId)),
     ...dateFills.map((p) =>
       db.prepare(`UPDATE artist SET ${p}_date = ?, ${p}_precision = ? WHERE id = ?`).bind(gone[`${p}_date`], gone[`${p}_precision`], keepId),
@@ -113,6 +116,11 @@ export async function mergeArtists(keepId: string, goneId: string, { keepName }:
     ...move('artist_alias', 'artist_id'),
     ...move('artist_image', 'artist_id'),
     ...move('artist_url', 'artist_id'),
+    // These would otherwise go with the row (ON DELETE CASCADE).
+    ...move('artist_fact', 'artist_id'),
+    ...move('artist_apart', 'artist_id'),
+    ...move('artist_release_check', 'artist_id'),
+    db.prepare(`UPDATE new_release SET artist_id = ?1 WHERE artist_id = ?2`).bind(keepId, goneId),
     db.prepare(`UPDATE OR IGNORE artist_link SET artist_id = ?1 WHERE artist_id = ?2`).bind(keepId, goneId),
     db.prepare(`UPDATE OR IGNORE artist_link SET other_id = ?1 WHERE other_id = ?2`).bind(keepId, goneId),
     db.prepare(`DELETE FROM artist_link WHERE artist_id = ?1 OR other_id = ?1 OR artist_id = other_id`).bind(goneId),
@@ -189,6 +197,17 @@ export async function mergeAlbums(keepId: string, goneId: string): Promise<void>
   ];
   const fill = (column: string) =>
     db.prepare(`UPDATE release_group SET ${column} = ?2 WHERE id = ?1 AND ${column} IS NULL AND ?2 IS NOT NULL`).bind(keepId, gone[column] ?? null);
+  const moveColumn = (table: string) => [
+    db.prepare(`UPDATE OR IGNORE ${table} SET release_group_id = ?1 WHERE release_group_id = ?2`).bind(keepId, goneId),
+    db.prepare(`DELETE FROM ${table} WHERE release_group_id = ?`).bind(goneId),
+  ];
+  // Hand edits to its title and date were about its own name: kept in the
+  // snapshot, not laid over the kept album's. Any other edit moves across
+  // where the kept album has none of its own.
+  const OWN_NAME = ['title', 'first_release_date', 'date_precision'];
+  const overrides = (
+    await db.prepare(`SELECT * FROM field_override WHERE entity_type = 'release_group' AND entity_id = ?`).bind(goneId).all<Record<string, unknown>>()
+  ).results;
 
   await db.batch([
     db.prepare(`UPDATE release_group SET preferred_release_id = NULL WHERE id = ?`).bind(goneId),
@@ -202,17 +221,37 @@ export async function mergeAlbums(keepId: string, goneId: string): Promise<void>
        WHERE id = ?1 AND first_release_date IS NULL AND ?2 IS NOT NULL`,
     ).bind(keepId, gone.first_release_date ?? null, gone.date_precision ?? 'unknown'),
     db.prepare(`UPDATE release_group SET official = 1 WHERE id = ?1 AND ?2 = 1`).bind(keepId, gone.official ?? null),
+    db.prepare(`UPDATE release_group SET keep_unofficial = 1 WHERE id = ?1 AND ?2 = 1`).bind(keepId, gone.keep_unofficial ?? 0),
+    fill('genius_url'),
+    fill('availability'),
+    // The edition you listen to came across with the rest.
+    fill('listen_release_id'),
+    db.prepare(
+      `UPDATE release_group SET mb_rating = ?2, mb_rating_votes = ?3 WHERE id = ?1 AND mb_rating IS NULL AND ?2 IS NOT NULL`,
+    ).bind(keepId, gone.mb_rating ?? null, gone.mb_rating_votes ?? null),
     // Both rating histories become one; the latest still counts.
     db.prepare(`UPDATE rating SET entity_id = ?1 WHERE entity_type = 'release_group' AND entity_id = ?2`).bind(keepId, goneId),
     ...moveEntity('artist_credit'),
     ...moveEntity('genre_tag'),
-    // Its hand edits were about its own title and date, not the kept album's.
+    ...moveEntity('queue_skip'),
+    db.prepare(
+      `UPDATE OR IGNORE field_override SET entity_id = ?1
+       WHERE entity_type = 'release_group' AND entity_id = ?2 AND field NOT IN (${OWN_NAME.map(() => '?').join(', ')})`,
+    ).bind(keepId, goneId, ...OWN_NAME),
     db.prepare(`DELETE FROM field_override WHERE entity_type = 'release_group' AND entity_id = ?`).bind(goneId),
-    db.prepare(`DELETE FROM queue_skip WHERE entity_type = 'release_group' AND entity_id = ?`).bind(goneId),
+    // These would otherwise go with the row (ON DELETE CASCADE).
+    ...moveColumn('release_group_series'),
+    ...moveColumn('album_descriptor'),
+    ...moveColumn('album_descriptor_removed'),
+    ...moveColumn('album_descriptor_check'),
+    ...moveColumn('album_holiday'),
+    ...moveColumn('album_demo'),
+    ...moveColumn('spotify_link_miss'),
+    ...moveColumn('spotify_explicit_check'),
     db.prepare(`DELETE FROM queue_handoff WHERE entity_type = 'release_group' AND entity_id = ?`).bind(goneId),
     db.prepare(`DELETE FROM lookup_log WHERE entity_id = ?`).bind(goneId),
     db.prepare(`UPDATE entity_redirect SET new_id = ?1 WHERE entity_type = 'release_group' AND new_id = ?2`).bind(keepId, goneId),
-    redirect('release_group', goneId, keepId, gone),
+    redirect('release_group', goneId, keepId, overrides.length ? { ...gone, field_overrides: overrides } : gone),
     closeAnomaliesOf('release_group', goneId),
     db.prepare(`DELETE FROM confirmed_distinct WHERE entity_type = 'release_group' AND (id_a = ?1 OR id_b = ?1)`).bind(goneId),
     dropFromSearch('release_group', goneId, gone.title),
@@ -330,11 +369,22 @@ export async function foldEdition(keptId: string, goingId: string): Promise<void
   await db.batch([
     ...moves,
     db.prepare(`UPDATE release_group SET preferred_release_id = ?1 WHERE preferred_release_id = ?2`).bind(keptId, goingId),
+    // Deleting it would otherwise forget it as the edition you listen to (ON DELETE SET NULL).
+    db.prepare(`UPDATE release_group SET listen_release_id = ?1 WHERE listen_release_id = ?2`).bind(keptId, goingId),
     db.prepare(`UPDATE release SET mbid = NULL, spotify_id = NULL WHERE id = ?`).bind(goingId),
-    ...['mbid', 'spotify_id', 'art_key', 'barcode', 'label', 'country', 'format', 'note'].map(fill),
+    ...['mbid', 'spotify_id', 'art_key', 'barcode', 'label', 'country', 'format', 'note', 'packaging'].map(fill),
+    db.prepare(`UPDATE release SET date = ?2, date_precision = ?3 WHERE id = ?1 AND date IS NULL AND ?2 IS NOT NULL`).bind(
+      keptId,
+      row?.date ?? null,
+      row?.date_precision ?? 'unknown',
+    ),
     db.prepare(`UPDATE holding SET release_id = ?1 WHERE release_id = ?2`).bind(keptId, goingId),
+    // Back covers, booklets and labels would otherwise go with the row (ON DELETE CASCADE).
+    db.prepare(`UPDATE OR IGNORE release_image SET release_id = ?1 WHERE release_id = ?2`).bind(keptId, goingId),
+    db.prepare(`UPDATE OR IGNORE release_label SET release_id = ?1 WHERE release_id = ?2`).bind(keptId, goingId),
     db.prepare(`UPDATE OR IGNORE artist_credit SET entity_id = ?1 WHERE entity_type = 'release' AND entity_id = ?2`).bind(keptId, goingId),
     db.prepare(`DELETE FROM artist_credit WHERE entity_type = 'release' AND entity_id = ?`).bind(goingId),
+    db.prepare(`UPDATE OR IGNORE field_override SET entity_id = ?1 WHERE entity_type = 'release' AND entity_id = ?2`).bind(keptId, goingId),
     db.prepare(`DELETE FROM field_override WHERE entity_type = 'release' AND entity_id = ?`).bind(goingId),
     db.prepare(`DELETE FROM lookup_log WHERE entity_id = ?`).bind(goingId),
     db.prepare(`UPDATE entity_redirect SET new_id = ?1 WHERE entity_type = 'release' AND new_id = ?2`).bind(keptId, goingId),
@@ -407,6 +457,10 @@ export async function mergeRecordings(keepId: string, goneId: string): Promise<v
     fill('length_ms'),
     fill('genius_url'),
     fill('work_id'),
+    ...['bpm', 'loudness', 'explicit', 'deezer_id', 'deezer_rank', 'listen_count', 'listener_count', 'is_cover', 'is_live', 'is_instrumental'].map(fill),
+    db.prepare(
+      `UPDATE recording SET mb_rating = ?2, mb_rating_votes = ?3 WHERE id = ?1 AND mb_rating IS NULL AND ?2 IS NOT NULL`,
+    ).bind(keepId, gone.mb_rating ?? null, gone.mb_rating_votes ?? null),
     db.prepare(
       `UPDATE recording SET first_release_date = ?2, date_precision = ?3
        WHERE id = ?1 AND first_release_date IS NULL AND ?2 IS NOT NULL`,
@@ -424,7 +478,8 @@ export async function mergeRecordings(keepId: string, goneId: string): Promise<v
     ...moveEntity('artist_credit'),
     ...moveEntity('genre_tag'),
     ...moveEntity('field_override'),
-    db.prepare(`DELETE FROM queue_skip WHERE entity_type = 'recording' AND entity_id = ?`).bind(goneId),
+    ...moveEntity('queue_skip'),
+    ...moveColumn('gut_conversion'),
     // Borrowed scores to or from it: worked out again on the next rebuild (inherited.ts).
     db.prepare(`DELETE FROM inherited_score WHERE recording_id = ?1 OR from_recording_id = ?1`).bind(goneId),
     db.prepare(`DELETE FROM queue_handoff WHERE entity_type = 'recording' AND entity_id = ?`).bind(goneId),

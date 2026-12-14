@@ -1,28 +1,46 @@
 ---
 /**
- * Every uploaded file onto this device at once: the browser's own downloads
- * take them one after another, each under the name it had on disk
- * (/audio/[id]?download). This device remembers what it has had (local
- * storage), so later only the new ones need fetching. One file at a time
- * from R2, never a zip: a Worker cannot afford to pack gigabytes.
+ * Every uploaded file onto this device at once. Where the browser can write
+ * to a folder (File System Access: Chrome on Android and desktop), you pick
+ * one, Music, once, and each file goes in as Artist / Album / 01 Title.flac,
+ * those already there skipped. Elsewhere the browser's own downloads take
+ * them one after another under their names on disk. One file at a time
+ * from R2 (/audio/[id]?download), never a zip: a Worker cannot afford to
+ * pack gigabytes.
  */
 import Base from '../../../layouts/Base.astro';
 import PageHeader from '../../../components/PageHeader.astro';
 import BackLink from '../../../components/BackLink.astro';
 import EmptyState from '../../../components/EmptyState.astro';
-import { catalogue } from '../../../lib/import/files';
+import { downloadList } from '../../../lib/import/files';
 
-const files = (await catalogue()).filter((f) => f.audio_bytes != null);
+const files = await downloadList();
 const nameOf = (path: string) => path.split(/[\\/]/).pop() || 'audio';
-const byAlbum = new Map<string, { key: string; title: string; artist: string | null; files: { id: string; name: string; bytes: number }[] }>();
+// Safe on every phone and computer: no path characters, no trailing dots.
+const safe = (s: string) =>
+  s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 120) || 'Unknown';
+const byAlbum = new Map<
+  string,
+  { key: string; title: string; artist: string | null; files: { id: string; name: string; file: string; dir: string[]; bytes: number }[] }
+>();
 for (const f of files) {
   const key = f.album_id ?? 'none';
-  const entry = byAlbum.get(key) ?? { key, title: f.album_title ?? 'Not on an album', artist: f.artist, files: [] };
-  entry.files.push({ id: f.id, name: nameOf(f.path), bytes: f.audio_bytes! });
+  const entry = byAlbum.get(key) ?? { key, title: f.album_title ?? 'Not on an album', artist: f.album_artist, files: [] };
+  const original = nameOf(f.path);
+  const ext = /\.[a-z0-9]{2,5}$/i.exec(original)?.[0].toLowerCase() ?? '';
+  const place = f.place == null ? null : { disc: Math.floor(f.place / 1000), n: f.place % 1000 };
+  entry.files.push({
+    id: f.id,
+    name: original,
+    // 01 Title.flac, or 2-01 Title.flac from a second disc.
+    file: place ? safe(`${place.disc > 1 ? `${place.disc}-` : ''}${String(place.n).padStart(2, '0')} ${f.title}`) + ext : safe(original.replace(/\.[^.]+$/, '')) + ext,
+    dir: [safe(f.album_artist ?? 'Unknown artist'), safe(f.album_title ?? 'Other songs')],
+    bytes: f.bytes,
+  });
   byAlbum.set(key, entry);
 }
 const albums = [...byAlbum.values()].sort((a, b) => (a.artist ?? '').localeCompare(b.artist ?? '') || a.title.localeCompare(b.title));
-const total = files.reduce((n, f) => n + f.audio_bytes!, 0);
+const total = files.reduce((n, f) => n + f.bytes, 0);
 const size = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`);
 const all = albums.flatMap((a) => a.files);
 ---
@@ -39,12 +57,19 @@ const all = albums.flatMap((a) => a.files);
         <>
           <section class="card" aria-label="Download" data-downloads>
             <p class="lead">
-              <strong class="tabular">{all.length.toLocaleString('en-GB')} files</strong>, {size(total)}. Each saves to this device’s downloads under
-              its own name.
+              <strong class="tabular">{all.length.toLocaleString('en-GB')} files</strong>, {size(total)}.{' '}
+              <span data-mode="folder" hidden>
+                They go into a folder you choose, such as Music, sorted as <em>Artist / Album / 01 Title</em>. Any already there are skipped.
+              </span>
+              <span data-mode="downloads">This browser can only save them to Downloads, each under its own name.</span>
+            </p>
+            <p class="folder small" data-folder hidden>
+              Saving into <strong data-folder-name></strong>
+              <button type="button" class="link" data-choose>Change folder</button>
             </p>
             <div class="actions">
               <button type="button" class="button button--primary" data-run="all">
-                Download all
+                <span data-mode="folder" hidden>Save all to a folder</span><span data-mode="downloads">Download all</span>
               </button>
               <button type="button" class="button" data-run="new" hidden>
                 Only the new ones <span class="tabular" data-new-count></span>
@@ -55,7 +80,10 @@ const all = albums.flatMap((a) => a.files);
               <span class="bar" aria-hidden="true"><span data-bar></span></span>
               <button type="button" class="button small" data-stop>Stop</button>
             </div>
-            <p class="muted small">
+            <p class="muted small" data-mode="folder" hidden>
+              Your phone asks once to let this site use the folder: allow it. Keep this page open until it says done.
+            </p>
+            <p class="muted small" data-mode="downloads">
               Your browser may ask once to allow several downloads: allow it. Keep this page open until the last one has started;
               the downloads themselves carry on without it.
             </p>
@@ -79,13 +107,13 @@ const all = albums.flatMap((a) => a.files);
                     </p>
                   </div>
                   <button type="button" class="button small" data-run={`album:${a.key}`} aria-label={`Download ${a.title}`}>
-                    Download
+                    <span data-mode="folder" hidden>Save</span><span data-mode="downloads">Download</span>
                   </button>
                 </li>
               ))}
             </ul>
           </section>
-          <script type="application/json" id="download-files" set:html={JSON.stringify(albums.map((a) => ({ key: a.key, files: a.files.map(({ id, name }) => ({ id, name })) })))} />
+          <script type="application/json" id="download-files" set:html={JSON.stringify(albums.map((a) => ({ key: a.key, files: a.files }))).replace(/</g, '\\u003c')} />
         </>
       )
     }
@@ -93,7 +121,11 @@ const all = albums.flatMap((a) => a.files);
 </Base>
 
 <script>
-  type File = { id: string; name: string };
+  type File = { id: string; name: string; file: string; dir: string[]; bytes: number };
+  type Dir = FileSystemDirectoryHandle & {
+    queryPermission(o: { mode: 'readwrite' }): Promise<PermissionState>;
+    requestPermission(o: { mode: 'readwrite' }): Promise<PermissionState>;
+  };
   const data = document.getElementById('download-files');
   const root = document.querySelector<HTMLElement>('[data-downloads]');
   if (data && root) {
@@ -109,12 +141,66 @@ const all = albums.flatMap((a) => a.files);
     const status = root.querySelector<HTMLElement>('[data-status]')!;
     const bar = root.querySelector<HTMLElement>('[data-bar]')!;
     const newButton = root.querySelector<HTMLButtonElement>('[data-run="new"]')!;
-    const buttons = () => document.querySelectorAll<HTMLButtonElement>('[data-run]');
+    const folderLine = root.querySelector<HTMLElement>('[data-folder]')!;
+    const buttons = () => document.querySelectorAll<HTMLButtonElement>('[data-run], [data-choose]');
+
+    // Writing into a chosen folder, where the browser allows it.
+    const canFolder = 'showDirectoryPicker' in window;
+    for (const el of document.querySelectorAll<HTMLElement>('[data-mode]')) el.hidden = el.dataset.mode !== (canFolder ? 'folder' : 'downloads');
+
+    // The folder chosen is kept on this device (IndexedDB holds the handle).
+    const store = (mode: IDBTransactionMode) =>
+      new Promise<IDBObjectStore>((resolve, reject) => {
+        const open = indexedDB.open('download-folder', 1);
+        open.onupgradeneeded = () => open.result.createObjectStore('handles');
+        open.onsuccess = () => resolve(open.result.transaction('handles', mode).objectStore('handles'));
+        open.onerror = () => reject(open.error);
+      });
+    const saved = async (): Promise<Dir | null> => {
+      try {
+        const s = await store('readonly');
+        return await new Promise((resolve) => {
+          const get = s.get('music');
+          get.onsuccess = () => resolve((get.result as Dir) ?? null);
+          get.onerror = () => resolve(null);
+        });
+      } catch {
+        return null;
+      }
+    };
+    let folder: Dir | null = null;
+    const showFolder = () => {
+      folderLine.hidden = !folder;
+      if (folder) root.querySelector('[data-folder-name]')!.textContent = folder.name || 'the folder chosen';
+    };
+    const choose = async (): Promise<Dir | null> => {
+      try {
+        const picked = (await (window as unknown as { showDirectoryPicker(o: object): Promise<Dir> }).showDirectoryPicker({
+          id: 'music',
+          mode: 'readwrite',
+          startIn: 'music',
+        })) as Dir;
+        folder = picked;
+        (await store('readwrite')).put(picked, 'music');
+        showFolder();
+        return picked;
+      } catch {
+        return null; // Cancelled.
+      }
+    };
+    /** The folder, with leave to write in it: asked for on a tap, as browsers require. */
+    const ready = async (): Promise<Dir | null> => {
+      if (folder && ((await folder.queryPermission({ mode: 'readwrite' })) === 'granted' || (await folder.requestPermission({ mode: 'readwrite' })) === 'granted')) {
+        return folder;
+      }
+      return choose();
+    };
+    if (canFolder) saved().then((f) => ((folder = f), showFolder()));
 
     // What this device already has: the "new ones" button and each album's mark.
     const show = () => {
       const fresh = every.filter((f) => !had.has(f.id)).length;
-      newButton.hidden = had.size === 0 || fresh === 0 || fresh === every.length;
+      newButton.hidden = canFolder || had.size === 0 || fresh === 0 || fresh === every.length;
       root.querySelector('[data-new-count]')!.textContent = `(${fresh})`;
       for (const a of albums) {
         const li = document.querySelector<HTMLElement>(`[data-album="${CSS.escape(a.key)}"]`);
@@ -125,16 +211,82 @@ const all = albums.flatMap((a) => a.files);
     show();
 
     let running = false;
-    let stopped = false;
-    root.querySelector('[data-stop]')!.addEventListener('click', () => (stopped = true));
+    let stop: AbortController | null = null;
+    root.querySelector('[data-stop]')!.addEventListener('click', () => stop?.abort());
+    const size = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`);
 
-    const run = async (list: File[]) => {
-      if (running || list.length === 0) return;
+    const begin = () => {
       running = true;
-      stopped = false;
+      stop = new AbortController();
       for (const b of buttons()) b.disabled = true;
       progress.hidden = false;
-      for (let i = 0; i < list.length && !stopped; i++) {
+      status.textContent = 'Starting…';
+      bar.style.width = '0';
+      return stop.signal;
+    };
+    const end = (message: string) => {
+      status.textContent = message;
+      running = false;
+      for (const b of buttons()) b.disabled = false;
+      show();
+    };
+
+    /** Each file into Artist / Album / 01 Title, skipping any already there whole. */
+    const toFolder = async (list: File[]) => {
+      if (running || list.length === 0) return;
+      const dir = await ready();
+      if (!dir) return;
+      const signal = begin();
+      const bytes = list.reduce((n, f) => n + f.bytes, 0);
+      let done = 0;
+      let saved = 0;
+      let skipped = 0;
+      let failed = 0;
+      for (let i = 0; i < list.length && !signal.aborted; i++) {
+        const f = list[i]!;
+        status.textContent = `${i + 1} of ${list.length}: ${f.dir.join(' / ')} / ${f.file}`;
+        try {
+          let parent: FileSystemDirectoryHandle = dir;
+          for (const part of f.dir) parent = await parent.getDirectoryHandle(part, { create: true });
+          const there = await parent
+            .getFileHandle(f.file)
+            .then((h) => h.getFile())
+            .catch(() => null);
+          if (there && there.size === f.bytes) {
+            skipped++;
+          } else {
+            const response = await fetch(`/audio/${encodeURIComponent(f.id)}?download`, { signal });
+            if (!response.ok || !response.body) throw new Error(String(response.status));
+            const writable = await (await parent.getFileHandle(f.file, { create: true })).createWritable();
+            let got = 0;
+            const count = new TransformStream<Uint8Array, Uint8Array>({
+              transform(chunk, out) {
+                got += chunk.byteLength;
+                bar.style.width = `${((done + got) / bytes) * 100}%`;
+                out.enqueue(chunk);
+              },
+            });
+            // A stopped or broken copy is thrown away, never left half written.
+            await response.body.pipeThrough(count).pipeTo(writable, { signal });
+            saved++;
+          }
+          remember(f.id);
+        } catch {
+          if (signal.aborted) break;
+          failed++;
+        }
+        done += f.bytes;
+        bar.style.width = `${(done / bytes) * 100}%`;
+      }
+      const parts = [`${saved} saved`, skipped && `${skipped} already there`, failed && `${failed} failed (try again)`].filter(Boolean).join(', ');
+      end(signal.aborted ? `Stopped. ${parts}.` : `Done: ${parts}${dir.name ? `, in ${dir.name}` : ''}.`);
+    };
+
+    /** The browser's own downloads, one after another. */
+    const toDownloads = async (list: File[]) => {
+      if (running || list.length === 0) return;
+      const signal = begin();
+      for (let i = 0; i < list.length && !signal.aborted; i++) {
         const f = list[i]!;
         const a = document.createElement('a');
         a.href = `/audio/${encodeURIComponent(f.id)}?download`;
@@ -148,14 +300,17 @@ const all = albums.flatMap((a) => a.files);
         // A pause between each: browsers drop downloads asked for all at once.
         await new Promise((r) => setTimeout(r, 1200));
       }
-      status.textContent = stopped ? 'Stopped. The ones started carry on.' : `All ${list.length} started. They finish in your downloads.`;
-      running = false;
-      for (const b of buttons()) b.disabled = false;
-      show();
+      end(signal.aborted ? 'Stopped. The ones started carry on.' : `All ${list.length} started (${size(list.reduce((n, f) => n + f.bytes, 0))}). They finish in your downloads.`);
     };
+    const run = canFolder ? toFolder : toDownloads;
 
     document.addEventListener('click', (event) => {
-      const button = (event.target as Element).closest<HTMLButtonElement>('[data-run]');
+      const target = event.target as Element;
+      if (target.closest('[data-choose]')) {
+        choose();
+        return;
+      }
+      const button = target.closest<HTMLButtonElement>('[data-run]');
       if (!button) return;
       const what = button.dataset.run!;
       if (what === 'all') run(every);
@@ -190,6 +345,27 @@ const all = albums.flatMap((a) => a.files);
     gap: var(--space-2);
   }
 
+  .folder {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-2);
+    margin: 0;
+  }
+
+  .link {
+    padding: max(0.25rem, 4px) 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-weight: 650;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  [data-mode][hidden],
+  .folder[hidden],
   .actions [hidden],
   .progress[hidden],
   .have[hidden] {

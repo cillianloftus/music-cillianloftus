@@ -343,6 +343,29 @@ const next = theme === 'dark' ? 'light' : 'dark';
     color: var(--text);
   }
 
+  /* Tablets: seven places and three buttons only just fit; closer together. */
+  @media (max-width: 59.99rem) {
+    .bar {
+      gap: var(--space-2);
+    }
+
+    .wide ul {
+      gap: 0;
+    }
+
+    /* Narrower still, the links scroll within the header rather than
+       pushing the buttons off the page. */
+    .wide {
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .wide a {
+      padding-inline: var(--space-2);
+    }
+  }
+
   .wide a[aria-current='page'] {
     color: var(--text);
     background: var(--surface-2);

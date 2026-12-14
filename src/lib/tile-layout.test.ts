@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closeUp, closeUpColumns } from './tile-layout';
+import { closeUp, closeUpColumns, evenRows } from './tile-layout';
 
 describe('closeUp', () => {
   it('leaves a full grid alone', () => {
@@ -37,5 +37,31 @@ describe('closeUpColumns', () => {
   it('leaves a wide tile at the end alone', () => {
     // Two rows: a single, then a two-column tile under it; the cell beside the single stays empty, out of the wide tile's reach.
     expect(closeUpColumns([{ w: 1, h: 1 }, { w: 2, h: 1 }], 2)).toEqual([1, 1]);
+  });
+});
+
+describe('evenRows', () => {
+  it('shares a short last row among the tiles on it', () => {
+    // Home on a computer: the album 2x2 and thirteen singles in five
+    // columns: three full rows, then two singles that take three and two.
+    const widths = evenRows([{ w: 2, h: 2 }, ...Array(13).fill({ w: 1, h: 1 })], 5);
+    expect(widths.slice(-2)).toEqual([3, 2]);
+    expect(widths.slice(0, -2).every((w, i) => w === (i === 0 ? 2 : 1))).toBe(true);
+  });
+
+  it('never leaves one tile alone on the last row', () => {
+    // The album and twelve singles in five columns: the eleventh widens,
+    // the twelfth comes down beside the last, and they share the row.
+    const widths = evenRows([{ w: 2, h: 2 }, ...Array(12).fill({ w: 1, h: 1 })], 5);
+    expect(widths).toEqual([2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 2]);
+  });
+
+  it('leaves rows that come out even alone', () => {
+    expect(evenRows(Array(8).fill({ w: 1, h: 1 }), 4)).toEqual(Array(8).fill(1));
+  });
+
+  it('closes up as closeUp does where a tall tile reaches the last row', () => {
+    const tiles = [{ w: 1, h: 1 }, { w: 1, h: 2 }, { w: 1, h: 1 }];
+    expect(evenRows(tiles, 2)).toEqual(closeUp(tiles, 2));
   });
 });
