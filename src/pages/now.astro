@@ -32,18 +32,6 @@ if (!user) return Astro.redirect('/manage');
 // drawn from the catalogue, its id standing where Spotify's would.
 const localId = Astro.url.searchParams.get('recording');
 const local = localId ? (await songQueue(localId, { spotify: true }))[0] ?? null : null;
-// Each credited artist on their own, so each name links to its page.
-const localArtists = local
-  ? (
-      await env.DB.prepare(
-        `SELECT coalesce(c.credited_as, a.name) AS name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
-         WHERE c.entity_type = 'recording' AND c.entity_id = ? AND c.role = 'primary' ORDER BY c.position`,
-      )
-        .bind(local.recordingId)
-        .all<{ name: string }>()
-    ).results.map((a) => a.name)
-  : [];
-
 let state: NowState | null = null;
 let problem: string | null = null;
 if (local) {
@@ -57,7 +45,7 @@ if (local) {
     track: {
       spotifyId: local.recordingId,
       title: local.title,
-      artists: localArtists.length ? localArtists : local.artist ? [local.artist] : [],
+      artists: local.artist ? [local.artist] : [],
       artistIds: [],
       album: local.album ?? '',
       albumSpotifyId: '',
@@ -94,7 +82,7 @@ const hereId = local
 // Everything about it at a glance (now-facts.ts): begun now, awaited only where it is drawn,
 // so the page streams up to it first. Facts are extra: a failure leaves them out.
 const factsFound = hereId ? nowFacts(user.id, hereId).catch((error) => (console.warn('Now facts failed', error), null)) : Promise.resolve(null);
-const [here, history, weights, rejectedLyrics, known] = await Promise.all([
+const [here, history, weights, rejectedLyrics, known, credited] = await Promise.all([
   hereId
   ? env.DB.prepare(
       `SELECT rec.id, rec.title, g.id AS album_id, g.title AS album_title,
@@ -108,10 +96,11 @@ const [here, history, weights, rejectedLyrics, known] = await Promise.all([
        LEFT JOIN release r ON r.id = t.release_id
        LEFT JOIN release_group g ON g.id = r.release_group_id
        WHERE rec.id = ?1
-       ORDER BY r.date IS NULL, r.date
+       -- The album playing (Spotify's name for it, any casing), else an album over a single, then the first.
+       ORDER BY lower(g.title) = lower(?3) DESC, g.type = 'single', r.date IS NULL, r.date
        LIMIT 1`,
     )
-      .bind(hereId, user.id)
+      .bind(hereId, user.id, local?.album ?? song?.album ?? '')
       .first<Here>()
   : null,
   hereId ? ratingHistory(user.id, 'recording', hereId) : [],
@@ -137,12 +126,31 @@ const [here, history, weights, rejectedLyrics, known] = await Promise.all([
         .all<{ id: string; name: string; spotify_id: string | null }>()
         .then((r) => r.results)
     : [],
+  // The song's own credits, under the names they carry: shown in place of Spotify's.
+  hereId
+    ? env.DB.prepare(
+        `SELECT a.id, coalesce(c.credited_as, a.name) AS name FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+         WHERE c.entity_type = 'recording' AND c.entity_id = ? AND c.role = 'primary' ORDER BY c.position`,
+      )
+        .bind(hereId)
+        .all<{ id: string; name: string }>()
+        .then((r) => r.results)
+    : [],
 ]);
 // A song id with no row (merged away since): no facts, as before.
 const factsLater = factsFound.then((facts) => (here ? facts : null));
 const preview = here && weights ? await scorePreview(user.id, 'recording', here.id, history[0], weights) : null;
 const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
-/** Where the song's names lead, for the titles under the cover (drawn again by the script below). */
+/** Where the song's names lead, for the titles under the cover (drawn again by the script below).
+    A song in the library carries its own names (title, credits, album), never Spotify's
+    casing or artist list: Spotify names KSI on Roll the Dice, the library does not (14 Dec). */
+const ours = here
+  ? {
+      title: here.title,
+      album: local?.album ?? here.album_title ?? song?.album ?? '',
+      artists: credited.length ? credited : null,
+    }
+  : null;
 const links = song
   ? {
       song: song.spotifyId,
@@ -154,10 +162,13 @@ const links = song
           : here?.album_id
             ? `/album/${here.album_id}`
             : null,
-      artists: song.artists.map((name, i) => {
-        const a = known.find((k) => k.spotify_id === song.artistIds[i]) ?? known.find((k) => fold(k.name) === fold(name));
-        return { name, href: a ? `/artist/${a.id}` : null };
-      }),
+      artists: ours?.artists
+        ? ours.artists.map((a) => ({ name: a.name, href: `/artist/${a.id}` }))
+        : song.artists.map((name, i) => {
+            const a = known.find((k) => k.spotify_id === song.artistIds[i]) ?? known.find((k) => fold(k.name) === fold(name));
+            return { name, href: a ? `/artist/${a.id}` : null };
+          }),
+      names: ours ? { title: ours.title, album: ours.album } : null,
     }
   : null;
 
@@ -189,7 +200,7 @@ const ICON = {
           <div class="player" data-player hidden={!song}>
             <img class="cover" src={song?.art ?? undefined} alt="" width="640" height="640" data-art />
             <div class="titles">
-              <h1 data-title>{links?.track ? <a href={links.track}>{song?.title}</a> : song?.title}</h1>
+              <h1 data-title>{links?.track ? <a href={links.track}>{links.names?.title ?? song?.title}</a> : song?.title}</h1>
               <p class="by" data-by>
                 {links?.artists.map((a, i) => (
                   <>
@@ -198,7 +209,7 @@ const ICON = {
                   </>
                 ))}
               </p>
-              <p class="album muted" data-album>{links?.album ? <a href={links.album}>{song?.album}</a> : song?.album}</p>
+              <p class="album muted" data-album>{links?.album ? <a href={links.album}>{links.names?.album ?? song?.album}</a> : song?.album}</p>
             </div>
 
             {/* The controls: under the names on a wide screen; on a phone, docked above the tab bar, where the thumb is. */}
@@ -361,6 +372,8 @@ const ICON = {
     track: string | null;
     album: string | null;
     artists: { name: string; href: string | null }[];
+    /** The library's own names for a song it holds, over Spotify's. */
+    names?: { title: string; album: string } | null;
   }
 
   const root = document.querySelector<HTMLElement>('[data-now]');
@@ -565,14 +578,16 @@ const ICON = {
       const key = `${track.spotifyId}${links ? '+' : ''}`;
       if (key === titlesFor) return;
       titlesFor = key;
-      $('[data-title]').replaceChildren(linkOrText(track.title, links?.track));
+      $('[data-title]').replaceChildren(linkOrText(links?.names?.title ?? track.title, links?.track));
       const by = $<HTMLElement>('[data-by]');
       by.replaceChildren();
-      track.artists.forEach((name, i) => {
+      // The library's credits once the song's part says what they are, else Spotify's names.
+      const names = links?.names ? links.artists : track.artists.map((name, i) => ({ name, href: links?.artists[i]?.href ?? null }));
+      names.forEach((a, i) => {
         if (i > 0) by.appendChild(document.createTextNode(', '));
-        by.appendChild(linkOrText(name, links?.artists[i]?.href));
+        by.appendChild(linkOrText(a.name, a.href));
       });
-      $('[data-album]').replaceChildren(linkOrText(track.album, links?.album));
+      $('[data-album]').replaceChildren(linkOrText(links?.names?.album ?? track.album, links?.album));
     };
 
     const paint = () => {
