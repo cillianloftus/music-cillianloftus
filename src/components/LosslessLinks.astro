@@ -2,7 +2,8 @@
 /**
  * Where to buy an album lossless (FLAC), for one not all uploaded: a
  * Bandcamp and a Qobuz search for it. Bought files come in through the
- * files import like any others. Album pages and the Files page use it.
+ * files import like any others. Album pages (among their actions) and the
+ * Files page use it.
  */
 import ElsewhereLink from './ElsewhereLink.astro';
 
@@ -11,16 +12,23 @@ interface Props {
   album: string;
   /** Just the links, where the line around them already says the rest (the Files page). */
   bare?: boolean;
+  /** Just the two marks, among a page's actions (PageActions): named in full as tooltips. */
+  icons?: boolean;
 }
 
-const { artist, album, bare = false } = Astro.props;
+const { artist, album, bare = false, icons = false } = Astro.props;
 const q = `${artist} ${album}`.trim();
 const bandcamp = `https://bandcamp.com/search?${new URLSearchParams({ q, item_type: 'a' })}`;
 const qobuz = `https://www.qobuz.com/ie-en/search?${new URLSearchParams({ q, i: 'boutique' })}`;
 ---
 
 {
-  bare ? (
+  icons ? (
+    <>
+      <ElsewhereLink href={bandcamp} label="Buy it lossless on Bandcamp" icon="bandcamp" iconOnly />
+      <ElsewhereLink href={qobuz} label="Buy it lossless on Qobuz" icon="qobuz" iconOnly />
+    </>
+  ) : bare ? (
     <span class="lossless">
       <ElsewhereLink href={bandcamp} label="Bandcamp" icon="bandcamp" />
       <ElsewhereLink href={qobuz} label="Qobuz" icon="qobuz" />

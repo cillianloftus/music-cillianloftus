@@ -11,12 +11,32 @@ interface Props {
   query: string;
   /** What the offline page calls it, for a playlist (an album's own name is used for an album). */
   title?: string;
+  /** A round mark (a download arrow) among other actions, named by its tooltip. */
+  iconOnly?: boolean;
 }
-const { query, title = '' } = Astro.props;
+const { query, title = '', iconOnly = false } = Astro.props;
 ---
 
 <span class="keep" data-keep={query} data-keep-title={title} hidden>
-  <button type="button" class="button button--quiet" data-keep-button>Keep on this device</button>
+  <button
+    type="button"
+    class:list={['button', 'button--quiet', { round: iconOnly }]}
+    data-keep-button
+    data-icon-only={iconOnly ? '' : undefined}
+    title={iconOnly ? 'Keep on this device' : undefined}
+    aria-label={iconOnly ? 'Keep on this device' : undefined}
+    aria-pressed={iconOnly ? 'false' : undefined}
+  >
+    {
+      iconOnly ? (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" />
+        </svg>
+      ) : (
+        'Keep on this device'
+      )
+    }
+  </button>
   <span class="keep-status" role="status" data-keep-status></span>
 </span>
 
@@ -28,7 +48,12 @@ const { query, title = '' } = Astro.props;
     const button = box.querySelector<HTMLButtonElement>('[data-keep-button]')!;
     const status = box.querySelector<HTMLElement>('[data-keep-status]')!;
     const paint = (kept: boolean) => {
-      button.textContent = kept ? 'Remove from this device' : 'Keep on this device';
+      const name = kept ? 'Remove from this device' : 'Keep on this device';
+      if (button.hasAttribute('data-icon-only')) {
+        button.title = name;
+        button.setAttribute('aria-label', name);
+        button.setAttribute('aria-pressed', String(kept));
+      } else button.textContent = name;
       status.textContent = kept ? 'Plays with no signal.' : '';
     };
     if (canKeep()) {
@@ -75,5 +100,26 @@ const { query, title = '' } = Astro.props;
 
   .keep-status:empty {
     display: none;
+  }
+
+  .round {
+    width: var(--target);
+    padding: 0;
+  }
+
+  .round svg {
+    width: 1.15rem;
+    height: 1.15rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* Kept: the mark filled in with the accent, so it reads as on. */
+  .round[aria-pressed='true'] {
+    border-color: var(--accent);
+    color: var(--accent);
   }
 </style>

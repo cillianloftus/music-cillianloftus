@@ -8,6 +8,7 @@
 import ElsewhereLink from './ElsewhereLink.astro';
 import KeepButton from './KeepButton.astro';
 import ListenButton from './ListenButton.astro';
+import LosslessLinks from './LosslessLinks.astro';
 
 interface Props {
   /** Where Listen goes: the Spotify page, or a Spotify search. */
@@ -22,9 +23,11 @@ interface Props {
   findEdition?: string | null;
   /** Your own uploaded audio for it: Play starts it here, Spotify filling any gaps (local-player.ts). */
   playHref?: string | null;
+  /** Not all uploaded: where to buy it lossless, as two more marks in the row. */
+  lossless?: { artist: string; album: string } | null;
 }
 
-const { listenHref, spotifyId, kind, editHref = null, links = [], findEdition = null, playHref = null } = Astro.props;
+const { listenHref, spotifyId, kind, editHref = null, links = [], findEdition = null, playHref = null, lossless = null } = Astro.props;
 const elsewhere = links.filter((l) => l.icon !== 'spotify');
 ---
 
@@ -49,9 +52,10 @@ const elsewhere = links.filter((l) => l.icon !== 'spotify');
   {
     elsewhere.map((l) => <ElsewhereLink href={l.href} label={l.label} icon={l.icon} iconOnly />)
   }
+  {lossless && <LosslessLinks artist={lossless.artist} album={lossless.album} icons />}
+  {/* Your files for it, saved to play with no signal: a mark in the row, its progress beside it. */}
+  {playHref && <KeepButton query={playHref.split('?')[1] ?? ''} iconOnly />}
 </p>
-{/* Under the row (it is full on a phone): your files for it, saved to play with no signal. */}
-{playHref && <KeepButton query={playHref.split('?')[1] ?? ''} />}
 
 <style>
   .play-files svg {
@@ -63,6 +67,8 @@ const elsewhere = links.filter((l) => l.icon !== 'spotify');
   .actions {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: var(--space-2);
+    margin: 0;
   }
 </style>

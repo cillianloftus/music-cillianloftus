@@ -23,9 +23,11 @@ const { lines, label = 'Where it stands' } = Astro.props;
 }
 
 <style>
+  /* Side by side where there is room: six lines in three rows, not six. */
   .standing {
     display: grid;
-    gap: 0;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+    gap: 0 var(--space-4);
     margin: 0;
     padding: 0;
     list-style: none;

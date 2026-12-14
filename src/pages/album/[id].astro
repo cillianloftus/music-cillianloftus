@@ -18,7 +18,7 @@ import { similarAlbums } from '../../lib/pages';
 import AlbumCard from '../../components/AlbumCard.astro';
 import Shelf from '../../components/Shelf.astro';
 import PageActions from '../../components/PageActions.astro';
-import LosslessLinks from '../../components/LosslessLinks.astro';
+import ChipFlow from '../../components/ChipFlow.astro';
 import CoverGallery from '../../components/CoverGallery.astro';
 import { KIND_LABELS, releaseImages } from '../../lib/release-images';
 import CreditsPanel from '../../components/CreditsPanel.astro';
@@ -232,12 +232,22 @@ const standardEdition = allEditions.find((e) => e.id === standardId) ?? null;
 const standardLength = (standardTracks.length ? standardTracks : tracks).reduce((sum, t) => sum + (t.length_ms ?? 0), 0);
 // The standard edition's label, as a page of its own when MusicBrainz knows it.
 const standardLabel = extras.labels.find((l) => l.release_id === standardId) ?? null;
+// Another edition shown (?edition=, the deluxe): the heading and facts are its own.
+const ownEdition = shown && !isStandard ? shown : null;
+const heading = ownEdition?.title ?? album.title;
+const ownLength = tracks.reduce((sum, t) => sum + (t.length_ms ?? 0), 0);
 const facts = [
-  formatPartialDate(album.first_release_date, album.date_precision),
-  album.track_count ? `${album.track_count} ${album.track_count === 1 ? 'track' : 'tracks'}` : null,
-  standardLength > 0 ? describeLength(standardLength) : null,
-  standardLabel ? null : (standardEdition?.label ?? null),
+  ownEdition ? formatPartialDate(ownEdition.date, ownEdition.date_precision) : formatPartialDate(album.first_release_date, album.date_precision),
+  ownEdition
+    ? `${ownEdition.track_count} ${ownEdition.track_count === 1 ? 'track' : 'tracks'}`
+    : album.track_count
+      ? `${album.track_count} ${album.track_count === 1 ? 'track' : 'tracks'}`
+      : null,
+  ownEdition ? (ownLength > 0 ? describeLength(ownLength) : null) : standardLength > 0 ? describeLength(standardLength) : null,
+  ownEdition ? ownEdition.label : standardLabel ? null : (standardEdition?.label ?? null),
 ].filter(Boolean);
+// What MusicBrainz's voters make of it, last in the line rather than a line of its own.
+const community = extras.rating ? `${extras.rating.value.toFixed(1)} of 5 on MusicBrainz` : null;
 const LISTS_SHOWN = 4;
 
 // The best-rated track on the standard edition.
@@ -363,17 +373,18 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
             {typeLabel(album.type)}
             {album.status !== 'released' && <> · {album.status === 'announced' ? 'Announced' : 'Cancelled'}</>}
           </p>
-          <h1 class:list={[{ long: album.title.length > 18, longer: album.title.length > 34 }]}>{album.title}</h1>
+          <h1 class:list={[{ long: heading.length > 18, longer: heading.length > 34 }]}>{heading}</h1>
           <p class="by"><CreditLine credits={album.credits} /></p>
-          {(facts.length > 0 || standardLabel) && (
+          {(facts.length > 0 || standardLabel || community) && (
             <p class="facts">
               {facts.join(' · ')}
-              {standardLabel && (
+              {standardLabel && !ownEdition && (
                 <>
                   {facts.length > 0 && ' · '}
                   <a href={`/label/${standardLabel.label_id}`}>{standardLabel.name}</a>
                 </>
               )}
+              {community && <span title={`${extras.rating!.votes} ${extras.rating!.votes === 1 ? 'vote' : 'votes'}`}>{(facts.length > 0 || (standardLabel && !ownEdition)) && ' · '}{community}</span>}
             </p>
           )}
         <ImpactNote text={album.impact_note} />
@@ -396,20 +407,22 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
         <StandingLines lines={standingLines} />
 
 
-        {
-          extras.rating && (
-            <p class="community muted">
-              Rated {extras.rating.value.toFixed(1)} of 5 by {extras.rating.votes} on MusicBrainz
-            </p>
-          )
-        }
+        <PageActions
+          listenHref={listenHref}
+          spotifyId={shownSpotifyId}
+          kind="album"
+          findEdition={findEdition ? shown!.id : null}
+          editHref={user ? `/edit/album/${album.id}` : null}
+          links={links}
+          playHref={playHref}
+          lossless={uploadedState === 'some' || uploadedState === 'none' ? { artist: album.credits[0]?.name ?? '', album: album.title } : null}
+        />
 
-        <PageActions listenHref={listenHref} spotifyId={shownSpotifyId} kind="album" findEdition={findEdition ? shown!.id : null} editHref={user ? `/edit/album/${album.id}` : null} links={links} playHref={playHref} />
-        {(uploadedState === 'some' || uploadedState === 'none') && <LosslessLinks artist={album.credits[0]?.name ?? ''} album={album.title} />}
-
-        <GenreChips genres={genres} />
-        <GenreChips genres={descriptors.filter((d) => d.facet === 'type')} kind="descriptor" label="Type" />
-        <GenreChips genres={descriptors.filter((d) => d.facet === 'mood')} kind="descriptor" label="Mood" mood />
+        <ChipFlow>
+          <GenreChips genres={genres} />
+          <GenreChips genres={descriptors.filter((d) => d.facet === 'type')} kind="descriptor" label="Type" />
+          <GenreChips genres={descriptors.filter((d) => d.facet === 'mood')} kind="descriptor" label="Mood" mood />
+        </ChipFlow>
 
       </Fragment>
     </EntityHero>
@@ -1292,11 +1305,6 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
 
   .lists a {
     font-weight: 600;
-  }
-
-  .community {
-    margin: 0;
-    font-size: var(--step--1);
   }
 
   /* Phones: the art fills the column, left edge with the text; capped on
