@@ -114,6 +114,9 @@ describe('covers of songs from several editions', () => {
     // Playing the deluxe, and one song at a time (as the player asks when each starts).
     expect(art(await editionQueue('r-a-deluxe', { spotify: true }))).toEqual(expected);
     expect(art(await songsQueue(['a1', 'a4'], { spotify: true }))).toEqual({ a1: 'art/original', a4: 'art/deluxe' });
+    // Named and linked as the edition it came out on; the standard's songs as the album.
+    const named = Object.fromEntries((await editionQueue('r-a-deluxe', { spotify: true })).map((t) => [t.recordingId, [t.album, t.editionId]]));
+    expect(named).toEqual({ a1: ['Album A', null], a2: ['Album A', null], a3: ['Album A', null], a4: ['Album A (Deluxe)', 'r-a-deluxe'] });
     const first = db.prepare(`SELECT recording_id, art_key FROM v_recording_first_art WHERE recording_id LIKE 'a%' ORDER BY recording_id`).all();
     expect(Object.fromEntries(first.map((r) => [r.recording_id, r.art_key]))).toEqual(expected);
   });

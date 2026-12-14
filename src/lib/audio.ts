@@ -274,6 +274,8 @@ export interface PlayableTrack {
   artist: string;
   album: string | null;
   albumId: string | null;
+  /** The edition the song first came out on, when not the standard one (the deluxe's new songs). */
+  editionId: string | null;
   artKey: string | null;
   lengthMs: number | null;
   /** Your file's measured loudness (LUFS, 0082): the player plays it at Spotify's level. */
@@ -281,27 +283,62 @@ export interface PlayableTrack {
 }
 
 /**
- * A song's cover in its album: the edition it first came out on (14 Dec:
- * the deluxe's nine new songs show the deluxe's cover, the original eleven
- * the original's, whichever edition is playing). The standard edition when
- * the song is on it, else the earliest edition with it and a cover, else
- * any of the album's covers. Matches v_recording_first_art (0097) inside
- * one album; the player stays in the album rather than a single's cover.
+ * The edition a song first came out on, within its album (14 Dec: the
+ * deluxe's nine new songs are the deluxe's, the original eleven the
+ * original's, whichever edition is playing): the standard edition when the
+ * song is on it, else the earliest edition with it. It names the song's
+ * album (the deluxe's songs "… (Deluxe)", linked to that edition) and gives
+ * its cover, as v_recording_first_art (0097) has it inside one album; the
+ * player stays in the album rather than a single's cover. Worked out here,
+ * the standard edition read once per album: in SQL it was read per song,
+ * fifty times the rows for a whole album.
  */
-const EDITION_ART = `coalesce(
-           (SELECT y.art_key FROM track u JOIN release y ON y.id = u.release_id
-            WHERE u.recording_id = r.id AND y.release_group_id = g.id AND y.art_key IS NOT NULL
-            ORDER BY y.id <> (SELECT c.release_id FROM v_release_group_canonical c WHERE c.release_group_id = g.id),
-                     substr(coalesce(y.date, '9999') || '-99-99', 1, 10), y.id
-            LIMIT 1),
-           (SELECT y.art_key FROM release y WHERE y.release_group_id = g.id AND y.art_key IS NOT NULL LIMIT 1))`;
-
 const PLAYABLE = `
   SELECT f.id AS fileId, r.id AS recordingId, coalesce(t.title_on_release, r.title) AS title,
          (SELECT group_concat(coalesce(c.credited_as, a.name), ', ') FROM artist_credit c JOIN artist a ON a.id = c.artist_id
           WHERE c.entity_type = 'recording' AND c.entity_id = r.id AND c.role = 'primary') AS artist,
-         g.title AS album, g.id AS albumId, ${EDITION_ART} AS artKey,
+         g.title AS album, g.id AS albumId,
+         (SELECT json_group_array(json_array(y.id, y.title, y.date, y.art_key)) FROM track u JOIN release y ON y.id = u.release_id
+          WHERE u.recording_id = r.id AND y.release_group_id = g.id) AS editions,
+         (SELECT y.art_key FROM release y WHERE y.release_group_id = g.id AND y.art_key IS NOT NULL LIMIT 1) AS anyArt,
          r.length_ms AS lengthMs, r.spotify_id AS spotifyId, f.loudness_lufs AS loudness`;
+
+type PlayableRow = Omit<PlayableTrack, 'editionId' | 'artKey'> & { editions: string | null; anyArt: string | null };
+
+/** Each album's standard edition and its cover, one lookup an album. */
+async function standardEditions(albumIds: string[]): Promise<Map<string, { id: string; art: string | null }>> {
+  const ids = [...new Set(albumIds)];
+  if (ids.length === 0) return new Map();
+  const found = await env.DB.batch(
+    ids.map((id) =>
+      env.DB.prepare(`SELECT c.release_id AS id, x.art_key AS art FROM v_release_group_canonical c JOIN release x ON x.id = c.release_id WHERE c.release_group_id = ?`).bind(id),
+    ),
+  );
+  return new Map(ids.flatMap((id, i) => {
+    const row = (found[i]?.results as { id: string; art: string | null }[] | undefined)?.[0];
+    return row ? [[id, row] as const] : [];
+  }));
+}
+
+/** The rows as tracks: each named, linked and pictured by the edition it first came out on. */
+async function asPlayable(rows: PlayableRow[]): Promise<PlayableTrack[]> {
+  const standards = await standardEditions(rows.flatMap((r) => (r.albumId ? [r.albumId] : [])));
+  const day = (date: string | null) => `${date ?? '9999'}-99-99`.slice(0, 10);
+  return rows.map(({ editions, anyArt, ...row }) => {
+    const standard = row.albumId ? standards.get(row.albumId) : undefined;
+    const on = (JSON.parse(editions ?? '[]') as [string, string, string | null, string | null][])
+      .map(([id, title, date, art]) => ({ id, title, date, art }))
+      .sort((a, b) => Number(a.id !== standard?.id) - Number(b.id !== standard?.id) || day(a.date).localeCompare(day(b.date)) || a.id.localeCompare(b.id));
+    const first = on[0];
+    const own = first && standard && first.id !== standard.id ? first : null;
+    return {
+      ...row,
+      album: own?.title ?? row.album,
+      editionId: own?.id ?? null,
+      artKey: first?.art ?? standard?.art ?? anyArt,
+    };
+  });
+}
 
 /** Where a queue may take songs from: your files only, or Spotify too for the rest. */
 export interface QueueSources {
@@ -319,20 +356,22 @@ const playableRow = (spotify: boolean) => (spotify ? 'AND (f.id IS NOT NULL OR r
  */
 export async function albumQueue(albumId: string, { spotify = false }: QueueSources = {}): Promise<PlayableTrack[]> {
   const { results } = await env.DB.prepare(
-    `${PLAYABLE}, x.id = (SELECT c.release_id FROM v_release_group_canonical c WHERE c.release_group_id = ?1) AS standard, t.disc, t.position
+    `${PLAYABLE}, x.id AS releaseId, t.disc, t.position
      FROM release x JOIN release_group g ON g.id = x.release_group_id
      JOIN track t ON t.release_id = x.id JOIN recording r ON r.id = t.recording_id
      ${fileJoin(spotify)}
      WHERE x.release_group_id = ?1 ${playableRow(spotify)}`,
   )
     .bind(albumId)
-    .all<PlayableTrack & { standard: number; disc: number; position: number }>();
+    .all<PlayableRow & { releaseId: string; disc: number; position: number }>();
   // Each song once: as the standard edition has it, else as the first other edition does.
-  const order = [...results].sort((a, b) => b.standard - a.standard || a.disc - b.disc || a.position - b.position);
+  const standard = (await standardEditions([albumId])).get(albumId)?.id;
+  const isStandard = (t: { releaseId: string }) => Number(t.releaseId === standard);
+  const order = [...results].sort((a, b) => isStandard(b) - isStandard(a) || a.disc - b.disc || a.position - b.position);
   const seen = new Set<string>();
-  return order
-    .filter((t) => !seen.has(t.recordingId) && Boolean(seen.add(t.recordingId)))
-    .map(({ standard: _s, disc: _d, position: _p, ...t }) => t);
+  return asPlayable(
+    order.filter((t) => !seen.has(t.recordingId) && Boolean(seen.add(t.recordingId))).map(({ releaseId: _r, disc: _d, position: _p, ...t }) => t),
+  );
 }
 
 /**
@@ -349,9 +388,9 @@ export async function editionQueue(releaseId: string, { spotify = false }: Queue
      ORDER BY t.disc, t.position`,
   )
     .bind(releaseId)
-    .all<PlayableTrack>();
+    .all<PlayableRow>();
   const seen = new Set<string>();
-  return results.filter((t) => !seen.has(t.recordingId) && Boolean(seen.add(t.recordingId)));
+  return asPlayable(results.filter((t) => !seen.has(t.recordingId) && Boolean(seen.add(t.recordingId))));
 }
 
 /** One song, if you have its audio: for a track page, a long-press, or a song alone. */
@@ -380,8 +419,8 @@ export async function songsQueue(recordingIds: string[], { spotify = false }: Qu
      WHERE true ${playableRow(spotify)}`,
   )
     .bind(JSON.stringify(ids))
-    .all<PlayableTrack>();
-  const byId = new Map(results.map((r) => [r.recordingId, r]));
+    .all<PlayableRow>();
+  const byId = new Map((await asPlayable(results)).map((r) => [r.recordingId, r]));
   return ids.map((id) => byId.get(id)).filter((t): t is PlayableTrack => t !== undefined);
 }
 

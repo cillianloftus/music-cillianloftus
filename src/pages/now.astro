@@ -147,7 +147,13 @@ const links = song
   ? {
       song: song.spotifyId,
       track: here ? `/track/${here.id}` : null,
-      album: here?.album_id ? `/album/${here.album_id}` : null,
+      // One of your files from an edition's own songs (the deluxe's): that edition, as named.
+      album:
+        local?.editionId && local.albumId
+          ? `/album/${local.albumId}?edition=${local.editionId}`
+          : here?.album_id
+            ? `/album/${here.album_id}`
+            : null,
       artists: song.artists.map((name, i) => {
         const a = known.find((k) => k.spotify_id === song.artistIds[i]) ?? known.find((k) => fold(k.name) === fold(name));
         return { name, href: a ? `/artist/${a.id}` : null };
