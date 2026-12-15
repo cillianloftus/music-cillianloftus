@@ -14,7 +14,7 @@ import CreditLine from '../components/CreditLine.astro';
 import EmptyState from '../components/EmptyState.astro';
 import { ownerId } from '../lib/auth/user';
 import { hydrateTracks } from '../lib/query/run';
-import { todayPlaylist, type Pool } from '../lib/today-playlist';
+import { noteNow, todayPlaylist, type Pool } from '../lib/today-playlist';
 import { describeDuration, formatDuration } from '../lib/format';
 
 const owner = await ownerId();
@@ -127,7 +127,7 @@ const error = Astro.url.searchParams.get('error');
                       <CreditLine credits={r.credits} />
                     </span>
                     <span class="why row-note">
-                      {s.why}
+                      {noteNow(s.why, s.predicted !== null && r.personal_score != null)}
                       {s.localOnly && <span class="only"> · your file</span>}
                     </span>
                     <span slot="aside" class="aside tabular">

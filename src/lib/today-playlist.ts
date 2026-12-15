@@ -57,6 +57,19 @@ export interface TodaySong {
 }
 
 /**
+ * A song's note as it reads now: the list is made at four in the morning,
+ * and a song rated since is no longer "not rated yet". The predicted score
+ * is left out either way: the row shows it (≈) in the score's place, or
+ * shows the real score.
+ */
+export function noteNow(why: string, ratedSince: boolean): string {
+  const bare = why.replace(/(?:\s*·\s*|;\s*)predicted \d+$/, '');
+  if (!ratedSince) return bare === 'Not rated yet' ? 'Not rated yet, predicted to suit you' : bare;
+  if (bare === 'Not rated yet') return 'Rated today';
+  return bare.replace(/, not rated yet$/, ', rated today');
+}
+
+/**
  * The day's list from the candidates: each pool fills toward its share of
  * the two hours, the one furthest behind its share choosing next, so the
  * pools come interleaved; a pool that runs dry leaves its time to the

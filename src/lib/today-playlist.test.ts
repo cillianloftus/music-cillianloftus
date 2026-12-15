@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { assemble, type Candidate, type Pool } from './today-playlist';
+import { assemble, noteNow, type Candidate, type Pool } from './today-playlist';
+
+describe('noteNow', () => {
+  it('leaves the predicted score to the score column', () => {
+    expect(noteNow('The Chronic came out 34 years ago today · predicted 85', false)).toBe('The Chronic came out 34 years ago today');
+    expect(noteNow('Not rated yet; predicted 91', false)).toBe('Not rated yet, predicted to suit you');
+    expect(noteNow('You gave it 95', false)).toBe('You gave it 95');
+  });
+
+  it('says a song rated since the morning was rated today', () => {
+    expect(noteNow('Played 642 times, not rated yet · predicted 100', true)).toBe('Played 642 times, rated today');
+    expect(noteNow('Not rated yet; predicted 91', true)).toBe('Rated today');
+    expect(noteNow('New: scarlet, out 4 Dec · predicted 80', true)).toBe('New: scarlet, out 4 Dec');
+  });
+});
 
 const MIN = 60_000;
 let n = 0;
