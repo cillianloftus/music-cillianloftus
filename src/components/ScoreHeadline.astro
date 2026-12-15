@@ -1,0 +1,71 @@
+---
+/**
+ * One score to lead a breakdown: large, in its colour, with what it is and
+ * how it compares beside it ("Median of 79 rated songs", "+12 against your
+ * average"). The default slot adds to the second line (a rank, say). Used by
+ * the artist and label pages; change it here, both follow.
+ */
+import { scoreHue } from '../lib/format';
+
+interface Props {
+  score: number;
+  /** What the score is: "Median of 79 rated songs". */
+  what: string;
+  /** Points above (or below) your library's average. */
+  versus: number;
+}
+
+const { score, what, versus } = Astro.props;
+---
+
+<p class="headline">
+  <span class="headline-score tabular" style={`--h: ${scoreHue(score)}`}>{Math.round(score)}</span>
+  <span class="headline-words">
+    <span class="headline-what">{what}</span>
+    <span>
+      <b class="tabular">{versus >= 0 ? '+' : '−'}{Math.abs(Math.round(versus))}</b> against your average<slot />
+    </span>
+  </span>
+</p>
+
+<style>
+  .headline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+  }
+
+  .headline-score {
+    color: oklch(var(--score-l) var(--score-c) var(--h));
+    font-size: clamp(3rem, 2.4rem + 2vw, 4.25rem);
+    font-weight: 850;
+    letter-spacing: -0.04em;
+    line-height: 0.9;
+  }
+
+  .headline-words {
+    display: grid;
+    gap: 2px;
+    color: var(--text-muted);
+  }
+
+  .headline-what {
+    color: var(--text);
+    font-size: var(--step-1);
+    font-weight: 700;
+  }
+
+  .headline-words :global(b) {
+    color: var(--text);
+  }
+
+  .headline-words :global(a) {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .headline-words :global(a:hover) {
+    text-decoration: underline;
+  }
+</style>

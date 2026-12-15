@@ -1,0 +1,89 @@
+---
+/**
+ * A ranked list with a bar under each: the title, its score in its colour,
+ * a quiet note (how much is rated), and a thin bar whose length is the
+ * score, from a little under the lowest, so the order reads at a glance.
+ * An artist's releases, a label's artists. Change it here, every list follows.
+ */
+import { scoreHue } from '../lib/format';
+
+interface Props {
+  items: { href: string; title: string; score: number; note?: string | null }[];
+  label?: string;
+}
+
+const { items, label } = Astro.props;
+const floor = items.length ? Math.max(0, Math.min(...items.map((x) => x.score)) - 15) : 0;
+const share = (score: number) => Math.max(6, Math.round(((score - floor) / Math.max(1, 100 - floor)) * 100));
+---
+
+<ol class="ranked" role="list" aria-label={label}>
+  {
+    items.map((item) => (
+      <li style={`--h: ${scoreHue(item.score)}`}>
+        <a href={item.href}>{item.title}</a>
+        <span class="ranked-score tabular">{Math.round(item.score)}</span>
+        <span class="ranked-note muted tabular">{item.note ?? ''}</span>
+        <span class="bar" aria-hidden="true">
+          <span style={`--share: ${share(item.score)}%`} />
+        </span>
+      </li>
+    ))
+  }
+</ol>
+
+<style>
+  .ranked {
+    display: grid;
+    gap: var(--space-3);
+    max-width: 44rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .ranked li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 5.5rem;
+    align-items: baseline;
+    column-gap: var(--space-3);
+    row-gap: var(--space-1);
+  }
+
+  .ranked a {
+    overflow: hidden;
+    font-weight: 600;
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ranked a:hover {
+    text-decoration: underline;
+  }
+
+  .ranked-score {
+    color: oklch(var(--score-l) var(--score-c) var(--h));
+    font-weight: 750;
+  }
+
+  .ranked-note {
+    font-size: var(--step--1);
+    text-align: right;
+  }
+
+  .bar {
+    grid-column: 1 / -1;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--surface-2);
+  }
+
+  .bar span {
+    display: block;
+    width: var(--share);
+    height: 100%;
+    border-radius: inherit;
+    background: oklch(var(--score-l) var(--score-c) var(--h));
+  }
+</style>

@@ -1,28 +1,73 @@
 ---
 /**
- * A record label: every album in the library released on it (on any
- * edition), newest first, with what MusicBrainz says of the label.
+ * A record label: what MusicBrainz says of it, then what its music in the
+ * library comes to (Cillian, 15 Dec: "much more detail"): how its rated
+ * songs sit against yours, its best songs, the artists and genres it
+ * carries, its releases over the years and what stands out; then every
+ * release on it (on any edition), albums apart from singles and EPs, newest
+ * first. The songs' side is read from the kept facts (libraryFacts), so it
+ * costs nothing beyond the albums.
  */
 import Base from '../../layouts/Base.astro';
 import PageHeader from '../../components/PageHeader.astro';
 import AlbumCard from '../../components/AlbumCard.astro';
 import CardGrid from '../../components/CardGrid.astro';
 import ElsewhereLink from '../../components/ElsewhereLink.astro';
+import ScoreHeadline from '../../components/ScoreHeadline.astro';
+import ScoreSpread from '../../components/ScoreSpread.astro';
+import RankedBars from '../../components/RankedBars.astro';
+import RowList from '../../components/RowList.astro';
+import MediaRow from '../../components/MediaRow.astro';
+import GenreChips from '../../components/GenreChips.astro';
+import CareerArc from '../../components/CareerArc.astro';
+import Findings from '../../components/Findings.astro';
+import { hasArc, type ArcRelease } from '../../lib/arc';
 import { ownerId } from '../../lib/auth/user';
-import { labelAlbums, labelDetail } from '../../lib/labels';
+import { withoutApart } from '../../lib/apart';
+import { discover, libraryFacts } from '../../lib/discover';
+import { yearOf } from '../../lib/dates';
+import { labelAlbums, labelDetail, labelSummary } from '../../lib/labels';
 
 const label = await labelDetail(Astro.params.id!);
 if (!label) return Astro.rewrite('/404');
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
-const albums = await labelAlbums(label.id, viewerId);
+const [albums, facts] = await Promise.all([labelAlbums(label.id, viewerId), viewerId ? libraryFacts(viewerId) : Promise.resolve([])]);
+const albumIds = new Set(albums.map((a) => a.id));
+const summary = labelSummary(albumIds, facts);
+const art = new Map(albums.map((a) => [a.id, a.art_key]));
+
+// Its best songs, friends set apart left out as in every ranking (apart.ts).
+const best = summary ? (await withoutApart(summary.songs, 'recording', (s) => s.id)).slice(0, 10) : [];
+const artists = summary ? (await withoutApart(summary.artists, 'artist', (a) => a.id)).slice(0, 12) : [];
+const findings = summary ? discover(facts.filter((f) => f.albumId && albumIds.has(f.albumId)), { limit: 6 }) : [];
+
 const rated = albums.filter((a) => a.quality_score != null);
-const average = rated.length ? Math.round(rated.reduce((sum, a) => sum + a.quality_score!, 0) / rated.length) : null;
-const facts = [
+const arc: ArcRelease[] = rated
+  .filter((a) => a.first_release_date)
+  .map((a) => ({ id: a.id, title: a.title, type: a.type, date: a.first_release_date!, score: a.quality_score! }));
+
+const years = albums.map((a) => Number(yearOf(a.first_release_date))).filter((y) => Number.isFinite(y) && y > 0);
+const span = years.length ? (Math.min(...years) === Math.max(...years) ? `${Math.min(...years)}` : `${Math.min(...years)}–${Math.max(...years)}`) : null;
+const artistCount = new Set(albums.flatMap((a) => a.credits.filter((c) => c.role === 'primary').map((c) => c.artist_id))).size;
+const facts_ = [
   label.type,
   label.disambiguation,
   label.label_code ? `LC ${String(label.label_code).padStart(5, '0')}` : null,
-  average !== null ? `averaging ${average} across ${rated.length} rated` : null,
+  span ? `Releases from ${span}` : null,
+  artistCount > 0 ? `${artistCount} ${artistCount === 1 ? 'artist' : 'artists'}` : null,
+  summary && summary.plays > 0 ? `played ${summary.plays.toLocaleString('en-GB')} times` : null,
 ].filter(Boolean);
+
+// The releases, albums apart from the smaller records.
+const groups = [
+  { heading: 'Albums', types: ['album', 'mixtape'] },
+  { heading: 'EPs and singles', types: ['ep', 'single'] },
+  { heading: 'Everything else', types: null },
+].map((g) => ({
+  heading: g.heading,
+  albums: albums.filter((a) => (g.types ? g.types.includes(a.type) : !['album', 'mixtape', 'ep', 'single'].includes(a.type))),
+})).filter((g) => g.albums.length > 0);
+const oneGroup = groups.length === 1;
 ---
 
 <Base title={label.name} description={`${label.name}: ${albums.length} ${albums.length === 1 ? 'release' : 'releases'} in Cillian Loftus’s music library.`}>
@@ -34,24 +79,95 @@ const facts = [
           <ElsewhereLink href={`https://musicbrainz.org/label/${label.mbid}`} label="MusicBrainz" icon="musicbrainz" />
         )}
       </PageHeader>
-      {facts.length > 0 && <p class="facts">{facts.join(' · ')}</p>}
+      {facts_.length > 0 && <p class="facts">{facts_.join(' · ')}</p>}
     </div>
-    <CardGrid>
-      {
-        albums.map((album, i) => (
-          <li>
-            <AlbumCard album={album} priority={i < 2} />
-          </li>
-        ))
-      }
-    </CardGrid>
+
+    {
+      summary && (
+        <section class="breakdown" aria-labelledby="breakdown-heading">
+          <h2 id="breakdown-heading">Breakdown</h2>
+          <ScoreHeadline score={summary.median} what={`Median of ${summary.songs.length} rated songs`} versus={summary.median - summary.libraryAverage}>
+            {rated.length > 0 && <> · {rated.length} of {albums.length} releases rated</>}
+          </ScoreHeadline>
+          <ScoreSpread
+            songs={summary.songs}
+            median={summary.median}
+            average={summary.libraryAverage}
+            best={{ ...summary.best, href: `/track/${summary.best.id}` }}
+            worst={{ ...summary.worst, href: `/track/${summary.worst.id}` }}
+            steadiness={summary.steadiness}
+          />
+
+          <div class="pair">
+            {best.length > 0 && (
+              <div>
+                <h3 id="best-heading">Best songs</h3>
+                <RowList ordered labelledby="best-heading">
+                  {best.map((s, i) => (
+                    <MediaRow href={`/track/${s.id}`} title={s.title} artKey={s.albumId ? (art.get(s.albumId) ?? null) : null} artTitle={s.albumTitle ?? s.title} rank={i + 1} score={{ quality: s.score, personal: null }}>
+                      <span>{[s.artist, s.albumTitle].filter(Boolean).join(' · ')}</span>
+                    </MediaRow>
+                  ))}
+                </RowList>
+              </div>
+            )}
+            <div>
+              {artists.length > 1 && (
+                <>
+                  <h3>Its artists</h3>
+                  <RankedBars
+                    label="Its artists, by songs rated"
+                    items={artists.map((a) => ({ href: `/artist/${a.id}`, title: a.name, score: a.average, note: `${a.songs} ${a.songs === 1 ? 'song' : 'songs'}` }))}
+                  />
+                </>
+              )}
+              {summary.genres.length > 0 && (
+                <>
+                  <h3>Its sound</h3>
+                  <GenreChips genres={summary.genres.slice(0, 12)} label="Its genres, most songs first" />
+                </>
+              )}
+            </div>
+          </div>
+
+          {hasArc(arc) && (
+            <>
+              <h3>Over the years</h3>
+              <CareerArc releases={arc} title={`${label.name}'s releases by year and score`} />
+            </>
+          )}
+
+          {findings.length > 0 && (
+            <>
+              <h3>What stands out</h3>
+              <Findings findings={findings} />
+            </>
+          )}
+        </section>
+      )
+    }
+
+    {
+      groups.map((g) => (
+        <section class="releases" aria-label={oneGroup ? 'Releases' : g.heading}>
+          {!oneGroup && <h2>{g.heading} <span class="count tabular">{g.albums.length}</span></h2>}
+          <CardGrid>
+            {g.albums.map((album, i) => (
+              <li>
+                <AlbumCard album={album} priority={i < 2} />
+              </li>
+            ))}
+          </CardGrid>
+        </section>
+      ))
+    }
   </div>
 </Base>
 
 <style>
   .page {
     display: grid;
-    gap: var(--space-6);
+    gap: var(--space-7);
     padding-top: var(--space-6);
   }
 
@@ -60,4 +176,45 @@ const facts = [
     color: var(--text-muted);
   }
 
+  .breakdown {
+    display: grid;
+    gap: var(--space-4);
+    min-width: 0;
+  }
+
+  .breakdown h3 {
+    margin-top: var(--space-3);
+    font-size: var(--step-0);
+    font-weight: 650;
+  }
+
+  .pair {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .pair > div {
+    display: grid;
+    gap: var(--space-4);
+    align-content: start;
+    min-width: 0;
+  }
+
+  @media (min-width: 60rem) {
+    .pair {
+      grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+      column-gap: var(--space-7);
+    }
+  }
+
+  .releases {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .count {
+    color: var(--text-muted);
+    font-size: var(--step-0);
+    font-weight: 600;
+  }
 </style>
