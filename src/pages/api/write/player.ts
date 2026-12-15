@@ -49,7 +49,7 @@ export const GET: APIRoute = async ({ locals, url }) => {
     const [state, next] = await Promise.all([nowPlaying(client), url.searchParams.has('next') ? upNext(client) : undefined]);
     if (state && next !== undefined) state.next = next;
     // A song in the library goes by the library's names (now-names.ts), not Spotify's.
-    const names = state?.track ? await libraryNames(state.track.spotifyId, state.track.album).catch(() => null) : null;
+    const names = state?.track ? await libraryNames(state.track).catch(() => null) : null;
     if (state?.track && names) {
       state.track.title = names.title;
       if (names.artists.length) state.track.artists = names.artists;

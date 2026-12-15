@@ -18,7 +18,7 @@
  */
 
 import { env } from 'cloudflare:workers';
-import { stripEditionSuffixes } from './text';
+import { stripEditionSuffixes, withoutFeaturing } from './text';
 
 export interface PlayingSong {
   spotifyId: string;
@@ -31,10 +31,17 @@ export interface PlayingSong {
   album?: string | null;
 }
 
-/** "Song - Remastered 2011" → "Song"; Spotify's way of naming a version. */
-function titlesToTry(title: string): string[] {
+/**
+ * "Song - Remastered 2011" → "Song"; Spotify's way of naming a version. And
+ * without its guests: Spotify's "Bad Lil Vibe (feat. Jeremih)" is the
+ * library's "Bad Lil Vibe", Jeremih credited as featured (15 Dec; all of Kamikaze).
+ */
+export function titlesToTry(title: string): string[] {
   const dashless = title.replace(/\s+-\s+.*$/, '');
-  return [...new Set([title, stripEditionSuffixes(title), dashless, stripEditionSuffixes(dashless)].map((t) => t.trim()).filter(Boolean))];
+  const bare = withoutFeaturing(title);
+  return [
+    ...new Set([title, stripEditionSuffixes(title), dashless, stripEditionSuffixes(dashless), bare, stripEditionSuffixes(bare)].map((t) => t.trim()).filter(Boolean)),
+  ];
 }
 
 export async function findRecording(song: PlayingSong): Promise<string | null> {
