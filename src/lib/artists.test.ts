@@ -171,4 +171,24 @@ describe('artistGenres', () => {
       ['rock', 1],
     ]);
   });
+
+  it('leaves out skits and interludes, and caps the bar for a big catalogue', async () => {
+    const { artistGenres, genreFloor } = await import('./artists');
+    const { migratedDb, seedLibrary } = await import('../test/db');
+    const { d1 } = await import('../test/d1');
+    const db = migratedDb();
+    seedLibrary(db);
+    // b2 is a skit and a1 an interlude: rock goes, and indie pop counts three.
+    db.prepare(`INSERT INTO recording_kind (recording_id, kind) VALUES ('b2', 'skit'), ('a1', 'interlude')`).run();
+    (env as { DB: D1Database }).DB = d1(db);
+    expect((await artistGenres('art-x')).map((g) => [g.name, g.tracks])).toEqual([
+      ['indie pop', 3],
+      ['bedroom pop', 1],
+    ]);
+    // One in seven of the songs with a genre, never more than 25: Logic's 387 ask 25, not 56.
+    expect(genreFloor(387)).toBe(25);
+    expect(genreFloor(79)).toBe(12);
+    expect(genreFloor(4)).toBe(1);
+    expect(genreFloor(0)).toBe(1);
+  });
 });

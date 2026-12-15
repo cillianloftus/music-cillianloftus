@@ -439,22 +439,33 @@ export interface ArtistGenre {
 
 /**
  * What an artist makes, read off their own tracks (credited as the artist):
- * the genres those tracks carry, by how many carry them. A genre on fewer
- * than one in seven of their tracks is left out, so one odd song does not
- * label them.
+ * the genres those tracks carry, most first. Skits and interludes are left
+ * out (a skit makes no one a spoken-word artist), and so are songs with no
+ * genre yet. A genre shows if it is on one in seven of the rest, or on 25
+ * songs whatever the share, so one odd song labels no one and an artist
+ * with hundreds of songs is not held to a bar no genre can reach (Cillian,
+ * 15 Dec: plenty of music should show a good four to nine).
  */
-export async function artistGenres(artistId: string, limit = 6): Promise<ArtistGenre[]> {
+export async function artistGenres(artistId: string, limit = 9): Promise<ArtistGenre[]> {
   // The library's, not anyone's ratings: kept until it changes.
-  return byLibrary(`artist-genres:v1:${artistId}:${limit}`, null, () => findArtistGenres(artistId, limit));
+  return byLibrary(`artist-genres:v2:${artistId}:${limit}`, null, () => findArtistGenres(artistId, limit));
+}
+
+/** Songs that put a genre on an artist whatever their share of the catalogue. */
+export const GENRE_CAP = 25;
+
+/** The fewest songs a genre needs, of `total` songs with a genre. */
+export function genreFloor(total: number): number {
+  return Math.max(1, Math.min(Math.ceil(total / 7), GENRE_CAP));
 }
 
 /**
  * The genres of a collective's songs together (Glory Sound Prep has none
  * under its own name), by the same rule as an artist's.
  */
-export async function songsGenres(key: string, ids: string[], limit = 6): Promise<ArtistGenre[]> {
+export async function songsGenres(key: string, ids: string[], limit = 9): Promise<ArtistGenre[]> {
   if (ids.length === 0) return [];
-  return byLibrary(`songs-genres:v1:${key}:${limit}`, null, () =>
+  return byLibrary(`songs-genres:v2:${key}:${limit}`, null, () =>
     countGenres(`SELECT value AS entity_id FROM json_each(?1)`, JSON.stringify(ids), limit),
   );
 }
@@ -468,13 +479,15 @@ async function findArtistGenres(artistId: string, limit: number): Promise<Artist
 }
 
 /** Genres over a set of songs (songs: a SELECT of entity_id, bound to ?1). */
-async function countGenres(songs: string, bound: string, limit: number): Promise<ArtistGenre[]> {
+async function countGenres(given: string, bound: string, limit: number): Promise<ArtistGenre[]> {
+  // Skits and interludes say nothing about what an artist makes.
+  const songs = `SELECT s.entity_id FROM (${given}) s
+    WHERE NOT EXISTS (SELECT 1 FROM recording_kind k WHERE k.recording_id = s.entity_id AND k.kind IN ('skit', 'interlude'))`;
   // v_recording_genre's rule, driven from the songs and counted here: a
   // track's own tags (manual ones winning) if it has any, otherwise its
   // albums'. Through the view it was 158,000 rows read for an artist with
   // 2,000 tracks; as two plain reads, about 27,000.
-  const [count, own, inherited] = await env.DB.batch([
-    env.DB.prepare(`SELECT count(DISTINCT entity_id) AS n FROM (${songs})`).bind(bound),
+  const [own, inherited] = await env.DB.batch([
     env.DB.prepare(
       `SELECT DISTINCT t.entity_id AS recording_id, t.genre_id, t.source = 'manual' AS manual
        FROM (${songs}) c
@@ -488,7 +501,6 @@ async function countGenres(songs: string, bound: string, limit: number): Promise
        JOIN v_release_group_genre rg ON rg.release_group_id = r.release_group_id`,
     ).bind(bound),
   ]);
-  const total = (count?.results[0] as { n: number } | undefined)?.n ?? 0;
   const ownRows = (own?.results ?? []) as { recording_id: string; genre_id: string; manual: number }[];
   const withManual = new Set(ownRows.filter((r) => r.manual).map((r) => r.recording_id));
   const tagged = new Set(ownRows.map((r) => r.recording_id));
@@ -504,10 +516,10 @@ async function countGenres(songs: string, bound: string, limit: number): Promise
     if (!tagged.has(r.recording_id)) add(r.genre_id, r.recording_id);
   }
 
-  const kept = [...tracksOf]
-    .map(([id, set]) => ({ id, tracks: set.size }))
-    // A genre on fewer than one in seven of their tracks says little about them.
-    .filter((g) => g.tracks * 7 >= total);
+  // Out of the songs with a genre: those not tagged yet hold nothing back.
+  const total = new Set([...tracksOf.values()].flatMap((set) => [...set])).size;
+  const floor = genreFloor(total);
+  const kept = [...tracksOf].map(([id, set]) => ({ id, tracks: set.size })).filter((g) => g.tracks >= floor);
   if (kept.length === 0) return [];
   const names = new Map(
     (
