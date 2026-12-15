@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shuffled } from './local-player';
+import { median, shuffled } from './local-player';
 
 describe('shuffling your files', () => {
   it('keeps the song on now first and plays every other song once', () => {
@@ -17,5 +17,13 @@ describe('shuffling your files', () => {
 
   it('shuffles the whole queue when nothing leads (repeating it all)', () => {
     expect([...shuffled(4, null)].sort()).toEqual([0, 1, 2, 3]);
+  });
+});
+
+describe('how long Spotify takes to start', () => {
+  it('goes by the middle of the last few starts, so one slow one does not throw the next', () => {
+    expect(median([600, 650, 4000])).toBe(650);
+    expect(median([600, 700])).toBe(650);
+    expect(median([2500])).toBe(2500);
   });
 });

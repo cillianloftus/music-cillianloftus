@@ -171,6 +171,8 @@ export class LocalPlayer {
     sentAt?: number;
     /** Spotify was told to stop just before the end, so what follows starts clean. */
     pauseSent?: boolean;
+    /** Spotify was playing the song before (a warm start); else it was paused or idle. */
+    warm?: boolean;
   } | null = null;
   /**
    * The audio that plays now, and a second that loads the next of your files
@@ -192,6 +194,22 @@ export class LocalPlayer {
    * four or five seconds between your file and a Spotify song).
    */
   private latency: Record<string, number> = { start: 1500, pause: 400, play: 400, seek: 400, ...spotifyHabits().latency };
+  /**
+   * How long recent starts took to be heard, two kinds kept apart (15 Dec:
+   * gaps between your files and Spotify): warm, Spotify playing the song
+   * before; cold, Spotify paused through one of your files, which takes it
+   * longer to wake. One average of both left a gap after every file and cut
+   * the end off Spotify songs, see-sawing; the middle of the last few, not an
+   * average, so one slow start does not throw the next.
+   */
+  private starts: Starts = spotifyHabits().starts;
+
+  /** How long a start of this kind takes to be heard, by the last few. */
+  private startLatency(kind: keyof Starts): number {
+    const own = this.starts[kind];
+    const any = own.length ? own : kind === 'cold' ? this.starts.warm : this.starts.cold;
+    return any.length ? median(any) : this.latency.start!;
+  }
   /** The device Spotify played the last song on: the next start goes straight there. */
   private device: string | null = spotifyHabits().device;
   private remoteFailures = 0;
@@ -503,7 +521,15 @@ export class LocalPlayer {
       engine?.stop();
       this.web = null;
       this.listen = null;
-      this.remote = { id: t.spotifyId ?? '', offsetMs: fromMs, at: Date.now(), playing: play, durationMs: t.lengthMs ?? 0, startedAt: Date.now() };
+      this.remote = {
+        id: t.spotifyId ?? '',
+        offsetMs: fromMs,
+        at: Date.now(),
+        playing: play,
+        durationMs: t.lengthMs ?? 0,
+        startedAt: Date.now(),
+        warm: Boolean(leaving?.playing && !leaving.pauseSent),
+      };
       this.audio.loop = true;
       this.audio.src = silence();
       const ahead = this.prestarted?.id === this.remote.id && Date.now() - this.prestarted.sentAt < 15_000 ? this.prestarted : null;
@@ -513,7 +539,7 @@ export class LocalPlayer {
         this.lastPoll = 0;
       } else if (ahead) {
         // Started a moment before your file ended: already under way.
-        this.remote.offsetMs = Math.max(0, Date.now() - (ahead.sentAt + this.latency.start!));
+        this.remote.offsetMs = Math.max(0, Date.now() - (ahead.sentAt + this.startLatency('cold')));
         this.remote.sentAt = ahead.sentAt;
         void this.startRemote(t.title, 0, true, true);
       } else if (play) void this.startRemote(t.title, fromMs);
@@ -946,8 +972,9 @@ export class LocalPlayer {
         if (r.sentAt && fromMs < 1000) {
           const took = heardFrom - r.sentAt;
           if (took > 150 && took < 8000) {
-            this.latency.start = Math.round(this.latency.start! * 0.5 + took * 0.5);
-            keepSpotifyHabits({ latency: { start: this.latency.start }, device: this.device });
+            const kind: keyof Starts = r.warm ? 'warm' : 'cold';
+            this.starts[kind] = [...this.starts[kind], Math.round(took)].slice(-STARTS_KEPT);
+            this.keepHabits();
           }
         }
         r.offsetMs = now.progressMs;
@@ -1014,6 +1041,10 @@ export class LocalPlayer {
     void this.startRemote(this.queue[this.index]?.title ?? '', r.offsetMs);
   }
 
+  private keepHabits(): void {
+    keepSpotifyHabits({ latency: { start: this.latency.start! }, device: this.device, starts: this.starts });
+  }
+
   /** A command to Spotify (api/write/player): whether it took it, and why not if not. */
   private async sendSpotify(body: Record<string, unknown>): Promise<{ ok: boolean; reason: string | null; error: string | null }> {
     const action = String(body.action);
@@ -1032,7 +1063,7 @@ export class LocalPlayer {
         const answer = (await res.json().catch(() => null)) as { device?: string | null } | null;
         if (answer?.device && answer.device !== this.device) {
           this.device = answer.device;
-          keepSpotifyHabits({ latency: { start: this.latency.start! }, device: this.device });
+          this.keepHabits();
         }
       } else {
         // Spotify acts about when the site hears back: learnt per kind of command, steadily.
@@ -1116,7 +1147,7 @@ export class LocalPlayer {
       if (!r.playing || !r.durationMs) return;
       const left = r.durationMs - this.remotePosition();
       if (this.repeat === 'one' || (next && !this.fileFor(next))) {
-        later(left - this.latency.start!, () => this.remote === r && this.finished());
+        later(left - this.startLatency('warm'), () => this.remote === r && this.finished());
       } else {
         later(left - this.latency.pause! - 100, () => {
           if (this.remote !== r || !r.playing) return;
@@ -1132,7 +1163,7 @@ export class LocalPlayer {
     const left = (duration - this.fileTime()) * 1000;
     const id = next.spotifyId;
     const turn = this.turn;
-    later(left - this.latency.start!, () => {
+    later(left - this.startLatency('cold'), () => {
       if (this.remote || this.turn !== turn || this.audio.paused) return;
       this.prestarted = { id, sentAt: Date.now() };
       void this.sendSpotify({ action: 'start', track: id, alone: true }).then((answer) => {
@@ -1192,18 +1223,41 @@ export class LocalPlayer {
 // v2: a device remembered by v1 may be the living room TV (11 Dec), so v1's is forgotten.
 const HABITS = 'local-player:spotify:v2';
 
+/** Recent starts' times to be heard, warm and cold (LocalPlayer.starts). */
+export interface Starts {
+  warm: number[];
+  cold: number[];
+}
+
+/** How many recent starts of each kind are kept. */
+const STARTS_KEPT = 7;
+
+/** The middle value (the mean of the two middle ones for an even count). */
+export function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid]! : Math.round((sorted[mid - 1]! + sorted[mid]!) / 2);
+}
+
+type Habits = { latency: Record<string, number>; device: string | null; starts: Starts };
+
 /** What this device has learnt about Spotify: how long a start takes to be heard, and where it plays. */
-function spotifyHabits(): { latency: Record<string, number>; device: string | null } {
+function spotifyHabits(): Habits {
   try {
-    const saved = JSON.parse(localStorage.getItem(HABITS) ?? 'null') as { latency?: Record<string, number>; device?: string | null } | null;
+    const saved = JSON.parse(localStorage.getItem(HABITS) ?? 'null') as Partial<Habits> | null;
     const start = saved?.latency?.start;
-    return { latency: typeof start === 'number' && start > 150 && start < 8000 ? { start } : {}, device: saved?.device ?? null };
+    const ok = (list: unknown) => (Array.isArray(list) ? list.filter((n): n is number => typeof n === 'number' && n > 150 && n < 8000).slice(-STARTS_KEPT) : []);
+    return {
+      latency: typeof start === 'number' && start > 150 && start < 8000 ? { start } : {},
+      device: saved?.device ?? null,
+      starts: { warm: ok(saved?.starts?.warm), cold: ok(saved?.starts?.cold) },
+    };
   } catch {
-    return { latency: {}, device: null };
+    return { latency: {}, device: null, starts: { warm: [], cold: [] } };
   }
 }
 
-function keepSpotifyHabits(habits: { latency: Record<string, number>; device: string | null }): void {
+function keepSpotifyHabits(habits: Habits): void {
   try {
     localStorage.setItem(HABITS, JSON.stringify(habits));
   } catch {}

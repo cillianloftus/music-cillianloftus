@@ -445,10 +445,12 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
 
       </Fragment>
 
-      {/* The genres: under the cover on a computer, after the actions on a phone. */}
-      <Fragment slot="aside">
+      {/* The genres on a phone, after the actions. On a computer they head the
+          column under the cover instead (.aside below): in the hero, a long run
+          of them held the tracklist down (Cillian, 15 Dec). */}
+      <div slot="aside" class="genres-phone">
         <AlbumPills genres={genres} />
-      </Fragment>
+      </div>
     </EntityHero>
 
     <section class="tracks" aria-labelledby="tracklist-heading">
@@ -574,6 +576,7 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
     </section>
 
     <div class="aside">
+    <div class="genres-wide"><AlbumPills genres={genres} /></div>
     {
       byRole.size > 0 && (
         <CreditsPanel
@@ -1243,19 +1246,76 @@ const artistNames = album.credits.map((c) => c.name).join(', ');
       row-gap: var(--space-5);
     }
 
-    .album > :global(.hero) {
+    /* The hero's two rows (cover and titles; the actions) are the page's own
+       (subgrid), so the column under the cover starts beside the actions, close
+       under the cover, and the tracklist straight under the actions: neither
+       waits for the other (15 Dec: a long run of genres held the songs down). */
+    .album {
+      grid-template-rows: auto auto 1fr;
+    }
+
+    .album > :global(.hero.hero) {
       grid-column: 1 / -1;
+      grid-row: 1 / span 2;
+      grid-template-columns: subgrid;
+      grid-template-rows: subgrid;
     }
 
     .tracks {
       grid-column: 2;
-      grid-row: 2;
+      grid-row: 3;
     }
 
     .aside {
       grid-column: 1;
-      grid-row: 2;
+      grid-row: 2 / span 2;
     }
+
+    /* "Added to your library" first: everything a row down. */
+    .album > .added {
+      grid-column: 1 / -1;
+      grid-row: 1;
+    }
+
+    .album:has(> .added) {
+      grid-template-rows: auto auto auto 1fr;
+    }
+
+    .album:has(> .added) > :global(.hero.hero) {
+      grid-row: 2 / span 2;
+    }
+
+    .album:has(> .added) .tracks {
+      grid-row: 4;
+    }
+
+    .album:has(> .added) .aside {
+      grid-row: 3 / span 2;
+    }
+
+    .genres-phone {
+      display: none;
+    }
+
+    /* Close under the cover and close over the credits, as they were. */
+    .genres-wide {
+      margin-bottom: calc(var(--space-5) - var(--space-7));
+    }
+
+    .album > .aside {
+      align-self: start;
+    }
+  }
+
+  @media (max-width: 47.99rem) {
+    .genres-wide {
+      display: none;
+    }
+  }
+
+  .genres-wide:empty,
+  .genres-wide:not(:has(*)) {
+    display: none;
   }
 
   .edition-note {
