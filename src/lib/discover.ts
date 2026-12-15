@@ -1014,6 +1014,10 @@ export interface ArtistBreakdown {
   /** `tracks` rated, `of` on its standard edition. */
   albums: { id: string; title: string; average: number; tracks: number; of: number | null }[];
   findings: Finding[];
+  /** The whole library's average, for marking beside theirs. */
+  libraryAverage: number;
+  /** Every rated song's score and title, for the strip of them all (ScoreSpread). */
+  songs: { title: string; score: number }[];
 }
 
 /** The whole library's average, artists ranked by average, and how spread an artist's scores usually are. */
@@ -1089,5 +1093,7 @@ export async function artistBreakdown(userId: string, artistId: string): Promise
       .sort((a, b) => b.rank - a.rank)
       .map(({ rank: _rank, ...a }) => a),
     findings: discover(facts, { artistId, limit: 6, minGroup: 3 }),
+    libraryAverage,
+    songs: sorted.map((f) => ({ title: f.title, score: f.score })),
   };
 }

@@ -7,6 +7,8 @@ import { countedReleases, isVersionRelease } from '../../lib/artist-average';
 import ActionRow from '../../components/ActionRow.astro';
 import RowColumns from '../../components/RowColumns.astro';
 import { scoreHue } from '../../lib/format';
+import { ordinal } from '../../lib/today';
+import ScoreSpread from '../../components/ScoreSpread.astro';
 import AlbumCard from '../../components/AlbumCard.astro';
 import Backdrop from '../../components/Backdrop.astro';
 import CoverArt from '../../components/CoverArt.astro';
@@ -571,59 +573,30 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
       breakdown && (
         <section class="breakdown" aria-labelledby="breakdown-heading">
           <h2 id="breakdown-heading">Breakdown</h2>
-          <dl class="tiles">
-            <div>
-              <dt>Highest</dt>
-              <dd>
-                <span class="tile-value tabular tone" style={`--h: ${scoreHue(breakdown.best.score)}`}>{Math.round(breakdown.best.score)}</span>
-                <span>
-                  <a href={`/track/${breakdown.best.id}`}>{breakdown.best.title}</a>
-                  {breakdown.best.level > 0 && <span class="also"> and {breakdown.best.level} more</span>}
-                </span>
-              </dd>
-            </div>
-            <div>
-              <dt>Lowest</dt>
-              <dd>
-                <span class="tile-value tabular tone" style={`--h: ${scoreHue(breakdown.worst.score)}`}>{Math.round(breakdown.worst.score)}</span>
-                <span>
-                  <a href={`/track/${breakdown.worst.id}`}>{breakdown.worst.title}</a>
-                  {breakdown.worst.level > 0 && <span class="also"> and {breakdown.worst.level} more</span>}
-                </span>
-              </dd>
-            </div>
-            <div>
-              <dt>Range</dt>
-              <dd>
-                <span class="tile-value tabular">{Math.round(breakdown.best.score - breakdown.worst.score)}</span>
-                <span>
-                  {breakdown.steadiness === 'steady' ? 'Steadier than most' : breakdown.steadiness === 'uneven' ? 'More uneven than most' : 'About as even as most'}
-                </span>
-              </dd>
-            </div>
-            <div>
-              <dt>Against your average</dt>
-              <dd>
-                <span class="tile-value tabular">
-                  {breakdown.versusLibrary >= 0 ? '+' : '−'}
-                  {Math.abs(Math.round(breakdown.versusLibrary))}
-                </span>
-                <span>Median {Math.round(breakdown.median)} over {breakdown.rated} tracks</span>
-              </dd>
-            </div>
-            {breakdown.rank && breakdown.rank.of > 1 && (
-              <div>
-                <dt>Rank</dt>
-                <dd>
-                  <span class="tile-value tabular">
-                    {breakdown.rank.position}
-                    <span class="of"> of {breakdown.rank.of}</span>
-                  </span>
-                  <a href="/artists">Among artists you’ve rated</a>
-                </dd>
-              </div>
-            )}
-          </dl>
+          {/* One figure to lead (Cillian, 15 Dec: five equal boxes said little), then every song as a dot. */}
+          <p class="headline">
+            <span class="headline-score tabular" style={`--h: ${scoreHue(breakdown.median)}`}>{Math.round(breakdown.median)}</span>
+            <span class="headline-words">
+              <span class="headline-what">Median of {breakdown.rated} rated songs</span>
+              <span>
+                <b class="tabular">{breakdown.versusLibrary >= 0 ? '+' : '−'}{Math.abs(Math.round(breakdown.versusLibrary))}</b> against your average
+                {breakdown.rank && breakdown.rank.of > 1 && (
+                  <>
+                    {' · '}
+                    <a href="/artists"><b class="tabular">{ordinal(breakdown.rank.position)}</b> of {breakdown.rank.of} artists you’ve rated</a>
+                  </>
+                )}
+              </span>
+            </span>
+          </p>
+          <ScoreSpread
+            songs={breakdown.songs}
+            median={breakdown.median}
+            average={breakdown.libraryAverage}
+            best={{ ...breakdown.best, href: `/track/${breakdown.best.id}` }}
+            worst={{ ...breakdown.worst, href: `/track/${breakdown.worst.id}` }}
+            steadiness={breakdown.steadiness}
+          />
           {/* The arc and the ranking side by side where there is room. */}
           <div class="breakdown-pair">
           {showArc && (
@@ -639,11 +612,11 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
                 {breakdown.albums.map((a) => (
                   <li>
                     <a href={`/album/${a.id}`}>{a.title}</a>
-                    <span class="ranked-score tabular">{Math.round(a.average)}</span>
+                    <span class="ranked-score tabular" style={`--h: ${scoreHue(a.average)}`}>{Math.round(a.average)}</span>
                     <span class="muted small tabular ranked-rated">
                       {a.tracks}{a.of && a.of > a.tracks ? ` of ${a.of}` : ''} rated
                     </span>
-                    <span class="bar" aria-hidden="true"><span style={`--share: ${albumShare(a.average)}%`} /></span>
+                    <span class="bar" aria-hidden="true"><span style={`--share: ${albumShare(a.average)}%; --h: ${scoreHue(a.average)}`} /></span>
                   </li>
                 ))}
               </ol>
@@ -1674,86 +1647,45 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
     font-weight: 650;
   }
 
-  .tiles {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
-    gap: var(--space-3);
-    margin: 0;
+  /* The lead: their median, large in its colour, and what it means beside it. */
+  .headline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
   }
 
-  @media (max-width: 47.99rem) {
-    .tiles {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .tiles > div:last-child:nth-child(odd) {
-      grid-column: 1 / -1;
-    }
+  .headline-score {
+    color: oklch(var(--score-l) var(--score-c) var(--h));
+    font-size: clamp(3rem, 2.4rem + 2vw, 4.25rem);
+    font-weight: 850;
+    letter-spacing: -0.04em;
+    line-height: 0.9;
   }
 
-  .tiles > div {
-    /* Without this a long title, kept to one line, widens the whole page. */
-    min-width: 0;
-    display: grid;
-    align-content: start;
-    gap: var(--space-1);
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-l, var(--radius-m));
-    background: color-mix(in srgb, var(--surface-1) 85%, transparent);
-  }
-
-  /* Labelled as the front page's tiles are. */
-  .tiles dt {
-    color: var(--text-muted);
-    font-size: 0.72rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
-  .tiles dd {
+  .headline-words {
     display: grid;
     gap: 2px;
-    margin: 0;
-    min-width: 0;
     color: var(--text-muted);
-    font-size: var(--step--1);
   }
 
-  .tiles dd > :not(.tile-value) {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .tiles a {
+  .headline-what {
     color: var(--text);
+    font-size: var(--step-1);
+    font-weight: 700;
+  }
+
+  .headline-words b {
+    color: var(--text);
+  }
+
+  .headline-words a {
+    color: inherit;
     text-decoration: none;
   }
 
-  .tiles a:hover {
+  .headline-words a:hover {
     text-decoration: underline;
-  }
-
-  .tile-value {
-    color: var(--text);
-    font-size: clamp(2rem, 1.6rem + 1.4vw, 2.5rem);
-    font-weight: 850;
-    letter-spacing: -0.04em;
-    line-height: 1.05;
-  }
-
-  /* A score among them, in its colour. */
-  .tile-value.tone {
-    color: oklch(var(--score-l) var(--score-c) var(--h));
-  }
-
-  .tile-value .of {
-    color: var(--text-muted);
-    font-size: var(--step-0);
-    font-weight: 600;
-    letter-spacing: 0;
   }
 
   .ranked-albums {
@@ -1792,6 +1724,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
   }
 
   .ranked-score {
+    color: oklch(var(--score-l) var(--score-c) var(--h));
     font-weight: 750;
   }
 
@@ -1811,7 +1744,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
     width: var(--share);
     height: 100%;
     border-radius: inherit;
-    background: color-mix(in srgb, var(--accent) 70%, transparent);
+    background: oklch(var(--score-l) var(--score-c) var(--h));
   }
 
   /* Phones: the art fills the column, left edge with the text; capped on

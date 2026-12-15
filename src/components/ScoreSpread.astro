@@ -1,0 +1,266 @@
+---
+/**
+ * Every rated song as a dot along the scores, stacked where they meet, each
+ * in its score's colour: where an artist's songs sit at a glance. The middle
+ * (median) is marked above, your library's average below, and the lowest
+ * and highest songs are named at the ends. Hover a dot for the song.
+ * Drawn from the scores alone; the words beside it say the same for a
+ * screen reader.
+ */
+import { scoreHue } from '../lib/format';
+
+interface Props {
+  songs: { title: string; score: number }[];
+  median: number;
+  /** Your whole library's average, marked for comparison. */
+  average: number;
+  best: { title: string; href: string; score: number; level: number };
+  worst: { title: string; href: string; score: number; level: number };
+  /** How even these songs are, against other artists'. */
+  steadiness: 'steady' | 'typical' | 'uneven';
+}
+
+const { songs, median, average, best, worst, steadiness } = Astro.props;
+
+// From the nearest ten under the lowest (never above 40) to 100: the room the songs use.
+const lo = Math.min(40, Math.floor(Math.min(worst.score, average) / 10) * 10);
+const at = (score: number) => `${(((score - lo) / (100 - lo)) * 100).toFixed(2)}%`;
+
+// Stacked by whole score; the dots shrink as a stack grows, the plot never past 5.5rem.
+const bins = new Map<number, { title: string; score: number }[]>();
+for (const s of songs) {
+  const k = Math.round(s.score);
+  bins.set(k, [...(bins.get(k) ?? []), s]);
+}
+const tallest = Math.max(1, ...[...bins.values()].map((b) => b.length));
+const dot = Math.max(4, Math.min(10, Math.floor(88 / tallest)));
+const height = Math.max(dot * tallest, 40);
+const ticks = Array.from({ length: Math.floor((100 - lo) / 20) + 1 }, (_, i) => 100 - i * 20).filter((t) => t >= lo);
+
+// A label near either end hangs inward, so it never runs off the page.
+const anchor = (score: number) => {
+  const share = (score - lo) / (100 - lo);
+  return share > 0.85 ? 'to-left' : share < 0.15 ? 'to-right' : '';
+};
+
+const range = Math.round(best.score - worst.score);
+const evenness = steadiness === 'steady' ? 'steadier than most' : steadiness === 'uneven' ? 'more uneven than most' : 'about as even as most';
+const summary = `${songs.length} rated songs from ${Math.round(worst.score)} to ${Math.round(best.score)}, median ${Math.round(median)}, against your average of ${Math.round(average)}.`;
+---
+
+<figure class="spread">
+  <div class="plot" role="img" aria-label={summary} style={`--plot: ${height}px; --dot: ${dot}px`}>
+    <span class="mark median" style={`left: ${at(median)}`}>
+      <span class:list={['mark-label', anchor(median)]}>Median <b class="tabular">{Math.round(median)}</b></span>
+    </span>
+    <span class="mark average" style={`left: ${at(average)}`}></span>
+    {
+      [...bins].map(([score, list]) =>
+        list.map((s, i) => (
+          <span
+            class="dot"
+            style={`left: ${at(score)}; bottom: ${i * dot}px; --h: ${scoreHue(s.score)}`}
+            title={`${s.title}: ${Math.round(s.score)}`}
+          />
+        )),
+      )
+    }
+  </div>
+  <div class="axis" aria-hidden="true">
+    {ticks.map((t) => <span class:list={["tabular", anchor(t)]} style={`left: ${at(t)}`}>{t}</span>)}
+  </div>
+  <div class="axis below" aria-hidden="true">
+    <span class:list={['average-label', anchor(average)]} style={`left: ${at(average)}`}>Your average <b class="tabular">{Math.round(average)}</b></span>
+  </div>
+  <figcaption>
+    <p class="end">
+      <span class="end-label">Lowest</span>
+      <span class="end-song">
+        <b class="tabular tone" style={`--h: ${scoreHue(worst.score)}`}>{Math.round(worst.score)}</b>
+        <a href={worst.href}>{worst.title}</a>{worst.level > 0 && <span class="muted"> and {worst.level} more</span>}
+      </span>
+    </p>
+    <p class="range muted">{range} points apart, {evenness}</p>
+    <p class="end high">
+      <span class="end-label">Highest</span>
+      <span class="end-song">
+        <b class="tabular tone" style={`--h: ${scoreHue(best.score)}`}>{Math.round(best.score)}</b>
+        <a href={best.href}>{best.title}</a>{best.level > 0 && <span class="muted"> and {best.level} more</span>}
+      </span>
+    </p>
+  </figcaption>
+</figure>
+
+<style>
+  .spread {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+    min-width: 0;
+  }
+
+  /* Room above for the median's label; the dots sit on the floor. */
+  .plot {
+    position: relative;
+    height: var(--plot);
+    margin-top: 1.6rem;
+    margin-inline: calc(var(--dot) / 2);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .dot {
+    position: absolute;
+    width: var(--dot);
+    height: var(--dot);
+    border-radius: 50%;
+    background: oklch(var(--score-l) var(--score-c) var(--h));
+    /* A ring of the page between neighbours, so a stack reads as dots. */
+    box-shadow: 0 0 0 1px var(--bg);
+    translate: -50% 0;
+  }
+
+  .dot:hover {
+    scale: 1.6;
+    z-index: 1;
+  }
+
+  .mark {
+    position: absolute;
+    bottom: 0;
+    width: 0;
+    border-left: 2px solid var(--text);
+  }
+
+  .median {
+    top: -0.35rem;
+  }
+
+  .average {
+    top: 0;
+    bottom: -1.9rem;
+    border-left: 1px dashed var(--text-muted);
+  }
+
+  .mark-label,
+  .average-label {
+    position: absolute;
+    white-space: nowrap;
+    font-size: var(--step--1);
+    color: var(--text-muted);
+    translate: -50% 0;
+  }
+
+  .mark-label.to-left,
+  .average-label.to-left,
+  .axis span.to-left {
+    translate: -100% 0;
+  }
+
+  .mark-label.to-right,
+  .average-label.to-right,
+  .axis span.to-right {
+    translate: 0 0;
+  }
+
+  .mark-label {
+    bottom: 100%;
+    left: 0;
+    padding-bottom: 2px;
+  }
+
+  .mark-label b,
+  .average-label b {
+    color: var(--text);
+  }
+
+  .axis {
+    position: relative;
+    height: 1.2rem;
+    margin-inline: calc(var(--dot) / 2);
+    color: var(--text-muted);
+    font-size: 0.72rem;
+  }
+
+  .axis span {
+    position: absolute;
+    translate: -50% 0;
+  }
+
+  .axis.below {
+    height: 1.3rem;
+  }
+
+  /* The ends named, and the distance between them. */
+  figcaption {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: end;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+  }
+
+  .end {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .end.high {
+    text-align: right;
+  }
+
+  .end-label {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .end-song {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .end-song b {
+    margin-right: var(--space-2);
+    font-size: var(--step-1);
+    font-weight: 850;
+  }
+
+  .end-song a {
+    color: var(--text);
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .end-song a:hover {
+    text-decoration: underline;
+  }
+
+  .tone {
+    color: oklch(var(--score-l) var(--score-c) var(--h));
+  }
+
+  .range {
+    font-size: var(--step--1);
+    text-align: center;
+  }
+
+  /* Phones: the ends one over the other, the distance under them. */
+  @media (max-width: 34rem) {
+    figcaption {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .end.high {
+      order: -1;
+      text-align: left;
+    }
+
+    .range {
+      text-align: left;
+    }
+  }
+</style>
