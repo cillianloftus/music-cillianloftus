@@ -40,10 +40,10 @@ function plenty(): Candidate[] {
 const minutes = (list: Candidate[], spotify = true) => list.filter((c) => c.spotify === spotify).reduce((m, c) => m + (c.ms ?? 0), 0) / MIN;
 
 describe('today’s playlist', () => {
-  it('runs to about two hours of Spotify songs', () => {
+  it('runs to about three hours of Spotify songs', () => {
     const list = assemble(plenty(), { seed: '2026-12-14' });
-    expect(minutes(list)).toBeGreaterThanOrEqual(120);
-    expect(minutes(list)).toBeLessThan(125);
+    expect(minutes(list)).toBeGreaterThanOrEqual(180);
+    expect(minutes(list)).toBeLessThan(185);
   });
 
   it('mixes the pools roughly by their shares', () => {
@@ -60,7 +60,7 @@ describe('today’s playlist', () => {
       plenty().filter((c) => c.pool !== 'anniversary'),
       { seed: 'x' },
     );
-    expect(minutes(list)).toBeGreaterThanOrEqual(120);
+    expect(minutes(list)).toBeGreaterThanOrEqual(180);
   });
 
   it('keeps one artist from crowding it, and never twice in a row', () => {
@@ -71,10 +71,10 @@ describe('today’s playlist', () => {
     for (let i = 1; i < list.length; i++) expect(list[i]!.artist).not.toBe(list[i - 1]!.artist);
   });
 
-  it('adds songs only on the site beyond the two hours, up to an hour of them', () => {
+  it('adds songs only on the site beyond the three hours, up to an hour of them', () => {
     const files = Array.from({ length: 40 }, (_, i) => song('liked', `file-${i}`, 95, { spotify: false, local: true }));
     const list = assemble([...plenty(), ...files], { seed: 'y' });
-    expect(minutes(list)).toBeGreaterThanOrEqual(120);
+    expect(minutes(list)).toBeGreaterThanOrEqual(180);
     expect(minutes(list, false)).toBeGreaterThan(0);
     expect(minutes(list, false)).toBeLessThanOrEqual(60);
   });

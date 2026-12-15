@@ -4,7 +4,7 @@
  * loves and has not played lately, songs played often and never rated,
  * anniversaries (albums out on this date, birthdays) he is likely to like,
  * new music, and unrated songs predicted to suit him (predict.ts). About
- * two hours of what Spotify can play; songs he has only as his own files
+ * three hours of what Spotify can play; songs he has only as his own files
  * join on the site, up to an hour more.
  *
  * assemble() is pure and tested; buildToday() gathers the candidates (once
@@ -25,7 +25,8 @@ export type Pool = 'liked' | 'played' | 'anniversary' | 'new' | 'predicted';
 
 /** Each pool's share of the Spotify time, before any runs short. */
 export const SHARES: Record<Pool, number> = { liked: 0.3, played: 0.15, anniversary: 0.2, new: 0.15, predicted: 0.2 };
-const SPOTIFY_MS = 2 * 60 * 60 * 1000;
+/** Three hours (Cillian, 15 Dec; it was two). */
+const SPOTIFY_MS = 3 * 60 * 60 * 1000;
 const LOCAL_MS = 60 * 60 * 1000;
 /** A song of unknown length counts as this long. */
 const TYPICAL_MS = 210_000;
@@ -71,7 +72,7 @@ export function noteNow(why: string, ratedSince: boolean): string {
 
 /**
  * The day's list from the candidates: each pool fills toward its share of
- * the two hours, the one furthest behind its share choosing next, so the
+ * the three hours, the one furthest behind its share choosing next, so the
  * pools come interleaved; a pool that runs dry leaves its time to the
  * rest. No song twice, no more than three by one artist or two from one
  * album, and no artist twice in a row. The order within a pool is its
