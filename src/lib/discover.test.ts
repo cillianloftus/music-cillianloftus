@@ -117,6 +117,26 @@ describe('discover', () => {
   });
 });
 
+describe('a pattern needs proof beyond one album', () => {
+  // Tomas Moreno on 15 Dec: additional engineering on Ants From Up There
+  // alone, Cillian's favourite album, "averaging 97".
+  const favourite = (f: TrackFact, i: number): TrackFact =>
+    f.albumId === 'album3' ? { ...f, score: 96 + (i % 4), credits: [...f.credits, credit('moreno', 'engineer', { family: 'engineering' })] } : f;
+
+  it('says nothing about someone credited only on a favourite album', () => {
+    const found = discover(library().map(favourite), { limit: 60 });
+    expect(found.find((f) => f.key.includes('moreno'))).toBeUndefined();
+  });
+
+  it('still finds someone whose credits score high across albums', () => {
+    // The same engineer on two albums' tracks, both well above the rest.
+    const facts = library().map((f, i) =>
+      f.albumId === 'album3' || f.albumId === 'album5' ? { ...f, score: 96 + (i % 4), credits: [...f.credits, credit('moreno', 'engineer', { family: 'engineering' })] } : f,
+    );
+    expect(discover(facts, { limit: 60 }).find((f) => f.key === 'credit:engineering:moreno:engineer')).toBeDefined();
+  });
+});
+
 describe('favouriteScore', () => {
   it('is the rating alone until there is listening history', () => {
     expect(favouriteScore(92, 0, 0)).toBe(92);

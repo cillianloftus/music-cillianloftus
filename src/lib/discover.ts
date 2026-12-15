@@ -608,10 +608,31 @@ function groupsOf(facts: TrackFact[], opts: Options): Group[] {
   return [...groups.values()];
 }
 
+/**
+ * The group's tracks less its biggest album's (Cillian, 15 Dec): Tomas
+ * Moreno's additional engineering "averaging 97" was all on Ants From Up
+ * There, his favourite album, so it said he loves that album, the long way
+ * round. A group about someone or something other than an album has to hold
+ * without the album most of it comes from. Null when it needs no such proof
+ * (an album group, or one album's page, where every track shares it).
+ */
+function withoutBiggestAlbum(ids: Set<string>, byId: Map<string, TrackFact>, kind: string, opts: Options): string[] | null {
+  if (kind === 'album' || opts.albumId) return null;
+  const count = new Map<string, number>();
+  for (const id of ids) {
+    const album = byId.get(id)?.albumId;
+    if (album) count.set(album, (count.get(album) ?? 0) + 1);
+  }
+  let biggest: string | null = null;
+  for (const [album, n] of count) if (!biggest || n > count.get(biggest)!) biggest = album;
+  return [...ids].filter((id) => byId.get(id)?.albumId !== biggest);
+}
+
 /** How a group's tracks compare with all the others, as a finding when they clearly differ. */
 function groupFindings(facts: TrackFact[], opts: Options, tally: Tally): Finding[] {
   const min = opts.minGroup ?? (facts.length > 60 ? 4 : 3);
   const all = facts.map((f) => f.score);
+  const byId = new Map(facts.map((f) => [f.id, f]));
   const out: Finding[] = [];
   const groups = groupsOf(facts, opts).filter((g) => g.scores.length >= min && facts.length - g.scores.length >= min);
   // A credit that covers the same tracks as an artist group says nothing new.
@@ -627,6 +648,13 @@ function groupFindings(facts: TrackFact[], opts: Options, tally: Tally): Finding
     const { diff, t, df } = separation(g.scores, rest);
     tally.tests++;
     if (Math.abs(diff) < 3 || Math.abs(t) < 1.5) continue;
+    // Still true beyond its biggest album, or it is only that album talking.
+    const beyond = withoutBiggestAlbum(g.ids, byId, g.kind, opts);
+    if (beyond) {
+      if (beyond.length < min) continue;
+      const again = separation(beyond.map((id) => byId.get(id)!.score), rest);
+      if (Math.sign(again.diff) !== Math.sign(diff) || Math.abs(again.diff) < 3 || Math.abs(again.t) < 1.5) continue;
+    }
     const m = mean(g.scores);
     out.push({
       p: pValue(t, df),
@@ -807,6 +835,7 @@ function gutFindings(facts: TrackFact[], opts: Options, tally: Tally): Finding[]
   const both = facts.filter((f) => f.gut !== null);
   if (both.length < 10) return [];
   const gap = new Map(both.map((f) => [f.id, f.gut! - f.score]));
+  const byId = new Map(both.map((f) => [f.id, f]));
   const out: Finding[] = [];
   for (const g of groupsOf(both, opts)) {
     if (!['artist', 'genre', 'credit:production', 'decade', 'type'].includes(g.kind) || g.ids.size < 4 || both.length - g.ids.size < 4) continue;
@@ -815,6 +844,12 @@ function gutFindings(facts: TrackFact[], opts: Options, tally: Tally): Finding[]
     const { diff, t, df } = separation(inside, outside);
     tally.tests++;
     if (Math.abs(diff) < 4 || Math.abs(t) < 1.5) continue;
+    const beyond = withoutBiggestAlbum(g.ids, byId, g.kind, opts);
+    if (beyond) {
+      if (beyond.length < 4) continue;
+      const again = separation(beyond.map((id) => gap.get(id)!), outside);
+      if (Math.sign(again.diff) !== Math.sign(diff) || Math.abs(again.diff) < 4 || Math.abs(again.t) < 1.5) continue;
+    }
     out.push({
       p: pValue(t, df),
       key: `gut:${g.kind}:${g.key}`,

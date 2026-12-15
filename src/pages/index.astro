@@ -260,6 +260,40 @@ if (lovedRating) {
     const next = (): { url: string; into: HTMLElement; part: boolean } =>
       parts.length ? { url: `/home/${parts[0]}`, into: more, part: true } : { url: `/home-feed?seed=${seed}&page=${page}`, into: feed, part: false };
 
+    // The feed packs tight (Cillian, 15 Dec: "seamless with no gaps"): each
+    // card, in order, goes under whichever column is shortest, placed
+    // exactly. The cards keep their order in the page for screen readers
+    // and keys, and a new page never moves one already there.
+    const lay = () => {
+      const cards = [...feed.querySelectorAll<HTMLElement>(':scope > .feed-card')];
+      if (!cards.length) return;
+      const style = getComputedStyle(feed);
+      const gap = Number.parseFloat(style.columnGap) || 0;
+      const least = Number.parseFloat(style.getPropertyValue('--feed-col')) * Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 336;
+      const width = feed.clientWidth;
+      const cols = Math.max(1, Math.floor((width + gap) / (least + gap)));
+      const colWidth = (width - gap * (cols - 1)) / cols;
+      for (const card of cards) card.style.width = `${colWidth}px`;
+      const heights = cards.map((card) => card.getBoundingClientRect().height);
+      const tops = new Array<number>(cols).fill(0);
+      cards.forEach((card, i) => {
+        const c = tops.indexOf(Math.min(...tops));
+        card.style.translate = `${c * (colWidth + gap)}px ${tops[c]}px`;
+        tops[c] += heights[i] + gap;
+      });
+      feed.style.height = `${Math.max(0, Math.max(...tops) - gap)}px`;
+      feed.classList.add('laid');
+      for (const card of cards) sizes.observe(card);
+    };
+    let pending = 0;
+    const relay = () => {
+      cancelAnimationFrame(pending);
+      pending = requestAnimationFrame(lay);
+    };
+    // A wider window, a bigger text size, a card that grows: lay out again.
+    const sizes = new ResizeObserver(relay);
+    sizes.observe(feed);
+
     const near = () => end.getBoundingClientRect().top < innerHeight * 2.5;
 
     const load = async () => {
@@ -280,10 +314,8 @@ if (lovedRating) {
           end.hidden = true;
         } else {
           feedSection.hidden = false;
-          const block = document.createElement('div');
-          block.className = 'feed-page';
-          feed.appendChild(block);
-          addContent(block, html);
+          addContent(feed, html);
+          lay();
           page += 1;
         }
         failures = 0;
@@ -319,20 +351,26 @@ if (lovedRating) {
     padding-top: var(--space-5);
   }
 
-  /* The feed: one column on a phone, more where there is room, each card
-     its own height. */
+  /* The feed: one column on a phone, more where there is room (each at
+     least --feed-col), each card its own height, packed with no holes by
+     the script (lay). Until it runs, a plain grid. */
   .feed {
+    --feed-col: 21;
+    position: relative;
     display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
+    align-items: start;
+    gap: var(--space-4);
   }
 
-  .feed :global(.feed-page) {
-    columns: 21rem auto;
-    column-gap: var(--space-4);
+  .feed.laid {
+    display: block;
   }
 
-  .feed :global(.feed-page > *) {
-    break-inside: avoid;
-    margin-bottom: var(--space-4);
+  .feed.laid > :global(.feed-card) {
+    position: absolute;
+    top: 0;
+    left: 0;
   }
 
   /* The sections, as they arrive, spaced as the rest of the page. */
