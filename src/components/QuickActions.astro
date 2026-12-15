@@ -94,9 +94,9 @@
         const res = await fetch('/api/write/player', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ action: 'queue', track: info.spotifyId }),
+          body: JSON.stringify(info.kind === 'album' ? { action: 'queue', album: info.spotifyId } : { action: 'queue', track: info.spotifyId }),
         }).catch(() => null);
-        status.textContent = res?.ok ? 'Added to the queue.' : 'Spotify could not take it just now.';
+        status.textContent = res?.ok ? (info.kind === 'album' ? 'The album is in the queue.' : 'Added to the queue.') : 'Spotify could not take it just now.';
         if (res?.ok) window.setTimeout(() => dialog.close(), 700);
         return;
       }
@@ -128,7 +128,7 @@
       }
       if (info?.spotifyId) {
         actions.push({ label: kind === 'track' ? (info.audio ? 'Play on Spotify' : 'Play') : info.audio ? 'Play album on Spotify' : 'Play album', icon: 'play', run: play(info, false) });
-        if (kind === 'track') actions.push({ label: 'Add to queue', icon: 'queue', run: play(info, true) });
+        actions.push({ label: kind === 'track' ? 'Add to queue' : 'Add album to queue', icon: 'queue', run: play(info, true) });
       }
       actions.push({ label: info?.depth === 'gut' ? 'Rate in full' : info?.depth ? 'Rate again' : 'Rate', icon: 'rate', href: rate });
       actions.push({ label: kind === 'track' ? 'Open song' : 'Open album', icon: 'open', href: `/${kind}/${id}` });

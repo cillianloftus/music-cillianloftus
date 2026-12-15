@@ -128,8 +128,8 @@ export type PlayerCommand =
       /** The device the last start went to (a mixed queue's next song): no looking it up again. */
       device?: string;
     }
-  /** A track after the one playing (long-press, Add to queue). */
-  | { action: 'queue'; track: string };
+  /** A track, or a whole album's tracks in order, after what is queued (long-press, Add to queue). */
+  | { action: 'queue'; track?: string; album?: string };
 
 /** What kind of device the command was sent from, so the music starts there. */
 export type Origin = 'phone' | 'computer';
@@ -194,12 +194,21 @@ async function albumOf(client: SpotifyClient, track: string): Promise<string | u
   return found?.album?.id ?? undefined;
 }
 
+/** An album's tracks on Spotify, in order (the first fifty: Spotify's page). */
+async function albumTrackIds(client: SpotifyClient, album: string): Promise<string[]> {
+  const page = await client.get<{ items: { id: string | null }[] }>(`/albums/${album}/tracks?limit=50&market=${MARKET}`);
+  return page.items.flatMap((t) => (t.id ? [t.id] : []));
+}
+
 /** Carries out a command; for a start, answers the device it went to (undefined: wherever was playing). */
 export async function control(client: SpotifyClient, command: PlayerCommand, from?: Origin): Promise<string | undefined> {
   // A song started on its own plays inside its album (looked up once, not on each try).
   // One a mixed queue starts (alone) plays by itself: the queue says what follows.
   const album =
     command.action === 'start' && !command.alone ? (command.album ?? (command.track ? await albumOf(client, command.track) : undefined)) : undefined;
+  // An album queued goes in song by song, in its order: Spotify's queue takes one track a request.
+  const queued =
+    command.action === 'queue' ? (command.album ? await albumTrackIds(client, command.album) : command.track ? [command.track] : []) : [];
   const send = async (deviceId?: string) => {
     const device = deviceId ? `device_id=${deviceId}` : '';
     const q = (extra: string) => [extra, device].filter(Boolean).join('&');
@@ -219,7 +228,8 @@ export async function control(client: SpotifyClient, command: PlayerCommand, fro
       case 'repeat':
         return client.put(`/me/player/repeat?${q(`state=${command.mode}`)}`, undefined);
       case 'queue':
-        return client.post(`/me/player/queue?${q(`uri=${encodeURIComponent(`spotify:track:${command.track}`)}`)}`, undefined);
+        for (const track of queued) await client.post(`/me/player/queue?${q(`uri=${encodeURIComponent(`spotify:track:${track}`)}`)}`, undefined);
+        return;
       case 'start': {
         const body = album
           ? { context_uri: `spotify:album:${album}`, ...(command.track ? { offset: { uri: `spotify:track:${command.track}` } } : {}) }

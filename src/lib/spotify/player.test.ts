@@ -87,6 +87,25 @@ describe('now playing', () => {
     expect(calls).toEqual([['PUT', '/me/player/play?', { uris: [`spotify:track:${'t'.repeat(22)}`] }]]);
   });
 
+  it('queues a whole album, its songs in order, one request each', async () => {
+    const { client, calls } = fakeClient();
+    const album = 'a'.repeat(22);
+    const tracks = ['1', '2', '3'].map((n) => n.repeat(22));
+    const get = client.get;
+    (client as { get: unknown }).get = async (path: string) =>
+      path.startsWith(`/albums/${album}/tracks`) ? { items: tracks.map((id) => ({ id })) } : get(path);
+    await control(client, { action: 'queue', album });
+    expect(calls.map(([method, path]) => `${method} ${path}`)).toEqual(
+      tracks.map((id) => `POST /me/player/queue?uri=${encodeURIComponent(`spotify:track:${id}`)}`),
+    );
+  });
+
+  it('queues one song as before', async () => {
+    const { client, calls } = fakeClient();
+    await control(client, { action: 'queue', track: 't'.repeat(22) });
+    expect(calls).toEqual([['POST', `/me/player/queue?uri=${encodeURIComponent(`spotify:track:${'t'.repeat(22)}`)}`, undefined]]);
+  });
+
   it('wakes a phone when nothing is playing anywhere, and tries once more', async () => {
     const { client, calls } = fakeClient(new SpotifyError('no active device', 404));
     await control(client, { action: 'start', track: 't'.repeat(22) });

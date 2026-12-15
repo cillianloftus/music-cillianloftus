@@ -6,8 +6,8 @@ import { control, nowPlaying, PlayerError, upNext, type PlayerCommand } from '..
 
 /**
  * Now playing, for the signed-in listener: GET is what Spotify is playing,
- * POST a command (play, pause, next, previous, seek, shuffle, repeat, or
- * start a track or album). Behind Access like every /api/write route.
+ * POST a command (play, pause, next, previous, seek, shuffle, repeat,
+ * start a track or album, or queue one). Behind Access like every /api/write route.
  * Polled every few seconds: beyond the token, only the song's library
  * names, by Spotify id, held in the Worker (now-names.ts).
  */
@@ -18,7 +18,9 @@ const command = z.discriminatedUnion('action', [
   z.object({ action: z.literal('seek'), positionMs: z.number().int().min(0).max(24 * 3_600_000) }),
   z.object({ action: z.literal('shuffle'), on: z.boolean() }),
   z.object({ action: z.literal('repeat'), mode: z.enum(['off', 'track', 'context']) }),
-  z.object({ action: z.literal('queue'), track: spotifyId }),
+  z
+    .object({ action: z.literal('queue'), track: spotifyId.optional(), album: spotifyId.optional() })
+    .refine((c) => c.track || c.album, 'A track or an album to queue.'),
   z
     // alone: the song by itself, not its album (a mixed queue plays what follows itself).
     .object({
