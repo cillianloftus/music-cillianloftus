@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers';
 import { pictureAt, pictureSrcset } from '../../lib/pictures';
 import Base from '../../layouts/Base.astro';
 import Shelf from '../../components/Shelf.astro';
+import { countedReleases, isVersionRelease } from '../../lib/artist-average';
 import ActionRow from '../../components/ActionRow.astro';
 import RowColumns from '../../components/RowColumns.astro';
 import { scoreHue } from '../../lib/format';
@@ -120,7 +121,7 @@ const asPeople = (list: SampledArtist[], way: 'from' | 'by') =>
 // or singles into EPs hid what was what (Lil Nas X, 15 Nov).
 // Remix singles and EPs ("Illusion (Honey Dijon remix)") are versions of a
 // song, not releases to browse past: their own tile, after the rest.
-const isVersion = (a: { type: string; title: string }) => (a.type === 'single' || a.type === 'ep') && splitVersion(a.title).version !== null;
+const isVersion = isVersionRelease;
 const versionReleases = albums.filter(isVersion);
 const releases = albums.filter((a) => !isVersion(a));
 const SHELVES = [
@@ -188,7 +189,9 @@ const captionOf = (img: (typeof images)[number]) =>
 // The wash behind the name: their best-rated album's cover, else the latest.
 const rated = albums.filter((a) => a.quality_score != null).sort((a, b) => b.quality_score! - a.quality_score!);
 const backdrop = (rated[0] ?? albums[0])?.art_key ?? null;
-const scores = rated.map((a) => a.quality_score!);
+// The average leaves out releases that only repeat a score (artist-average.ts: versions, singles of album songs).
+const counted = await countedReleases(rated);
+const scores = counted.map((a) => a.quality_score!);
 const releaseAverage = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
 // A collective with no rated releases of its own (Glory Sound Prep) is
 // judged by its rated songs together.
@@ -282,9 +285,8 @@ const count = albums.length ? `${albums.length} ${albums.length === 1 ? 'release
 const facts = [
   active && count ? `${count} ${span}` : count,
   active && count ? null : span,
-  average !== null ? `averaging ${average} across ${rated.length} rated` : null,
+  average !== null ? `averaging ${average} across ${counted.length} rated` : null,
 ].filter(Boolean);
-import { splitVersion } from '../../lib/versions';
 import { togetherHeading } from '../../lib/collective';
 import { collectiveAbout } from '../../lib/collective-about';
 import CollectiveAbout from '../../components/CollectiveAbout.astro';
@@ -393,7 +395,7 @@ import CollectiveAbout from '../../components/CollectiveAbout.astro';
                 </span>
               )}
               <span class="verdict-facts">
-                {releaseAverage !== null && <span>Average of {rated.length} rated {rated.length === 1 ? 'release' : 'releases'}</span>}
+                {releaseAverage !== null && <span>Average of {counted.length} rated {counted.length === 1 ? 'release' : 'releases'}</span>}
                 {songsAverage !== null && <span>Average of {collective!.rated} rated {collective!.rated === 1 ? 'song' : 'songs'} together</span>}
                 {count && <span class="muted">{[active ? `${count} ${span}` : count, active ? null : span].filter(Boolean).join(' · ')}</span>}
                 {
