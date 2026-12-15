@@ -126,7 +126,7 @@ const error = Astro.url.searchParams.get('error');
                     <span>
                       <CreditLine credits={r.credits} />
                     </span>
-                    <span class="why">
+                    <span class="why row-note">
                       {s.why}
                       {s.localOnly && <span class="only"> · your file</span>}
                     </span>
@@ -247,6 +247,7 @@ const error = Astro.url.searchParams.get('error');
   .why {
     color: var(--text-muted);
     font-size: var(--step--1);
+    line-height: 1.35;
   }
 
   .only {

@@ -176,6 +176,12 @@ const { href, title, hiddenTitle, artKey = null, artTitle, rank, score = null, r
     text-decoration: underline;
   }
 
+  /* A note (why a song is here) wraps rather than being cut short. */
+  .row-text > :global(.row-note) {
+    white-space: normal;
+    text-wrap: pretty;
+  }
+
   /* Lines under the title: quieter and smaller. */
   .row-text > :global(:not(.row-title)) {
     color: var(--text-muted);
