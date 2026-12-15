@@ -116,6 +116,8 @@ export async function nowPlaying(client: SpotifyClient): Promise<NowState | null
 
 export type PlayerCommand =
   | { action: 'play' | 'pause' | 'next' | 'previous' }
+  /** One of your files is starting: Spotify stops if it is playing anywhere, and nothing happens if not. */
+  | { action: 'hush' }
   | { action: 'seek'; positionMs: number }
   | { action: 'shuffle'; on: boolean }
   | { action: 'repeat'; mode: 'off' | 'track' | 'context' }
@@ -202,6 +204,15 @@ async function albumTrackIds(client: SpotifyClient, album: string): Promise<stri
 
 /** Carries out a command; for a start, answers the device it went to (undefined: wherever was playing). */
 export async function control(client: SpotifyClient, command: PlayerCommand, from?: Origin): Promise<string | undefined> {
+  // Your own file starting while Spotify plays on from its app (Cillian, 15 Dec:
+  // "the spotify song doesnt stop"). Asked first, so a Spotify already quiet is
+  // left alone rather than refusing a pause; and never an error, since the file
+  // plays either way.
+  if (command.action === 'hush') {
+    const playback = await client.get<{ is_playing?: boolean } | undefined>('/me/player').catch(() => undefined);
+    if (playback?.is_playing) await client.put('/me/player/pause', undefined).catch(() => undefined);
+    return undefined;
+  }
   // A song started on its own plays inside its album (looked up once, not on each try).
   // One a mixed queue starts (alone) plays by itself: the queue says what follows.
   const album =

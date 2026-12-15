@@ -162,3 +162,31 @@ describe('the device a start goes to', () => {
     expect(pickDevice([d('TV', true), d('Computer', true), d('Smartphone')], 'computer')?.type).toBe('Computer');
   });
 });
+
+describe('hush, as one of your files starts', () => {
+  const asking = (playing: boolean) => {
+    const calls: [string, string][] = [];
+    const call = (method: string) => async (path: string) => {
+      calls.push([method, path]);
+      return path === '/me/player' ? { is_playing: playing } : undefined;
+    };
+    return { calls, client: { get: call('GET'), put: call('PUT'), post: call('POST') } as unknown as SpotifyClient };
+  };
+
+  it('pauses Spotify when it is playing', async () => {
+    const { calls, client } = asking(true);
+    await control(client, { action: 'hush' });
+    expect(calls).toEqual([
+      ['GET', '/me/player'],
+      ['PUT', '/me/player/pause'],
+    ]);
+  });
+
+  it('leaves a quiet Spotify alone, and never fails', async () => {
+    const { calls, client } = asking(false);
+    await control(client, { action: 'hush' });
+    expect(calls).toEqual([['GET', '/me/player']]);
+    const broken = fakeClient(new SpotifyError('down', 503)).client;
+    await expect(control(broken, { action: 'hush' })).resolves.toBeUndefined();
+  });
+});

@@ -236,6 +236,9 @@ export class LocalPlayer {
         remote.at = Date.now();
         void this.sendSpotify({ action: 'play' });
       }
+      // One of your files starting or resuming: Spotify, if it plays on from its
+      // own app, stops (Cillian, 15 Dec). The server asks before pausing.
+      if (!remote) void this.sendSpotify({ action: 'hush' });
       if (this.web) void this.engine?.resume().catch(() => {});
       if (this.listen && !this.listen.startedAt) this.listen.startedAt = new Date().toISOString();
       if (this.listen) this.listen.lastAt = performance.now();

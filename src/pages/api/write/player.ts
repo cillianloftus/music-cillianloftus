@@ -14,7 +14,7 @@ import { control, nowPlaying, PlayerError, upNext, type PlayerCommand } from '..
 
 const spotifyId = z.string().regex(/^[A-Za-z0-9]{22}$/);
 const command = z.discriminatedUnion('action', [
-  z.object({ action: z.enum(['play', 'pause', 'next', 'previous']) }),
+  z.object({ action: z.enum(['play', 'pause', 'next', 'previous', 'hush']) }),
   z.object({ action: z.literal('seek'), positionMs: z.number().int().min(0).max(24 * 3_600_000) }),
   z.object({ action: z.literal('shuffle'), on: z.boolean() }),
   z.object({ action: z.literal('repeat'), mode: z.enum(['off', 'track', 'context']) }),
