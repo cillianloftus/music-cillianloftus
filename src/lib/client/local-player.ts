@@ -113,6 +113,13 @@ const RESUME = 'local-player-resume';
 /** A song left playing is picked up after a reload this soon; one left paused, for longer. */
 const RESUME_PLAYING_MS = 10 * 60_000;
 const RESUME_PAUSED_MS = 6 * 3_600_000;
+/**
+ * Spotify is only started by something done just now (Cillian, 17 Dec: it kept
+ * starting on his PC out of nowhere). Past this, a song left waiting for Spotify,
+ * a reload's song waiting for a tap, and a play from media keys or headphones
+ * on a Spotify song paused this long all stay put.
+ */
+export const SPOTIFY_STALE_MS = 10 * 60_000;
 
 interface Resume {
   queue: LocalTrack[];
@@ -342,7 +349,9 @@ export class LocalPlayer {
     // The phone's lock screen, headphones and car.
     if ('mediaSession' in navigator) {
       const actions: [MediaSessionAction, MediaSessionActionHandler][] = [
-        ['play', () => void this.play()],
+        // Headphones connecting and Windows' media keys send play too: a Spotify song paused long
+        // ago is not woken by them (it played on his PC out of nowhere, 17 Dec).
+        ['play', () => (this.remote && !this.remote.playing && Date.now() - this.remote.at > SPOTIFY_STALE_MS ? undefined : void this.play())],
         ['pause', () => this.audio.pause()],
         ['previoustrack', () => this.previous()],
         ['nexttrack', () => this.next()],
@@ -434,16 +443,17 @@ export class LocalPlayer {
     this.go(saved.index, saved.playing, saved.positionMs, true);
     // A browser that will not start sound by itself after a reload starts it at the first
     // tap or key anywhere (the frame's pages pass theirs on: wirePlayLinks).
-    if (saved.playing) this.waitingForTap = true;
+    if (saved.playing) this.waitingForTap = Date.now();
   }
 
-  /** A reload's song is to play on, and the browser wants a tap first. */
-  waitingForTap = false;
+  /** When a reload's song was left to play on, the browser wanting a tap first (0: none waits). */
+  waitingForTap = 0;
 
-  /** A tap or key anywhere: carry on, if a reload left the music waiting for one. */
+  /** A tap or key anywhere soon after: carry on, if a reload left the music waiting for one. */
   tapped(): void {
-    if (!this.waitingForTap) return;
-    this.waitingForTap = false;
+    const since = this.waitingForTap;
+    this.waitingForTap = 0;
+    if (!since || Date.now() - since > SPOTIFY_STALE_MS) return;
     if (this.audio.paused) void this.play();
   }
 
@@ -728,7 +738,7 @@ export class LocalPlayer {
       if (this.web) await this.engine?.resume().catch(() => {});
       await this.audio.play();
       this.problem = null;
-      this.waitingForTap = false;
+      this.waitingForTap = 0;
     } catch {
       // A browser may want a tap first.
       this.problem = 'Tap play to start.';
@@ -987,8 +997,9 @@ export class LocalPlayer {
     this.remoteFailed(title, 'no-device', null);
   }
 
-  /** The Spotify song waiting for Spotify to be opened somewhere: tried again on coming back to the site. */
+  /** The Spotify song waiting for Spotify to be opened somewhere: tried again on coming back to the site soon after. */
   waitingForSpotify: string | null = null;
+  private waitingSince = 0;
 
   /**
    * Spotify would not play it. With nowhere to play (the app not open on any
@@ -1012,6 +1023,7 @@ export class LocalPlayer {
       this.problem =
         reason === 'no-device' ? 'Open Spotify on this phone to play its songs; the music carries on when you come back.' : (error ?? 'Spotify would not play.');
       this.waitingForSpotify = reason === 'no-device' ? (r?.id ?? null) : null;
+      this.waitingSince = Date.now();
       if (r) {
         r.playing = false;
         this.audio.pause();
@@ -1034,6 +1046,8 @@ export class LocalPlayer {
     const r = this.remote;
     if (!r || !this.waitingForSpotify || this.waitingForSpotify !== r.id) return;
     this.waitingForSpotify = null;
+    // Hours later, coming back to the tab is not asking for music.
+    if (Date.now() - this.waitingSince > SPOTIFY_STALE_MS) return;
     this.problem = null;
     r.playing = true;
     r.at = Date.now();
