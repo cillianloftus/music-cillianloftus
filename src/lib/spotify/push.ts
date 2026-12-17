@@ -75,6 +75,8 @@ export async function ensurePlaylist(
   existingId: string | null,
   details: { name: string; description: string },
 ): Promise<Playlist> {
+  // Spotify answers 400 to a description with a line break or over its length.
+  details = { ...details, description: details.description.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION) };
   if (existingId) {
     try {
       await spotify.put(`/playlists/${existingId}`, details);

@@ -126,7 +126,7 @@ export async function todayCover(date: string, kept: TodayCover | null | undefin
       return {
         key,
         about: caption(image.description?.text ?? image.title.replace(/^File:|\.jpe?g$/gi, '')),
-        artist: image.artist?.text?.trim() || 'Unknown',
+        artist: image.artist?.text?.replace(/\s+/g, ' ').trim() || 'Unknown',
         license: image.license?.type ?? 'free licence',
         page: image.file_page,
       };

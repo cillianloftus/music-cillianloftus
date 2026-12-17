@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { sameAlbum } from './match';
-import { isSmallJpeg } from './push';
+import type { SpotifyClient } from './client';
+import { ensurePlaylist, isSmallJpeg } from './push';
+
+describe('ensurePlaylist', () => {
+  it('sends a description on one line, within Spotify’s length', async () => {
+    const sent: { description: string }[] = [];
+    const spotify = { put: async (_path: string, body: { description: string }) => void sent.push(body) } as unknown as SpotifyClient;
+    await ensurePlaylist(spotify, 'p1', { name: 'Today', description: `Cover: Original:  Nina R\n\nDerivative work:  X ${'a'.repeat(400)}` });
+    expect(sent[0].description).toMatch(/^Cover: Original: Nina R Derivative work: X a/);
+    expect(sent[0].description).not.toMatch(/\n/);
+    expect(sent[0].description.length).toBeLessThanOrEqual(300);
+  });
+});
 
 const jpeg = (size: number) => {
   const bytes = new Uint8Array(size);

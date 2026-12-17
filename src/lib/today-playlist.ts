@@ -396,8 +396,17 @@ export async function buildToday(userId: string, now = new Date(), kept: TodayPl
   return result;
 }
 
+/** The Spotify playlist's name: the day and date, "Thursday 17th December". */
+export function playlistName(date: string): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  const day = d.getUTCDate();
+  const suffix = day % 10 === 1 && day !== 11 ? 'st' : day % 10 === 2 && day !== 12 ? 'nd' : day % 10 === 3 && day !== 13 ? 'rd' : 'th';
+  const part = (options: Intl.DateTimeFormatOptions) => d.toLocaleDateString('en-GB', { ...options, timeZone: 'UTC' });
+  return `${part({ weekday: 'long' })} ${day}${suffix} ${part({ month: 'long' })}`;
+}
+
 /**
- * The day's list onto Spotify: the "Today" playlist replaced in place
+ * The day's list onto Spotify: the one playlist (named for the day) replaced in place
  * (made the first time), the songs only on the site left out.
  */
 export async function pushToday(userId: string): Promise<TodayPlaylist> {
@@ -411,7 +420,7 @@ export async function pushToday(userId: string): Promise<TodayPlaylist> {
     const { matched } = await resolveSpotifyIds(spotify, ids);
     const uris = [...new Set(ids.flatMap((id) => (matched.has(id) ? [`spotify:track:${matched.get(id)}`] : [])))];
     const playlist = await ensurePlaylist(spotify, today.spotify.playlistId, {
-      name: 'Today',
+      name: playlistName(today.date),
       description: `Made for you each morning: favourites, new music, anniversaries and songs you play but have not rated. ${today.date}, music.cillianloftus.com/today${
         today.cover ? `. Cover: ${today.cover.artist.slice(0, 60)}, Wikimedia Commons (${today.cover.license})` : ''
       }`,

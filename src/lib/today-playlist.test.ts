@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { assemble, noteNow, type Candidate, type Pool } from './today-playlist';
+import { assemble, noteNow, playlistName, type Candidate, type Pool } from './today-playlist';
+
+describe('playlistName', () => {
+  it('is the day and date', () => {
+    expect(playlistName('2026-12-17')).toBe('Thursday 17th December');
+    expect(playlistName('2027-01-01')).toBe('Friday 1st January');
+    expect(playlistName('2026-12-22')).toBe('Tuesday 22nd December');
+    expect(playlistName('2026-12-23')).toBe('Wednesday 23rd December');
+    expect(playlistName('2026-12-11')).toBe('Friday 11th December');
+    expect(playlistName('2026-12-12')).toBe('Saturday 12th December');
+  });
+});
 
 describe('noteNow', () => {
   it('leaves the predicted score to the score column', () => {

@@ -14,7 +14,7 @@ import CreditLine from '../components/CreditLine.astro';
 import EmptyState from '../components/EmptyState.astro';
 import { ownerId } from '../lib/auth/user';
 import { hydrateTracks } from '../lib/query/run';
-import { noteNow, todayPlaylist, type Pool } from '../lib/today-playlist';
+import { noteNow, playlistName, todayPlaylist, type Pool } from '../lib/today-playlist';
 import { describeDuration, formatDuration } from '../lib/format';
 
 const owner = await ownerId();
@@ -98,7 +98,7 @@ const error = Astro.url.searchParams.get('error');
                 </form>
               </div>
             )}
-            {mine && sent && <p class="note" role="status">Sent: {sent} songs are in “Today” on Spotify.</p>}
+            {mine && sent && <p class="note" role="status">Sent: {sent} songs are in “{playlistName(today.date)}” on Spotify.</p>}
             {mine && error && <p class="note error" role="alert">Spotify said: {error}</p>}
             {mine && !sent && !error && today.spotify.error && <p class="note error">The morning’s send to Spotify failed: {today.spotify.error}</p>}
             {today.cover && (
