@@ -19,7 +19,7 @@
       <circle cx="10.5" cy="10.5" r="6"></circle>
       <path d="M15 15l5 5"></path>
     </svg>
-    <label for="overlay-q" class="visually-hidden">Search artists, albums and tracks</label>
+    <label for="overlay-q" class="visually-hidden">Search artists, albums, tracks, genres, labels and playlists</label>
     <input
       id="overlay-q"
       name="q"
@@ -40,15 +40,29 @@
 
 <script>
   import { pictureAt } from '../lib/pictures';
+  import { searchable } from '../lib/search-text';
 
-  type Row = { href: string; title: string; detail: string; art: string | null; score?: number | null };
-  type Found = { q: string; canImport?: boolean; artists: Row[]; albums: Row[]; tracks: Row[] };
+  type Row = { href: string; title: string; detail: string; art: string | null; image?: string | null; score?: number | null };
+  type Found = {
+    q: string;
+    canImport?: boolean;
+    /** What was searched for instead, when nothing answered the words as typed. */
+    corrected?: string | null;
+    /** The one that stands out, also in its own list. */
+    top?: Row | null;
+    artists: Row[];
+    albums: Row[];
+    tracks: Row[];
+    places?: Row[];
+  };
 
   const dialog = document.querySelector<HTMLDialogElement>('[data-search-overlay]');
   const input = dialog?.querySelector<HTMLInputElement>('input');
   const results = dialog?.querySelector<HTMLElement>('[data-results]');
   let timer: number | undefined;
   let latest = '';
+  // Answers already here this visit: deleting a letter shows the last one at once.
+  const answered = new Map<string, Found>();
 
   const phone = window.matchMedia('(max-width: 39.99rem)');
   const suggest = dialog?.querySelector<HTMLElement>('[data-suggest]');
@@ -165,7 +179,7 @@
         picks.genres.length ? section('Genres', 'genres', picks.genres, genre) : null,
       ].filter((x): x is HTMLElement => x !== null);
       suggest.replaceChildren(...parts);
-      suggest.hidden = (input?.value.trim().length ?? 0) >= 2;
+      suggest.hidden = searchable(input?.value ?? '');
     } catch {
       suggested = false;
     }
@@ -197,14 +211,16 @@
     const a = document.createElement('a');
     a.href = r.href;
     const art = document.createElement('span');
-    art.className = 'art';
-    if (r.art) {
+    art.className = r.href.startsWith('/artist/') ? 'art round' : 'art';
+    const src = r.image ? pictureAt(r.image, 160) : r.art ? `/${r.art}/128.webp` : null;
+    if (src) {
       const img = document.createElement('img');
-      img.src = `/${r.art}/128.webp`;
+      img.src = src;
       img.alt = '';
       img.loading = 'lazy';
       art.appendChild(img);
     }
+    if (!src) art.textContent = r.title.slice(0, 1).toUpperCase();
     const text = document.createElement('span');
     text.className = 'text';
     const title = document.createElement('span');
@@ -233,8 +249,12 @@
       ['Artists', found.artists],
       ['Albums', found.albums],
       ['Tracks', found.tracks],
+      ['Genres and more', found.places ?? []],
     ];
+    // The one that stands out leads, and is not said twice.
+    const top = found.top ?? null;
     const sections = groups
+      .map(([name, rows]): [string, Row[]] => [name, rows.filter((r) => r.href !== top?.href)])
       .filter(([, rows]) => rows.length)
       .map(([name, rows]) => {
         const section = document.createElement('section');
@@ -257,11 +277,11 @@
       a.textContent = `Import “${found.q}” from MusicBrainz →`;
       return a;
     };
-    const canOffer = found.canImport && found.q.length >= 2 && found.artists.length === 0;
-    if (sections.length === 0) {
+    const canOffer = found.canImport && found.q.length >= 2 && (found.artists.length === 0 || Boolean(found.corrected));
+    if (sections.length === 0 && !top) {
       const p = document.createElement('p');
       p.className = 'empty';
-      if (found.q.length < 2) {
+      if (!searchable(found.q)) {
         results.replaceChildren();
         return;
       }
@@ -272,7 +292,26 @@
       all.className = 'all';
       all.href = `/search?q=${encodeURIComponent(found.q)}`;
       all.textContent = 'All results';
-      results.replaceChildren(...sections, ...(canOffer ? [offer()] : []), all);
+      const lead: HTMLElement[] = [];
+      if (found.corrected) {
+        const p = document.createElement('p');
+        p.className = 'corrected';
+        const b = document.createElement('b');
+        b.textContent = found.corrected;
+        p.textContent = `Nothing for “${found.q}”. Showing `;
+        p.appendChild(b);
+        lead.push(p);
+      }
+      if (top) {
+        const ul = document.createElement('ul');
+        ul.setAttribute('role', 'list');
+        ul.className = 'top';
+        ul.setAttribute('aria-label', 'Top result');
+        ul.appendChild(row(top));
+        lead.push(ul);
+      }
+      results.replaceChildren(...lead, ...sections, ...(canOffer ? [offer()] : []), all);
+      results.scrollTop = 0;
     }
   }
 
@@ -280,12 +319,16 @@
     window.clearTimeout(timer);
     const q = input.value.trim();
     latest = q;
-    if (suggest && suggested) suggest.hidden = q.length >= 2;
+    if (suggest && suggested) suggest.hidden = searchable(q);
+    const had = answered.get(q);
+    if (had) return render(had);
     timer = window.setTimeout(async () => {
-      if (q.length < 2) return render({ q, artists: [], albums: [], tracks: [] });
+      if (!searchable(q)) return render({ q, artists: [], albums: [], tracks: [] });
       try {
         const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+        if (!res.ok) return;
         const found = (await res.json()) as Found;
+        answered.set(q, found);
         if (found.q === latest) render(found);
       } catch {
         /* Offline: the Enter key still goes to the search page. */
@@ -429,6 +472,48 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+
+  .results :global(.art.round) {
+    border-radius: 50%;
+  }
+
+  /* No picture: its first letter. */
+  .results :global(.art:not(:has(img))) {
+    display: grid;
+    place-items: center;
+    color: var(--text-muted);
+    font-weight: 750;
+  }
+
+  /* The one that stands out: larger, first. */
+  .results :global(.top a) {
+    padding-block: var(--space-3);
+    background: var(--surface-2);
+  }
+
+  .results :global(.top a:hover),
+  .results :global(.top a:focus-visible) {
+    background: var(--border);
+  }
+
+  .results :global(.top .art) {
+    width: 4rem;
+    height: 4rem;
+  }
+
+  .results :global(.top .title) {
+    font-size: var(--step-1);
+  }
+
+  .results :global(.corrected) {
+    margin: var(--space-1) var(--space-3) var(--space-3);
+    color: var(--text-muted);
+    font-size: var(--step--1);
+  }
+
+  .results :global(.corrected b) {
+    color: var(--text);
   }
 
   .results :global(.text) {

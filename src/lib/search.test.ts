@@ -3,7 +3,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { d1 } from '../test/d1';
 import { insert, insertPlays, migratedDb, seedLibrary } from '../test/db';
-import { editDistance, search, toMatchQuery } from './search';
+import { search } from './search';
+import { editDistance, fit, likely, read, searchable, toMatchQuery, vocabulary } from './search-text';
 
 let db: DatabaseSync;
 
@@ -16,9 +17,9 @@ beforeEach(() => {
 describe('toMatchQuery', () => {
   it('quotes each word as a prefix, so typed text is never FTS syntax, or the whole squashed', () => {
     expect(toMatchQuery('sigur')).toBe('"sigur"*');
-    expect(toMatchQuery('sigur ros')).toBe('("sigur"* "ros"*) OR "sigurros"*');
-    expect(toMatchQuery('NOT a OR "b"*')).toBe('("NOT"* "a"* "OR"* "b"*) OR "NOTaORb"*');
-    expect(toMatchQuery('a$ap')).toBe('("a"* "ap"*) OR "asap"*');
+    expect(toMatchQuery('sigur ros')).toBe('("sigur"* AND "ros"*) OR "sigurros"*');
+    expect(toMatchQuery('NOT a OR "b"*')).toBe('("NOT"* AND "a"* AND "OR"* AND "b"*) OR "NOTaORb"*');
+    expect(toMatchQuery('a$ap')).toBe('("a"* AND "ap"*) OR "asap"*');
   });
 });
 
@@ -34,6 +35,37 @@ describe('editDistance', () => {
   it('needs at least two characters', () => {
     expect(toMatchQuery('a')).toBeNull();
     expect(toMatchQuery('  ')).toBeNull();
+  });
+});
+
+describe('reading typed text', () => {
+  it('leaves out joining words and knows numbers and "part" by their other spellings', () => {
+    expect(read('Simon and Garfunkel').words.map((w) => w[0])).toEqual(['Simon', 'Garfunkel']);
+    expect(read('the the').words.map((w) => w[0])).toEqual(['the', 'the']);
+    expect(read('pt 2').words).toEqual([['pt', 'part'], ['2', 'two', 'ii']]);
+  });
+
+  it('searches one character only when it is a name in itself', () => {
+    expect(['a', '7', 'é', ' '].map(searchable)).toEqual([false, false, false, false]);
+    expect(['÷', '光', 'ab'].map(searchable)).toEqual([true, true, true]);
+  });
+
+  it('fits a name better the more nearly it is what was typed', () => {
+    const names = ['Nasty', 'Nasty (Remix)', 'Nasty Girl', 'Nastya', 'So Nasty'];
+    const fits = names.map((n) => fit(n, read('nasty')));
+    expect(fits).toEqual([...fits].sort((a, b) => b - a));
+    expect(fit('Young Sinatra IV', read('young sinatra 4'))).toBeGreaterThan(98);
+    expect(fit('Bad As We Wanna Be', read('bada'))).toBeLessThan(fit('Joey Bada$$', read('joey bada')));
+  });
+
+  it('puts mistyped words right from the names there are', () => {
+    const words = vocabulary(['Quadeca', 'I Didn’t Mean to Haunt You', 'Joey Bada$$', 'Hunt']);
+    const meant = (text: string) => likely(read(text), words)?.typed.words.map((w) => w[0]);
+    expect(meant('quadecca')).toEqual(['quadeca']);
+    expect(likely(read('badass'), words)!.typed.words[0]).toEqual(['badass', 'Bada$$']);
+    // A word there is stays first; what it may be a slip for follows.
+    expect(likely(read('hunt'), words)!.typed.words[0]).toEqual(['hunt', 'haunt']);
+    expect(meant('zzzzzz')).toBeUndefined();
   });
 });
 
@@ -108,6 +140,70 @@ describe('search', () => {
     expect((await search('quadeka', null)).artists.map((a) => a.id)).toEqual(['art-q']);
     // Too far off to be a typo.
     expect((await search('quarterly', null)).artists).toEqual([]);
+  });
+
+  const named = (rows: { id: string; title: string; by: string }[]) => {
+    insert(db, 'recording', rows.map(({ id, title }) => ({ id, title, source: 'manual' })));
+    insert(db, 'artist_credit', rows.map(({ id, by }) => ({ id: `c-${id}`, entity_type: 'recording', entity_id: id, artist_id: by, role: 'primary' })));
+  };
+
+  it('finds a song by its title and artist together, in any order', async () => {
+    named([{ id: 'n-x', title: 'Nasty', by: 'art-x' }, { id: 'n-y', title: 'Nasty', by: 'art-y' }]);
+    for (const query of ['xavier nasty', 'nasty xavier', 'nasty by xavier', 'xav nasty']) {
+      const results = await search(query, 'u-owner');
+      expect(results.tracks.map((t) => t.id), query).toEqual(['n-x']);
+      expect(results.top, query).toBe('/track/n-x');
+    }
+  });
+
+  it('finds an album by its artist and a word or its year, and a song by its album', async () => {
+    expect((await search('xavier 2015', 'u-owner')).albums.map((a) => a.id)).toEqual(['rg-a']);
+    insert(db, 'release_group', [{ id: 'rg-h', title: 'I Didn’t Mean to Haunt You', type: 'album', source: 'manual' }]);
+    insert(db, 'artist_credit', [{ id: 'c-h', entity_type: 'release_group', entity_id: 'rg-h', artist_id: 'art-x', role: 'primary' }]);
+    insert(db, 'release', [{ id: 'r-h', release_group_id: 'rg-h', title: 'I Didn’t Mean to Haunt You', source: 'manual' }]);
+    named([{ id: 'joke', title: 'tell me a joke', by: 'art-x' }]);
+    insert(db, 'track', [{ id: 't-joke', release_id: 'r-h', recording_id: 'joke', position: 1 }]);
+    expect((await search('haunt xavier', 'u-owner')).albums[0]?.id).toBe('rg-h');
+    expect((await search('joke haunt', 'u-owner')).tracks.map((t) => t.id)).toEqual(['joke']);
+  });
+
+  it('finds the songs two artists share', async () => {
+    named([{ id: 'both', title: 'Shared', by: 'art-x' }]);
+    insert(db, 'artist_credit', [{ id: 'c-both-y', entity_type: 'recording', entity_id: 'both', artist_id: 'art-y', role: 'featured' }]);
+    expect((await search('yolanda xavier', 'u-owner')).tracks.map((t) => t.id)).toEqual(['both']);
+  });
+
+  it('puts what is rated before strangers of the same name', async () => {
+    named([{ id: 'n-1', title: 'Nasty', by: 'art-y' }, { id: 'n-2', title: 'Nasty', by: 'art-x' }]);
+    insert(db, 'rating', [{ id: 'r-n2', user_id: 'u-owner', entity_type: 'recording', entity_id: 'n-2', depth: 'gut', gut_score: 9 }]);
+    expect((await search('nasty', 'u-owner')).tracks.map((t) => t.id)).toEqual(['n-2', 'n-1']);
+  });
+
+  it('puts several typos right at once, and says so', async () => {
+    named([{ id: 'n-x', title: 'Haunted Ballroom', by: 'art-x' }]);
+    const results = await search('xaveir haunted balroom', 'u-owner');
+    expect(results.tracks.map((t) => t.id)).toEqual(['n-x']);
+    expect(results.corrected).toBe('xavier haunted ballroom');
+    expect((await search('haunted ballroom', 'u-owner')).corrected).toBeNull();
+  });
+
+  it('finds names that are only symbols', async () => {
+    insert(db, 'release_group', [{ id: 'rg-divide', title: '÷', type: 'album', source: 'manual' }]);
+    expect((await search('÷', null)).albums.map((a) => a.id)).toEqual(['rg-divide']);
+  });
+
+  it('finds genres, playlists and years, a genre typed whole standing out', async () => {
+    insert(db, 'definition', [{ id: 'd-1', user_id: 'u-owner', name: 'Rainy bedroom', query_json: '{}' }]);
+    const results = await search('bedroom', 'u-owner');
+    expect(results.places.map((p) => p.href)).toEqual(['/genre/g-bedroom', '/playlist/d-1']);
+    expect((await search('indie pop', 'u-owner')).top).toBe('/genre/g-indie');
+    expect((await search('2015', 'u-owner')).top).toBe('/year/2015');
+  });
+
+  it('keeps bootlegs waiting to be cleared out', async () => {
+    db.exec(`UPDATE release_group SET official = 0 WHERE id = 'rg-c'`);
+    expect((await search('album c', 'u-owner')).albums).toEqual([]);
+    expect((await search('yolanda 1999', 'u-owner')).albums).toEqual([]);
   });
 
   it('follows renames', async () => {
