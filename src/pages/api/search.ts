@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { ownerId } from '../../lib/auth/user';
-import { search, searchable } from '../../lib/search';
+import { search, searchable, viewerOf } from '../../lib/search';
 
 /** One result as a row: what it is called, a line about it, and its picture (a person's, or a cover). */
 interface Row {
@@ -20,6 +20,11 @@ interface Row {
 export const GET: APIRoute = async ({ url, locals }) => {
   const q = url.searchParams.get('q')?.trim() ?? '';
   const canImport = Boolean(locals.user);
+  // The panel has just opened: have the scores every search reads at hand for the first one.
+  if (url.searchParams.has('warm')) {
+    await viewerOf(locals.user?.id ?? (await ownerId()));
+    return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
+  }
   if (!searchable(q)) return Response.json({ q, canImport, corrected: null, top: null, artists: [], albums: [], tracks: [], places: [] });
   const viewerId = locals.user?.id ?? (await ownerId());
   const found = await search(q, viewerId);

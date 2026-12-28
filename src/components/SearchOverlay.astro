@@ -67,6 +67,7 @@
   const phone = window.matchMedia('(max-width: 39.99rem)');
   const suggest = dialog?.querySelector<HTMLElement>('[data-suggest]');
   let suggested = false;
+  let warmed = false;
 
   function open() {
     if (!dialog) return;
@@ -84,6 +85,9 @@
       dialog.showModal();
     }
     input?.select();
+    // What every search reads first, fetched while the first word is typed.
+    if (!warmed) void fetch('/api/search?warm').catch(() => {});
+    warmed = true;
   }
   function close() {
     if (!dialog?.open) return;
@@ -315,25 +319,81 @@
     }
   }
 
+  // What the rows on show answer: all that is typed, or the start of it while the rest is looked up.
+  let shown: string | null = null;
+  const asking = new Set<string>();
+  /** More at once only queue behind each other at the database, the newest last. */
+  const AT_ONCE = 2;
+
+  function show(found: Found) {
+    shown = found.q;
+    render(found);
+  }
+  function say(text: string, again?: () => void) {
+    if (!results) return;
+    shown = null;
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = text;
+    results.replaceChildren(p);
+    if (!again) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'button button--quiet again';
+    button.textContent = 'Try again';
+    button.addEventListener('click', again);
+    results.appendChild(button);
+  }
+
+  /** The rows for what is typed so far: its own, else those for as much of it as has been answered. */
+  function update() {
+    let part = latest;
+    while (searchable(part) && !answered.has(part)) part = part.slice(0, -1).trimEnd();
+    const best = searchable(part) ? answered.get(part) : undefined;
+    // A part with nothing found says nothing about the whole.
+    const useful = best && (best.q === latest || best.top || best.artists.length + best.albums.length + best.tracks.length > 0) ? best : undefined;
+    if (!searchable(latest)) {
+      shown = null;
+      results?.replaceChildren();
+    } else if (useful) {
+      if (shown !== useful.q) show(useful);
+    } else say('Searching…');
+    results?.toggleAttribute('data-waiting', searchable(latest) && shown !== latest);
+  }
+
+  async function ask(tries = 2): Promise<void> {
+    const q = latest;
+    if (!searchable(q) || answered.has(q) || asking.has(q) || asking.size >= AT_ONCE) return;
+    asking.add(q);
+    let failed = false;
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+      if (!res.ok) throw new Error(String(res.status));
+      answered.set(q, (await res.json()) as Found);
+    } catch {
+      failed = true;
+    }
+    asking.delete(q);
+    if (!failed) update();
+    else if (q === latest) {
+      if (tries > 1) window.setTimeout(() => void ask(tries - 1), 400);
+      else say('Search did not answer.', () => {
+        input?.focus();
+        update();
+        void ask();
+      });
+      return;
+    }
+    // Typed on since: what is typed now.
+    if (q !== latest) void ask();
+  }
+
   input?.addEventListener('input', () => {
     window.clearTimeout(timer);
-    const q = input.value.trim();
-    latest = q;
-    if (suggest && suggested) suggest.hidden = searchable(q);
-    const had = answered.get(q);
-    if (had) return render(had);
-    timer = window.setTimeout(async () => {
-      if (!searchable(q)) return render({ q, artists: [], albums: [], tracks: [] });
-      try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
-        if (!res.ok) return;
-        const found = (await res.json()) as Found;
-        answered.set(q, found);
-        if (found.q === latest) render(found);
-      } catch {
-        /* Offline: the Enter key still goes to the search page. */
-      }
-    }, 150);
+    latest = input.value.trim();
+    if (suggest && suggested) suggest.hidden = searchable(latest);
+    update();
+    timer = window.setTimeout(() => void ask(), 80);
   });
 
   // Up and down move through results; Enter in the box opens the first.
@@ -347,7 +407,7 @@
       event.preventDefault();
       if (at <= 0) input?.focus();
       else links[at - 1]?.focus();
-    } else if (event.key === 'Enter' && document.activeElement === input && links[0] && input?.value.trim()) {
+    } else if (event.key === 'Enter' && document.activeElement === input && links[0] && shown === latest && latest) {
       event.preventDefault();
       location.href = links[0].href;
     }
@@ -548,6 +608,15 @@
     color: var(--text-muted);
     font-size: var(--step--1);
     font-weight: 650;
+  }
+
+  /* Rows for the start of what is typed, until those for all of it come. */
+  .results[data-waiting] {
+    opacity: 0.65;
+  }
+
+  .results :global(.again) {
+    margin-inline: var(--space-4);
   }
 
   .results :global(.empty) {
