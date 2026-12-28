@@ -1,158 +1,393 @@
 /**
- * Plain search across artists, albums and tracks. Not model-backed: a
- * full-text prefix match (migrations/0008), fast enough to run per
- * keystroke.
+ * Search across artists, albums and songs, and the genres, labels,
+ * playlists and descriptors they hang from. Not model-backed: the
+ * full-text index (migrations/0008, 0044) finds the names, search-text.ts
+ * says how well each answers what was typed, and what is Cillian's (rated,
+ * played) decides between the rest. Fast enough to run per keystroke.
+ *
+ * Three ways of finding, together:
+ *   - a name having every word typed;
+ *   - the words shared between a name and whose it is, or the album it is
+ *     on: "logic nasty", "haunt you quadeca", "kanye jay z", "quadeca 2022";
+ *   - when nothing has them, the words they were probably meant to be.
  */
 
 import { env } from 'cloudflare:workers';
 import { releaseGroupsByIds, type ReleaseGroupSummary } from './catalogue';
+import { albumScores } from './album-scores';
+import { byDay, byHourAndGenres } from './library-cache';
 import { hydrateTracks, type TrackResult } from './query/run';
+import { rosterScores } from './roster';
+import { asFound, covers, fit, FIT, fold, likely, matchAll, matchAny, matchMost, read, searchable, squash, toMatchQuery, vocabulary, type Typed, type Vocabulary } from './search-text';
 
-export const MIN_QUERY_LENGTH = 2;
-const PER_KIND = 8;
+type Kind = 'artist' | 'release_group' | 'recording';
 
 export interface ArtistHit {
   id: string;
   name: string;
   disambiguation: string | null;
-  /** Releases credited to them, and a cover to show beside the name. */
+  /** Releases credited to them, and their picture or a cover to show beside the name. */
   releases: number;
+  image_key: string | null;
   art_key: string | null;
+}
+
+/** Somewhere else to go: a genre, a label, a playlist, a descriptor, a year. */
+export interface PlaceHit {
+  kind: 'Genre' | 'Label' | 'Playlist' | 'Type' | 'Mood' | 'Year';
+  name: string;
+  href: string;
 }
 
 export interface SearchResults {
   query: string;
+  /** What was searched for instead, when nothing answered the query as typed. */
+  corrected: string | null;
+  /** The one answer that stands out, as its page's address: null when none does. */
+  top: string | null;
   artists: ArtistHit[];
   albums: ReleaseGroupSummary[];
   tracks: TrackResult[];
+  places: PlaceHit[];
 }
+
+export interface SearchLimits {
+  artists: number;
+  albums: number;
+  tracks: number;
+  places: number;
+}
+
+const LIMITS: SearchLimits = { artists: 8, albums: 12, tracks: 13, places: 4 };
+
+/** How many matching names the index hands over to be weighed, best first by its own ranking. */
+const CANDIDATES = 300;
+
+interface Hit {
+  id: string;
+  fit: number;
+  score: number;
+}
+type Found = Record<Kind, Hit[]>;
+
+/** What the index gives for each kind: the name matched, the name shown, and what weighs in its favour. */
+interface Row {
+  id: string;
+  matched: string;
+  name: string;
+  /** Artists: songs of their own (to 25). Songs: times played (to 30). */
+  much: number;
+  rated: number;
+  type: string | null;
+  heard: number | null;
+}
+
+/** The index keeps a squashed copy after a punctuated name (0044): the name alone. */
+function indexedName(text: string): string {
+  const at = text.lastIndexOf(' ');
+  return at > 0 && squash(text.slice(0, at)) === text.slice(at + 1) ? text.slice(0, at) : text;
+}
+
+/** What each kind's rows come with, given `h` (entity_id, name) already narrowed. ?1 is the viewer. */
+const SHOWN: Record<Kind, string> = {
+  artist: `SELECT h.entity_id AS id, h.name AS matched, a.name,
+             (SELECT count(*) FROM (SELECT 1 FROM artist_credit c WHERE c.artist_id = a.id AND c.role = 'primary' AND c.entity_type = 'recording' LIMIT 25)) AS much,
+             0 AS rated, NULL AS type, NULL AS heard
+           FROM h JOIN artist a ON a.id = h.entity_id`,
+  // Bootlegs waiting to be cleared stay out of search, as off artist pages.
+  release_group: `SELECT h.entity_id AS id, h.name AS matched, g.title AS name, 0 AS much,
+             EXISTS (SELECT 1 FROM rating r WHERE r.entity_type = 'release_group' AND r.entity_id = g.id AND r.user_id = ?1) AS rated,
+             g.type, NULL AS heard
+           FROM h JOIN release_group g ON g.id = h.entity_id
+           WHERE (coalesce(g.official, 1) = 1 OR g.keep_unofficial = 1)`,
+  recording: `SELECT h.entity_id AS id, h.name AS matched, e.title AS name,
+             (SELECT count(*) FROM (SELECT 1 FROM play p WHERE p.recording_id = e.id AND p.user_id = ?1 AND p.counted = 1 LIMIT 30)) AS much,
+             EXISTS (SELECT 1 FROM rating r WHERE r.entity_type = 'recording' AND r.entity_id = e.id AND r.user_id = ?1) AS rated,
+             NULL AS type, e.listen_count AS heard
+           FROM h JOIN recording e ON e.id = h.entity_id`,
+};
 
 /**
- * Turns typed text into an FTS5 query: every word must match as a prefix.
- * Each word is quoted, so nothing typed is read as FTS syntax.
+ * Names of one kind matching, what is his first: by the index's ranking
+ * alone, a short prefix gave its few hundred to strangers before Logic.
+ * `mine` is the ids to favour (artists he has rated); albums and songs
+ * read their own ratings.
  */
-export function toMatchQuery(input: string): string | null {
-  const words = input
-    .normalize('NFKC')
-    // Apostrophes are removed, not split on, matching the index (0009).
-    .replace(/['’‘ʼ]/g, '')
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean)
-    .slice(0, 8);
-  if (words.join('').length < MIN_QUERY_LENGTH) return null;
-  const each = words.map((word) => `"${word}"*`).join(' ');
-  // Or the whole thing squashed, against the squashed names (0044): "kaan"
-  // finds K.A.A.N., "acdc" AC/DC, "asap rocky" A$AP Rocky.
-  const whole = squash(input);
-  return whole.length >= MIN_QUERY_LENGTH && (words.length > 1 || whole !== words[0]) ? `(${each}) OR "${whole}"*` : each;
+function named(kind: Kind, match: string, viewerId: string | null, mine: string[], limit = CANDIDATES): D1PreparedStatement {
+  const first =
+    kind === 'artist'
+      ? // Then artists with music here over names only in the credits.
+        `entity_id IN (SELECT value FROM json_each(?4)) DESC, EXISTS (SELECT 1 FROM artist_credit c WHERE c.artist_id = search_index.entity_id AND c.role = 'primary') DESC`
+      : `entity_id IN (SELECT entity_id FROM rating WHERE entity_type = '${kind}' AND user_id = ?1) DESC`;
+  return env.DB.prepare(
+    `WITH h AS MATERIALIZED (
+       SELECT entity_id, name FROM search_index WHERE search_index MATCH ?2 AND kind = '${kind}' ORDER BY ${first}, rank LIMIT ?3
+     ) ${SHOWN[kind]}`,
+  ).bind(viewerId, match, limit, ...(kind === 'artist' ? [JSON.stringify(mine)] : []));
 }
 
-/** A name with punctuation and spaces taken out and $ read as s, as indexed (0044). */
-export function squash(text: string): string {
-  return text
-    .normalize('NFKC')
-    .replace(/\$/g, 's')
-    .replace(/[^\p{L}\p{N}]+/gu, '');
+/** Names exactly as typed, by their own index: the only way to "÷" or "¥$", and sure of a short common title. */
+function titled(kind: Kind, text: string, viewerId: string | null): D1PreparedStatement {
+  const [table, column] = kind === 'artist' ? ['artist', 'name'] : [kind, 'title'];
+  return env.DB.prepare(`WITH h AS (SELECT id AS entity_id, ${column} AS name FROM ${table} WHERE ${column} = ?2 COLLATE NOCASE LIMIT 60) ${SHOWN[kind]}`).bind(viewerId, text);
 }
 
-/** Edits (insert, delete, change, swap two) to turn a into b, giving up past max. */
-export function editDistance(a: string, b: string, max = 3): number {
-  if (Math.abs(a.length - b.length) > max) return max + 1;
-  let before: number[] = [];
-  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const current = [i];
-    let best = i;
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      let d = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, before[j - 2]! + 1);
-      current[j] = d;
-      best = Math.min(best, d);
-    }
-    if (best > max) return max + 1;
-    before = previous;
-    previous = current;
+/** Albums or songs whose names match and which are one of these artists' (or, for songs, on one of these albums). */
+function within(kind: 'release_group' | 'recording', match: string, of: 'artist' | 'release_group', ids: string[], viewerId: string | null): D1PreparedStatement {
+  const theirs =
+    of === 'artist'
+      ? `EXISTS (SELECT 1 FROM artist_credit c WHERE c.entity_type = '${kind}' AND c.entity_id = s.entity_id AND c.artist_id IN (SELECT value FROM json_each(?3)))`
+      : `s.entity_id IN (SELECT t.recording_id FROM release x JOIN track t ON t.release_id = x.id WHERE x.release_group_id IN (SELECT value FROM json_each(?3)))`;
+  return env.DB.prepare(
+    `WITH h AS MATERIALIZED (
+       SELECT s.entity_id, s.name FROM search_index s WHERE s.search_index MATCH ?2 AND s.kind = '${kind}' AND ${theirs} ORDER BY s.rank LIMIT 80
+     ) ${SHOWN[kind]}`,
+  ).bind(viewerId, match, JSON.stringify(ids));
+}
+
+/** Songs two sets of artists are both on, the likeliest ten of each. */
+function together(a: string[], b: string[], viewerId: string | null): D1PreparedStatement {
+  return env.DB.prepare(
+    `WITH h AS MATERIALIZED (
+       SELECT DISTINCT c.entity_id, '' AS name FROM artist_credit c
+       WHERE c.artist_id IN (SELECT value FROM json_each(?2)) AND c.entity_type = 'recording' AND c.role IN ('primary', 'featured')
+         AND EXISTS (SELECT 1 FROM artist_credit o WHERE o.entity_type = 'recording' AND o.entity_id = c.entity_id AND o.role IN ('primary', 'featured')
+                     AND o.artist_id <> c.artist_id AND o.artist_id IN (SELECT value FROM json_each(?3)))
+       LIMIT 200
+     ) ${SHOWN.recording}`,
+  ).bind(viewerId, JSON.stringify(a.slice(0, 10)), JSON.stringify(b.slice(0, 10)));
+}
+
+/** Albums from a year: by these artists, or by name. */
+function fromYear(year: string, by: { artists: string[] } | { match: string }, viewerId: string | null): D1PreparedStatement {
+  const from =
+    'artists' in by
+      ? `SELECT DISTINCT c.entity_id, '' AS name FROM artist_credit c JOIN release_group y ON y.id = c.entity_id
+         WHERE c.entity_type = 'release_group' AND c.role = 'primary' AND c.artist_id IN (SELECT value FROM json_each(?2)) AND substr(y.first_release_date, 1, 4) = ?3`
+      : `SELECT s.entity_id, s.name FROM search_index s JOIN release_group y ON y.id = s.entity_id
+         WHERE s.search_index MATCH ?2 AND s.kind = 'release_group' AND substr(y.first_release_date, 1, 4) = ?3`;
+  return env.DB.prepare(`WITH h AS MATERIALIZED (${from} LIMIT 80) ${SHOWN.release_group}`).bind(viewerId, 'artists' in by ? JSON.stringify(by.artists) : by.match, year);
+}
+
+const YEAR = /^(?:19|20)\d\d$/;
+
+/** Everything one search reads once, however many readings of the text it tries. */
+interface Viewer {
+  id: string | null;
+  ratedArtists: Record<string, [average: number, rated: number]>;
+  albums: Awaited<ReturnType<typeof albumScores>>;
+}
+
+/** How much a hit has going for it beyond its name: his first, then what there is most of. */
+function weight(kind: Kind, row: Row, viewer: Viewer): number {
+  if (kind === 'artist') {
+    const rated = viewer.ratedArtists[row.id]?.[1] ?? 0;
+    return (rated ? Math.min(20, 10 + 2 * Math.log2(rated)) : 0) + (row.much ? 2 * Math.log2(1 + row.much) : -12);
   }
-  return previous[b.length]!;
+  if (kind === 'release_group') {
+    const mine = Boolean(row.rated) || Boolean(viewer.albums[row.id]?.own);
+    return (mine ? 18 : 0) + (row.type === 'album' || row.type === 'mixtape' ? 6 : row.type === 'ep' || row.type === 'soundtrack' ? 3 : 0);
+  }
+  return (row.rated ? 14 : 0) + (row.much ? 4 + 2 * Math.log2(row.much) : 0) + Math.min(5, Math.log10(1 + (row.heard ?? 0)));
 }
 
-/**
- * Near misses, for a kind the plain search found nothing of: names sharing
- * the typed text's first letters, within a typo or two of it (one for a
- * short word, two for a longer). "quadecca" finds Quadeca. Only names
- * beginning alike are looked at, so it stays a small read.
- */
-async function nearMisses(input: string, kind: string): Promise<string[]> {
-  const typed = squash(input).toLowerCase();
-  if (typed.length < 4) return [];
-  const allowed = typed.length >= 7 ? 2 : 1;
-  const { results } = await env.DB.prepare(
-    `SELECT entity_id, name FROM search_index WHERE search_index MATCH ?1 AND kind = ?2 LIMIT 300`,
-  )
-    .bind(`"${typed.slice(0, 3)}"*`, kind)
-    .all<{ entity_id: string; name: string }>();
-  const scored = results
-    .map((r) => {
-      const words = [squash(r.name), ...r.name.split(/\s+/).map(squash)].map((w) => w.toLowerCase()).filter(Boolean);
-      // Whole names and names still being typed (the same length as what is typed so far).
-      const distance = Math.min(...words.flatMap((w) => [editDistance(typed, w, allowed), editDistance(typed, w.slice(0, typed.length), allowed)]));
-      return { id: r.entity_id, distance };
+/** Rows weighed against the words they had to answer; `adjust` for a match partly by its surroundings. */
+function weigh(kind: Kind, rows: Row[], typed: Typed, viewer: Viewer, adjust = 0): Hit[] {
+  return rows.map((row) => {
+    const other = row.matched ? indexedName(row.matched) : row.name;
+    // An artist found by another name of theirs counts for a little less than one called it.
+    const fitting = Math.max(fit(row.name, typed), other === row.name ? 0 : fit(other, typed) - 4) + adjust;
+    return { id: row.id, fit: fitting, score: fitting + weight(kind, row, viewer) };
+  });
+}
+
+/** Each hit once, at its best, best first. */
+function best(...lists: Hit[][]): Hit[] {
+  const kept = new Map<string, Hit>();
+  for (const hit of lists.flat()) if (!(kept.get(hit.id)?.score! >= hit.score)) kept.set(hit.id, hit);
+  return [...kept.values()].sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1));
+}
+
+/** Names that hold some of the typed words, by which words, those holding most first. */
+function sharing(rows: { id: string; name: string }[], typed: Typed, strength: (id: string) => number): { mask: number; ids: string[]; complete: boolean }[] {
+  const full = (1 << typed.words.length) - 1;
+  const groups = new Map<number, { id: string; worth: number; complete: boolean }[]>();
+  for (const row of rows) {
+    const { mask, whole, complete } = covers(indexedName(row.name), typed);
+    if (mask === 0 || mask === full) continue;
+    const worth = whole * 10 + (complete ? 15 : 0) + strength(row.id);
+    groups.set(mask, [...(groups.get(mask) ?? []), { id: row.id, worth, complete }]);
+  }
+  return [...groups]
+    .map(([mask, held]) => {
+      held.sort((a, b) => b.worth - a.worth);
+      return { mask, worth: held[0]!.worth, complete: held[0]!.complete, ids: [...new Set(held.map((h) => h.id))].slice(0, 40) };
     })
-    .filter((r) => r.distance <= allowed)
-    .sort((a, b) => a.distance - b.distance);
-  return [...new Set(scored.map((r) => r.id))].slice(0, PER_KIND);
+    .sort((a, b) => b.worth - a.worth)
+    .slice(0, 6);
 }
 
-export async function search(input: string, viewerId: string | null): Promise<SearchResults> {
-  const query = input.trim();
-  const match = toMatchQuery(query);
-  if (!match) return { query, artists: [], albums: [], tracks: [] };
-
-  const ranked = (kind: string) =>
+/** Everything answering this reading of the text. */
+async function find(typed: Typed, viewer: Viewer): Promise<Found> {
+  const match = toMatchQuery(typed);
+  const mine = Object.keys(viewer.ratedArtists);
+  const several = match !== null && typed.words.length > 1;
+  const any = several ? matchAny(typed.words) : '';
+  // For the words shared out: names having any of them.
+  const partly = (kind: 'artist' | 'release_group') =>
     env.DB.prepare(
-      `SELECT entity_id FROM search_index
-       WHERE search_index MATCH ?1 AND kind = ?2
-       ORDER BY rank LIMIT ?3`,
-    ).bind(match, kind, PER_KIND);
-  // Songs and albums: yours first (rated, or played), then the name exactly as typed, then
-  // the index's own ranking, among its best few hundred. By the index alone, "nasty" gave
-  // eight strangers' songs before Logic's "Nasty", rated and played (17 Nov).
-  const mineFirst = (kind: 'recording' | 'release_group') =>
-    env.DB.prepare(
-      `SELECT h.entity_id FROM (
-         SELECT entity_id, name, rank FROM search_index
-         WHERE search_index MATCH ?1 AND kind = ?2 ORDER BY rank LIMIT 150
-       ) h
-       ORDER BY (EXISTS (SELECT 1 FROM rating r WHERE r.entity_type = ?2 AND r.entity_id = h.entity_id AND r.user_id = ?4)
-                 ${kind === 'recording' ? 'OR EXISTS (SELECT 1 FROM play p WHERE p.recording_id = h.entity_id AND p.user_id = ?4 AND p.counted = 1)' : ''}) DESC,
-                lower(h.name) = lower(?5) DESC,
-                h.rank
-       LIMIT ?3`,
-    ).bind(match, kind, PER_KIND, viewerId, query);
+      `SELECT entity_id AS id, name FROM search_index WHERE search_index MATCH ?1 AND kind = '${kind}'
+       ORDER BY entity_id IN (SELECT value FROM json_each(?2)) DESC, rank LIMIT ${CANDIDATES}`,
+    ).bind(any, JSON.stringify(kind === 'artist' ? mine : []));
 
-  const [artistIds, albumIds, trackIds] = await env.DB.batch<{ entity_id: string }>([
-    ranked('artist'),
-    mineFirst('release_group'),
-    mineFirst('recording'),
+  const kinds = ['artist', 'release_group', 'recording'] as const;
+  const first = await env.DB.batch([
+    ...kinds.map((kind) => titled(kind, typed.text, viewer.id)),
+    ...(match ? kinds.map((kind) => named(kind, match, viewer.id, mine)) : []),
+    ...(several ? [partly('artist'), partly('release_group')] : []),
   ]);
-  // An artist can match by name and by an alias: keep each once, at its best rank.
-  const found = (result: D1Result<{ entity_id: string }> | undefined) => [...new Set(result?.results.map((r) => r.entity_id) ?? [])];
-  // A kind with nothing found tries near misses (a typo or two) instead.
-  const orNear = async (result: D1Result<{ entity_id: string }> | undefined, kind: string) => {
-    const exact = found(result);
-    return exact.length ? exact : nearMisses(query, kind);
+  const rows = (i: number) => (first[i]?.results ?? []) as unknown as Row[];
+  const found: Found = {
+    artist: best(weigh('artist', [...rows(0), ...rows(3)], typed, viewer)),
+    release_group: best(weigh('release_group', [...rows(1), ...rows(4)], typed, viewer)),
+    recording: best(weigh('recording', [...rows(2), ...rows(5)], typed, viewer)),
   };
-  const [artistList, albumList, trackList] = await Promise.all([
-    orNear(artistIds, 'artist'),
-    orNear(albumIds, 'release_group'),
-    orNear(trackIds, 'recording'),
+  // One word, or an artist's whole name ("kanye west"): nothing to share out.
+  if (!several || (found.artist[0]?.fit ?? 0) >= FIT.reordered) return found;
+
+  // The words shared out between a name and whose it is, or what it is on.
+  const full = (1 << typed.words.length) - 1;
+  const without = (mask: number): Typed => {
+    const words = typed.words.filter((_, i) => !(mask & (1 << i)));
+    return { ...typed, text: words.map((w) => w[0]).join(' '), words, squash: squash(words.map((w) => w[0]).join('')) };
+  };
+  const artists = sharing(rows(6), typed, (id) => (viewer.ratedArtists[id] ? 12 + Math.log2(viewer.ratedArtists[id]![1]) : 0));
+  const albums = sharing(rows(7), typed, (id) => (viewer.albums[id]?.own ? 12 : 0)).slice(0, 4);
+  const asks: { kind: 'release_group' | 'recording'; statement: D1PreparedStatement; typed: Typed | null; adjust: number }[] = [];
+  for (const group of artists) {
+    const rest = without(group.mask);
+    const adjust = group.complete ? -4 : -10;
+    for (const kind of ['release_group', 'recording'] as const) {
+      asks.push({ kind, statement: within(kind, matchAll(rest.words), 'artist', group.ids, viewer.id), typed: rest, adjust });
+    }
+    if (rest.words.length === 1 && YEAR.test(rest.text)) asks.push({ kind: 'release_group', statement: fromYear(rest.text, { artists: group.ids }, viewer.id), typed: null, adjust });
+  }
+  for (const group of albums) {
+    const rest = without(group.mask);
+    asks.push({ kind: 'recording', statement: within('recording', matchAll(rest.words), 'release_group', group.ids, viewer.id), typed: rest, adjust: group.complete ? -4 : -14 });
+  }
+  const pairs = artists.flatMap((a, i) => artists.slice(i + 1).filter((b) => (a.mask & b.mask) === 0 && (a.mask | b.mask) === full).map((b) => [a, b] as const));
+  for (const [a, b] of pairs.slice(0, 2)) asks.push({ kind: 'recording', statement: together(a.ids, b.ids, viewer.id), typed: null, adjust: a.complete && b.complete ? 0 : -14 });
+  const year = typed.words.findIndex((w) => YEAR.test(w[0]!));
+  if (year >= 0) {
+    const rest = without(1 << year);
+    asks.push({ kind: 'release_group', statement: fromYear(typed.words[year]![0]!, { match: matchAll(rest.words) }, viewer.id), typed: rest, adjust: -2 });
+  }
+  const answers = asks.length ? await env.DB.batch<Row>(asks.map((a) => a.statement)) : [];
+  const more: Record<'release_group' | 'recording', Hit[]> = { release_group: [], recording: [] };
+  asks.forEach((ask, i) => {
+    const got = answers[i]!.results;
+    more[ask.kind].push(
+      ...(ask.typed
+        ? weigh(ask.kind, got, ask.typed, viewer, ask.adjust)
+        : // Nothing left to match by name: found by who and when alone.
+          got.map((row) => ({ id: row.id, fit: FIT.whole + ask.adjust, score: FIT.whole + ask.adjust + weight(ask.kind, row, viewer) }))),
+    );
+  });
+  const all: Found = { artist: found.artist, release_group: best(found.release_group, more.release_group), recording: best(found.recording, more.recording) };
+  if (typed.words.length < 3 || kinds.some((kind) => (all[kind][0]?.fit ?? 0) >= FIT.loose + 2)) return all;
+
+  // Nothing has them all, nor nearly: names with every word but one ("young sinatra 9").
+  const most = await env.DB.batch<Row>(kinds.map((kind) => named(kind, matchMost(typed.words), viewer.id, mine, 60)));
+  const loosely = (kind: Kind, i: number) => best(all[kind], weigh(kind, most[i]!.results, typed, viewer, -6));
+  return { artist: loosely('artist', 0), release_group: loosely('release_group', 1), recording: loosely('recording', 2) };
+}
+
+const count = (found: Found) => found.artist.length + found.release_group.length + found.recording.length;
+const strongest = (found: Found) => Math.max(0, ...[found.artist, found.release_group, found.recording].map((list) => list[0]?.score ?? 0));
+
+/** The library's words, read whole once a day (every entry of the index), for putting typos right. */
+export function searchWords(): Promise<Vocabulary> {
+  return byDay('search-words:v1', async () => {
+    const last = (await env.DB.prepare(`SELECT max(rowid) AS m FROM search_index`).first<number>('m')) ?? 0;
+    const names: string[] = [];
+    // In parts, so no one answer is too large.
+    for (let from = 0; from < last; from += 50_000) {
+      const { results } = await env.DB.prepare(`SELECT name FROM search_index WHERE rowid > ? AND rowid <= ?`)
+        .bind(from, from + 50_000)
+        .all<{ name: string }>();
+      for (const r of results) names.push(indexedName(r.name));
+    }
+    return vocabulary(names);
+  });
+}
+
+/** Genres (and their other names), labels and descriptors: short lists, read together once an hour. */
+function shelves(): Promise<PlaceHit[]> {
+  return byHourAndGenres('search-places:v1', async () => {
+    const { results } = await env.DB.prepare(
+      `SELECT 'Genre' AS kind, name, '/genre/' || id AS href FROM genre
+       UNION ALL SELECT 'Genre', x.name, '/genre/' || x.genre_id FROM genre_alias x
+       UNION ALL SELECT 'Label', l.name, '/label/' || l.id FROM label l WHERE EXISTS (SELECT 1 FROM release_label r WHERE r.label_id = l.id)
+       UNION ALL SELECT CASE d.facet WHEN 'mood' THEN 'Mood' ELSE 'Type' END, d.name, '/descriptor/' || d.id FROM descriptor d
+                 WHERE EXISTS (SELECT 1 FROM album_descriptor a WHERE a.descriptor_id = d.id)`,
+    ).all<PlaceHit>();
+    return results;
+  });
+}
+
+/** Genres, labels, playlists and descriptors by name, and a year typed as one; each with how well it fits. */
+async function places(typed: Typed): Promise<(PlaceHit & { fit: number })[]> {
+  if (typed.words.length === 0) return [];
+  const [kept, playlists] = await Promise.all([
+    shelves(),
+    env.DB.prepare(`SELECT 'Playlist' AS kind, name, '/playlist/' || id AS href FROM definition`).all<PlaceHit>(),
   ]);
+  const year = typed.text.trim();
+  const years: PlaceHit[] =
+    YEAR.test(year) && Number(year) <= new Date().getUTCFullYear() ? [{ kind: 'Year', name: year, href: `/year/${year}` }] : [];
+  const seen = new Set<string>();
+  return [...years, ...playlists.results, ...kept]
+    .map((p) => ({ ...p, fit: fit(p.name, typed) }))
+    .filter((p) => p.fit > FIT.loose && !(p.fit <= FIT.prefix && typed.squash.length < 3))
+    .sort((a, b) => b.fit - a.fit || a.name.length - b.name.length)
+    .filter((p) => !seen.has(p.href) && seen.add(p.href));
+}
+
+export async function search(input: string, viewerId: string | null, limits: SearchLimits = LIMITS): Promise<SearchResults> {
+  const query = input.trim();
+  const nothing: SearchResults = { query, corrected: null, top: null, artists: [], albums: [], tracks: [], places: [] };
+  if (!searchable(query)) return nothing;
+
+  const [{ scored }, albumsScored] = await Promise.all([rosterScores(viewerId), albumScores(viewerId)]);
+  const viewer: Viewer = { id: viewerId, ratedArtists: scored, albums: albumsScored };
+  const typed = read(query);
+  let [found, elsewhere] = await Promise.all([find(typed, viewer), places(typed)]);
+
+  // Nothing as typed: the words it was probably meant to be. And where only
+  // strangers' songs answer to it, an artist of his it is a slip for ("logik"
+  // may be somebody's song; Logic is who was meant).
+  let meant: Typed | null = null;
+  const none = count(found) === 0 && elsewhere.length === 0;
+  const sure = found.artist.length > 0 || elsewhere.length > 0 || strongest(found) > FIT.exact + 10;
+  if (none || !sure) {
+    const guess = likely(typed, await searchWords());
+    if (guess && none) {
+      [found, elsewhere] = await Promise.all([find(guess.typed, viewer), places(guess.typed)]);
+      // With a word given up on, only what is called the rest: not everything with a word of it.
+      if (guess.dropped) for (const kind of ['artist', 'release_group', 'recording'] as const) found[kind] = found[kind].filter((h) => h.fit >= FIT.starts);
+      if (count(found) + elsewhere.length > 0) meant = guess.typed;
+    } else if (guess) {
+      const theirs = (await find(guess.typed, viewer)).artist.filter((a) => a.fit >= FIT.starts && viewer.ratedArtists[a.id]);
+      found = { ...found, artist: theirs.map((a) => ({ ...a, fit: a.fit - 30, score: a.score - 30 })) };
+    }
+  }
 
   // Searching for an artist should find their records too, not only titles
   // that happen to contain the name: the top artists' albums follow the
   // title matches.
-  const topArtists = artistList.slice(0, 2);
+  const leading = found.artist[0];
+  const topArtists = found.artist.slice(0, 2).map((a) => a.id);
   const byArtist = topArtists.length
     ? (
         await env.DB.prepare(
@@ -161,36 +396,21 @@ export async function search(input: string, viewerId: string | null): Promise<Se
            WHERE c.entity_type = 'release_group' AND c.role = 'primary'
              AND c.artist_id IN (SELECT value FROM json_each(?))
              AND (coalesce(g.official, 1) = 1 OR g.keep_unofficial = 1)
-           ORDER BY g.type NOT IN ('album', 'mixtape'), g.first_release_date DESC LIMIT ?`,
+           ORDER BY c.artist_id <> ?, g.type NOT IN ('album', 'mixtape'), g.first_release_date DESC LIMIT ?`,
         )
-          .bind(JSON.stringify(topArtists), PER_KIND)
+          .bind(JSON.stringify(topArtists), topArtists[0], limits.albums)
           .all<{ id: string }>()
       ).results.map((r) => r.id)
     : [];
-  // Bootlegs waiting to be cleared stay out of search, as off artist pages.
-  const titleMatches = albumList;
-  const official = titleMatches.length
-    ? new Set(
-        (
-          await env.DB.prepare(
-            `SELECT id FROM release_group WHERE id IN (SELECT value FROM json_each(?)) AND (coalesce(official, 1) = 1 OR keep_unofficial = 1)`,
-          )
-            .bind(JSON.stringify(titleMatches))
-            .all<{ id: string }>()
-        ).results.map((r) => r.id),
-      )
-    : new Set<string>();
-  // The artist's name typed whole ("quadeca"): it is them being looked for, so their
-  // records lead, and the songs of theirs played most join any titles that match.
-  // Typed in part, titles containing the words come first, as before.
-  const exactArtist = topArtists.length
-    ? await env.DB.prepare(`SELECT id FROM artist WHERE id = ?1 AND lower(name) = lower(?2)`).bind(topArtists[0], query).first<string>('id')
-    : null;
-  const albumIdList = [
-    ...new Set(exactArtist ? [...byArtist, ...titleMatches.filter((id) => official.has(id))] : [...titleMatches.filter((id) => official.has(id)), ...byArtist]),
-  ].slice(0, PER_KIND + 4);
+  // The artist's name typed whole ("quadeca"), and nothing else more likely by that
+  // name ("igor"): it is them being looked for, so their records lead, and the songs of
+  // theirs played most join any titles that match. Typed in part, titles containing the
+  // words come first.
+  const isThem = leading !== undefined && leading.fit >= FIT.reordered && leading.score + 8 >= Math.max(found.release_group[0]?.score ?? 0, found.recording[0]?.score ?? 0);
+  const titleMatches = found.release_group.map((a) => a.id);
+  const albumIds = [...new Set(isThem ? [...byArtist, ...titleMatches] : [...titleMatches, ...byArtist])].slice(0, limits.albums);
   const theirSongs =
-    exactArtist && viewerId
+    isThem && viewerId
       ? (
           await env.DB.prepare(
             `SELECT p.recording_id AS id FROM play p
@@ -198,11 +418,12 @@ export async function search(input: string, viewerId: string | null): Promise<Se
                AND p.recording_id IN (SELECT entity_id FROM artist_credit WHERE artist_id = ?1 AND entity_type = 'recording' AND role = 'primary')
              GROUP BY p.recording_id ORDER BY count(*) DESC LIMIT 5`,
           )
-            .bind(exactArtist, viewerId)
+            .bind(leading.id, viewerId)
             .all<{ id: string }>()
         ).results.map((r) => r.id)
       : [];
-  const trackIdList = [...new Set([...trackList, ...theirSongs])];
+  const trackIds = [...new Set([...found.recording.slice(0, limits.tracks - theirSongs.length).map((t) => t.id), ...theirSongs])];
+  const artistIds = found.artist.slice(0, limits.artists).map((a) => a.id);
 
   const [artistRows, albums, tracks] = await Promise.all([
     env.DB.prepare(
@@ -210,6 +431,7 @@ export async function search(input: string, viewerId: string | null): Promise<Se
               (SELECT count(*) FROM artist_credit c JOIN release_group g ON g.id = c.entity_id
                WHERE c.artist_id = a.id AND c.entity_type = 'release_group' AND c.role = 'primary'
                  AND (coalesce(g.official, 1) = 1 OR g.keep_unofficial = 1)) AS releases,
+              (SELECT i.key FROM artist_image i WHERE i.artist_id = a.id AND i.hidden = 0 ORDER BY i.position, i.key LIMIT 1) AS image_key,
               (SELECT r.art_key FROM artist_credit c
                JOIN v_release_group_canonical gc ON gc.release_group_id = c.entity_id
                JOIN release r ON r.id = gc.release_id
@@ -218,22 +440,46 @@ export async function search(input: string, viewerId: string | null): Promise<Se
                ORDER BY g.first_release_date DESC LIMIT 1) AS art_key
        FROM artist a WHERE a.id IN (SELECT value FROM json_each(?))`,
     )
-      .bind(JSON.stringify(artistList))
+      .bind(JSON.stringify(artistIds))
       .all<ArtistHit>(),
-    releaseGroupsByIds(albumIdList, viewerId),
-    hydrateTracks(trackIdList, viewerId),
+    releaseGroupsByIds(albumIds, viewerId),
+    hydrateTracks(trackIds, viewerId),
   ]);
 
-  // Keep the index's ranking.
-  const order = (list: string[]) => new Map(list.map((id, i) => [id, i]));
-  const artistOrder = order(artistList);
-  const albumOrder = order(albumIdList);
-  const trackOrder = order(trackIdList);
-
-  return {
-    query,
-    artists: artistRows.results.sort((a, b) => artistOrder.get(a.id)! - artistOrder.get(b.id)!),
-    albums: albums.sort((a, b) => albumOrder.get(a.id)! - albumOrder.get(b.id)!),
-    tracks: tracks.sort((a, b) => trackOrder.get(a.id)! - trackOrder.get(b.id)!),
+  const inOrder = <T extends { id: string }>(ids: string[], rows: T[]) => {
+    const at = new Map(ids.map((id, i) => [id, i]));
+    return rows.sort((a, b) => at.get(a.id)! - at.get(b.id)!);
   };
+
+  // The answer that stands out: named as typed, or starting so. An artist counts for
+  // a little more than a record named after them; a genre typed whole for more than a
+  // stranger's song.
+  const stands = [
+    ...(leading ? [{ href: `/artist/${leading.id}`, fit: leading.fit, score: leading.score + 8 }] : []),
+    ...found.release_group.slice(0, 1).map((a) => ({ href: `/album/${a.id}`, fit: a.fit, score: a.score })),
+    ...found.recording.slice(0, 1).map((t) => ({ href: `/track/${t.id}`, fit: t.fit, score: t.score })),
+    ...elsewhere.slice(0, 1).map((p) => ({ href: p.href, fit: p.fit, score: p.fit >= FIT.exact - 1 ? p.fit + 12 : 0 })),
+  ]
+    .filter((s) => s.fit >= FIT.loose)
+    .sort((a, b) => b.score - a.score);
+
+  const results = {
+    artists: inOrder(artistIds, artistRows.results),
+    albums: inOrder(albumIds, albums),
+    tracks: inOrder(trackIds, tracks),
+    places: elsewhere.slice(0, limits.places).map(({ kind, name, href }) => ({ kind, name, href })),
+  };
+  const top = stands[0]?.href ?? null;
+  // Said in the spelling the best answer has.
+  const whose = (item: { title: string; credits: { name: string }[] }) => [item.title, ...item.credits.map((c) => c.name)].join(' ');
+  const answers: [string, string][] = [
+    ...results.artists.map((a): [string, string] => [`/artist/${a.id}`, a.name]),
+    ...results.albums.map((a): [string, string] => [`/album/${a.id}`, whose(a)]),
+    ...results.tracks.map((t): [string, string] => [`/track/${t.id}`, whose(t)]),
+    ...results.places.map((p): [string, string] => [p.href, p.name]),
+  ];
+  const corrected = meant ? asFound(meant, (answers.find(([href]) => href === top) ?? answers[0])?.[1] ?? '') : null;
+  return { query, corrected: corrected === null || fold(corrected) === fold(query) ? null : corrected, top, ...results };
 }
+
+export { editDistance, MIN_QUERY_LENGTH, searchable, squash, toMatchQuery } from './search-text';

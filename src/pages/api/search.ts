@@ -1,38 +1,58 @@
 import type { APIRoute } from 'astro';
 import { ownerId } from '../../lib/auth/user';
-import { MIN_QUERY_LENGTH, search } from '../../lib/search';
+import { search, searchable } from '../../lib/search';
+
+/** One result as a row: what it is called, a line about it, and its picture (a person's, or a cover). */
+interface Row {
+  href: string;
+  title: string;
+  detail: string;
+  art: string | null;
+  image?: string | null;
+  score?: number | null;
+}
 
 /**
- * Search results for the overlay, as small JSON: a few artists, albums and
- * tracks with what each row shows. Public, like the pages it links to.
+ * Search results for the overlay, as small JSON: the one that stands out,
+ * then a few artists, albums, tracks and other places, with what each row
+ * shows. Public, like the pages it links to.
  */
 export const GET: APIRoute = async ({ url, locals }) => {
   const q = url.searchParams.get('q')?.trim() ?? '';
   const canImport = Boolean(locals.user);
-  if (q.length < MIN_QUERY_LENGTH) return Response.json({ q, canImport, artists: [], albums: [], tracks: [] });
+  if (!searchable(q)) return Response.json({ q, canImport, corrected: null, top: null, artists: [], albums: [], tracks: [], places: [] });
   const viewerId = locals.user?.id ?? (await ownerId());
   const found = await search(q, viewerId);
   const by = (credits: { name: string }[]) => credits.map((c) => c.name).join(', ');
+  const rounded = (score: number | null | undefined) => (score == null ? null : Math.round(score));
+
+  const artists = found.artists.map(
+    (a): Row => ({ href: `/artist/${a.id}`, title: a.name, detail: `${a.releases} ${a.releases === 1 ? 'release' : 'releases'}`, art: a.art_key, image: a.image_key }),
+  );
+  const albums = found.albums.map(
+    (a): Row => ({
+      href: `/album/${a.id}`,
+      title: a.title,
+      detail: [by(a.credits), a.first_release_date?.slice(0, 4)].filter(Boolean).join(' · '),
+      art: a.art_key,
+      score: rounded(a.quality_score),
+    }),
+  );
+  const tracks = found.tracks.map(
+    (t): Row => ({ href: `/track/${t.id}`, title: t.title, detail: [by(t.credits), t.album_title].filter(Boolean).join(' · '), art: t.art_key, score: rounded(t.quality_score) }),
+  );
+  const places = found.places.map((p): Row => ({ href: p.href, title: p.name, detail: p.kind, art: null }));
+
+  // The one that stands out says what it is: the others sit under a heading that does.
+  const kinds: [string, Row[]][] = [
+    ['Artist', artists],
+    ['Album', albums],
+    ['Song', tracks],
+    ['', places],
+  ];
+  const top = kinds.flatMap(([kind, rows]) => rows.filter((r) => r.href === found.top).map((r) => ({ ...r, detail: [kind, r.detail].filter(Boolean).join(' · ') })))[0] ?? null;
   return Response.json(
-    {
-      q,
-      canImport,
-      artists: found.artists.slice(0, 4).map((a) => ({ href: `/artist/${a.id}`, title: a.name, detail: `${a.releases} ${a.releases === 1 ? 'release' : 'releases'}`, art: a.art_key })),
-      albums: found.albums.slice(0, 5).map((a) => ({
-        href: `/album/${a.id}`,
-        title: a.title,
-        detail: [by(a.credits), a.first_release_date?.slice(0, 4)].filter(Boolean).join(' · '),
-        art: a.art_key,
-        score: a.quality_score == null ? null : Math.round(a.quality_score),
-      })),
-      tracks: found.tracks.slice(0, 6).map((t) => ({
-        href: `/track/${t.id}`,
-        title: t.title,
-        detail: [by(t.credits), t.album_title].filter(Boolean).join(' · '),
-        art: t.art_key,
-        score: t.quality_score == null ? null : Math.round(t.quality_score),
-      })),
-    },
+    { q, canImport, corrected: found.corrected, top, artists: artists.slice(0, 4), albums: albums.slice(0, 5), tracks: tracks.slice(0, 6), places },
     { headers: { 'cache-control': 'no-store' } },
   );
 };

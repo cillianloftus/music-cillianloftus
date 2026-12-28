@@ -134,7 +134,7 @@ async function catalogueArtists(ids: string[] | null): Promise<CatalogueArtist[]
 }
 
 /** The viewer's average song score and songs rated, by artist ([average, rated]), and their mean. */
-function rosterScores(viewerId: string | null): Promise<{ scored: Record<string, [number, number]>; mean: number | null }> {
+export function rosterScores(viewerId: string | null): Promise<{ scored: Record<string, [number, number]>; mean: number | null }> {
   return byScores('roster-scores:v1', viewerId, async () => {
     const [scored, norm] = await env.DB.batch([
       // Grouped once, not a scoring subquery per artist (thousands of them).
