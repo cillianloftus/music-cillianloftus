@@ -178,6 +178,11 @@ interface Viewer {
   albums: Awaited<ReturnType<typeof albumScores>>;
 }
 
+export async function viewerOf(id: string | null): Promise<Viewer> {
+  const [{ scored }, albums] = await Promise.all([rosterScores(id), albumScores(id)]);
+  return { id, ratedArtists: scored, albums };
+}
+
 /** How much a hit has going for it beyond its name: his first, then what there is most of. */
 function weight(kind: Kind, row: Row, viewer: Viewer): number {
   if (kind === 'artist') {
@@ -359,8 +364,7 @@ export async function search(input: string, viewerId: string | null, limits: Sea
   const nothing: SearchResults = { query, corrected: null, top: null, artists: [], albums: [], tracks: [], places: [] };
   if (!searchable(query)) return nothing;
 
-  const [{ scored }, albumsScored] = await Promise.all([rosterScores(viewerId), albumScores(viewerId)]);
-  const viewer: Viewer = { id: viewerId, ratedArtists: scored, albums: albumsScored };
+  const viewer = await viewerOf(viewerId);
   const typed = read(query);
   let [found, elsewhere] = await Promise.all([find(typed, viewer), places(typed)]);
 
@@ -388,40 +392,43 @@ export async function search(input: string, viewerId: string | null, limits: Sea
   // title matches.
   const leading = found.artist[0];
   const topArtists = found.artist.slice(0, 2).map((a) => a.id);
-  const byArtist = topArtists.length
-    ? (
-        await env.DB.prepare(
-          `SELECT DISTINCT c.entity_id AS id FROM artist_credit c
-           JOIN release_group g ON g.id = c.entity_id
-           WHERE c.entity_type = 'release_group' AND c.role = 'primary'
-             AND c.artist_id IN (SELECT value FROM json_each(?))
-             AND (coalesce(g.official, 1) = 1 OR g.keep_unofficial = 1)
-           ORDER BY c.artist_id <> ?, g.type NOT IN ('album', 'mixtape'), g.first_release_date DESC LIMIT ?`,
-        )
-          .bind(JSON.stringify(topArtists), topArtists[0], limits.albums)
-          .all<{ id: string }>()
-      ).results.map((r) => r.id)
-    : [];
   // The artist's name typed whole ("quadeca"), and nothing else more likely by that
   // name ("igor"): it is them being looked for, so their records lead, and the songs of
   // theirs played most join any titles that match. Typed in part, titles containing the
   // words come first.
   const isThem = leading !== undefined && leading.fit >= FIT.reordered && leading.score + 8 >= Math.max(found.release_group[0]?.score ?? 0, found.recording[0]?.score ?? 0);
   const titleMatches = found.release_group.map((a) => a.id);
-  const albumIds = [...new Set(isThem ? [...byArtist, ...titleMatches] : [...titleMatches, ...byArtist])].slice(0, limits.albums);
-  const theirSongs =
-    isThem && viewerId
+  const [byArtist, theirSongs] = await Promise.all([
+    (async () =>
+      topArtists.length
       ? (
           await env.DB.prepare(
-            `SELECT p.recording_id AS id FROM play p
-             WHERE p.user_id = ?2 AND p.counted = 1
-               AND p.recording_id IN (SELECT entity_id FROM artist_credit WHERE artist_id = ?1 AND entity_type = 'recording' AND role = 'primary')
-             GROUP BY p.recording_id ORDER BY count(*) DESC LIMIT 5`,
+            `SELECT DISTINCT c.entity_id AS id FROM artist_credit c
+             JOIN release_group g ON g.id = c.entity_id
+             WHERE c.entity_type = 'release_group' AND c.role = 'primary'
+               AND c.artist_id IN (SELECT value FROM json_each(?))
+               AND (coalesce(g.official, 1) = 1 OR g.keep_unofficial = 1)
+             ORDER BY c.artist_id <> ?, g.type NOT IN ('album', 'mixtape'), g.first_release_date DESC LIMIT ?`,
           )
-            .bind(leading.id, viewerId)
+            .bind(JSON.stringify(topArtists), topArtists[0], limits.albums)
             .all<{ id: string }>()
         ).results.map((r) => r.id)
-      : [];
+      : [])(),
+    (async () =>
+      isThem && viewerId
+        ? (
+            await env.DB.prepare(
+              `SELECT p.recording_id AS id FROM play p
+               WHERE p.user_id = ?2 AND p.counted = 1
+                 AND p.recording_id IN (SELECT entity_id FROM artist_credit WHERE artist_id = ?1 AND entity_type = 'recording' AND role = 'primary')
+               GROUP BY p.recording_id ORDER BY count(*) DESC LIMIT 5`,
+            )
+              .bind(leading.id, viewerId)
+              .all<{ id: string }>()
+          ).results.map((r) => r.id)
+        : [])(),
+  ]);
+  const albumIds = [...new Set(isThem ? [...byArtist, ...titleMatches] : [...titleMatches, ...byArtist])].slice(0, limits.albums);
   const trackIds = [...new Set([...found.recording.slice(0, limits.tracks - theirSongs.length).map((t) => t.id), ...theirSongs])];
   const artistIds = found.artist.slice(0, limits.artists).map((a) => a.id);
 
