@@ -104,6 +104,12 @@ const HELD = 'listens-waiting';
 const DECODE_WAIT_MS = 1500;
 /** A touch screen: a phone, on a phone's connection. */
 const coarse = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+/**
+ * A phone with its screen off: Android stops the Web Audio clock there and the
+ * music stopped with it (Cillian, 28 Dec), so the <audio> element plays (gaps
+ * between songs, but it plays on) until the screen is on again.
+ */
+const screenOff = () => coarse() && typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
 /**
  * What is on, kept in the tab (sessionStorage) so a reload carries on from
@@ -382,7 +388,10 @@ export class LocalPlayer {
     void this.sendHeld();
     addEventListener('online', () => void this.sendHeld());
     // Back on the site after opening Spotify: a song left waiting for it starts.
-    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && this.retrySpotify());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.retrySpotify();
+      else if (screenOff()) this.handOver();
+    });
   }
 
   /** Inside the tap that started it: lets the phone play once the queue has arrived. */
@@ -477,7 +486,7 @@ export class LocalPlayer {
     const engine = file ? this.gapless() : this.engine;
     // Downloads for songs skipped past stop here (the next is made ready again later).
     if (file) engine?.keepOnly([file]);
-    if (file && engine?.buffer(file)) {
+    if (file && !screenOff() && engine?.buffer(file)) {
       // Decoded already (it was next, or played before): from the engine, the next to be joined on.
       if (!play) void engine.pause().catch(() => {});
       engine.start(file, this.index, fromMs / 1000, albumLevel(this.queue, this.index));
@@ -510,7 +519,7 @@ export class LocalPlayer {
       this.listen = { recordingId: t.recordingId, startedAt: null, heardMs: 0, lastAt: null };
       // On a phone only when it is on its way already (made ready as the next): fetching
       // it whole for the engine beside the element's own download was every file twice.
-      if (play && engine?.fits(t.lengthMs) && (engine.pending(file) || !coarse())) {
+      if (play && !screenOff() && engine?.fits(t.lengthMs) && (engine.pending(file) || !coarse())) {
         // A moment's wait for it decoded, so the whole Play is joined to the sample; past
         // that, the element starts it (loaded meanwhile) and the engine takes the next.
         play = false;
@@ -651,7 +660,7 @@ export class LocalPlayer {
   private arm(): void {
     const a = this.audio;
     const engine = this.engine;
-    if (this.armed || !engine || a.paused || a.loop || !Number.isFinite(a.duration)) return;
+    if (this.armed || !engine || a.paused || a.loop || !Number.isFinite(a.duration) || screenOff()) return;
     const left = a.duration - a.currentTime;
     if (left > 3 || left < 0.05 || engine.ctx.state !== 'running') return;
     const at = this.upcoming();
@@ -732,6 +741,60 @@ export class LocalPlayer {
     audio.addEventListener('loadedmetadata', () => (audio.currentTime = at), { once: true });
     void this.play();
   }
+
+  /**
+   * The screen going off on a phone: the song on the engine goes over to the
+   * spare <audio> element at the same moment (quiet until it plays, then the
+   * engine stops), and the rest plays from elements until the screen is on.
+   * Done while the page still runs; Android stops the engine's clock after.
+   */
+  private handOver(): void {
+    const engine = this.engine;
+    if (!this.web || !engine || this.audio.paused) return;
+    const fileId = this.web.fileId;
+    const turn = this.turn;
+    const level = albumLevel(this.queue, this.index);
+    const spare = this.spare;
+    this.disarm();
+    this.preparedFor = null;
+    this.spareFor = null;
+    // The spare is this song's until it plays: the next is not loaded onto it meanwhile.
+    this.handing = true;
+    spare.loop = false;
+    spare.volume = 0;
+    spare.src = `/audio/${fileId}`;
+    const asked = performance.now();
+    const from = engine.position();
+    spare.addEventListener('loadedmetadata', () => {
+      spare.currentTime = from + (performance.now() - asked) / 1000;
+      void spare.play().catch(() => {});
+    }, { once: true });
+    spare.addEventListener('playing', () => {
+      this.handing = false;
+      if (this.turn !== turn || this.web?.fileId !== fileId) {
+        spare.pause();
+        return;
+      }
+      engine.stop();
+      engine.keepOnly([]);
+      this.web = null;
+      const was = this.audio;
+      this.audio = spare;
+      this.spare = was;
+      spare.volume = level;
+      was.pause();
+      was.removeAttribute('src');
+      was.load();
+      this.spareFor = null;
+      this.schedule();
+      this.broadcast();
+    }, { once: true });
+    // A file that never plays (offline): the engine plays on, and the spare is free again.
+    setTimeout(() => (this.handing = false), 15_000);
+  }
+
+  /** A song going over from the engine to the spare element (handOver). */
+  private handing = false;
 
   async play(): Promise<void> {
     try {
@@ -1111,7 +1174,7 @@ export class LocalPlayer {
     const file = t ? this.fileFor(t) : null;
     if (!file) return this.rejoin();
     const engine = this.engine;
-    if (engine && engine.fits(t!.lengthMs)) {
+    if (engine && engine.fits(t!.lengthMs) && !screenOff()) {
       const key = `${next}:${file}`;
       if (this.preparedFor === key) return;
       this.preparedFor = key;
@@ -1128,7 +1191,7 @@ export class LocalPlayer {
   }
 
   private spareLoad(file: string): void {
-    if (this.spareFor === file) return;
+    if (this.spareFor === file || this.handing) return;
     this.spareFor = file;
     this.spare.loop = false;
     this.spare.preload = 'auto';
