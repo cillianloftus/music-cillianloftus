@@ -174,7 +174,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   // Your audio: kept on this device first (no data used, works anywhere), else the network.
-  // A download (/manage/files/download) goes straight to the browser's downloads.
+  // A download (/manage/files) goes straight to the browser's downloads.
   if (url.pathname.startsWith('/audio/') && !url.searchParams.has('download')) {
     event.respondWith((async () => (await keptAudio(request)) || fetch(request))());
     return;
