@@ -4,12 +4,15 @@
  * Spotify. Each shows whether this device has it, and search and filters
  * (artist, genre with its subgenres, decade, score, format, levelled)
  * narrow the list; with nothing ticked the buttons take everything shown.
+ * What needs doing (not on this device, not levelled, not uploaded, failed)
+ * is said first, each with its button, whatever the filters.
  *
  * Where the browser can write to a folder (File System Access: Chrome on
  * Android and desktop), you pick one, Music, once, and each file goes in as
  * Artist / Album / 01 Title.flac. The folder is looked in (device-files.ts),
  * so what it holds is known rather than remembered, and is never fetched
- * again. Elsewhere the browser's own downloads take them one after another
+ * again. Downloading and levelling go on in the background
+ * (background-work.ts), whatever page is open. Elsewhere the browser's own downloads take them one after another
  * under their names on disk; this browser remembers those, and a folder can
  * be shown to it to check. One file at a time from R2
  * (/audio/[id]?download), never a zip: a Worker cannot afford to pack
@@ -86,6 +89,14 @@ const filters = [
     ],
   },
 ];
+/** What may need doing, most pressing first; the script says how many, and shows those with any. */
+const todo = [
+  { need: 'folder', act: 'Carry on' },
+  { need: 'failed', act: 'Try again' },
+  { need: 'missing', act: 'Download' },
+  { need: 'other', act: 'Replace' },
+  { need: 'level', act: 'Level' },
+];
 const views = [
   { value: '', label: 'All' },
   { value: 'missing', label: 'Not downloaded' },
@@ -133,12 +144,26 @@ const views = [
                 Check a folder
               </label>
             </div>
-            {Boolean(waiting) && (
-              <p class="muted small">
-                {waiting!.toLocaleString('en-GB')} more {waiting === 1 ? 'file is' : 'files are'} catalogued but not uploaded.{' '}
-                <a href="/manage/import/files">Import {waiting === 1 ? 'its folder' : 'their folders'}</a> to upload them.
-              </p>
-            )}
+            <ul role="list" class="todo" aria-label="What needs doing" data-todo>
+              {todo.map((t) => (
+                <li data-need={t.need} hidden>
+                  <p data-need-text />
+                  <button type="button" class="button small" data-act={t.need}>
+                    {t.act}
+                  </button>
+                </li>
+              ))}
+              {Boolean(waiting) && (
+                <li>
+                  <p>
+                    {waiting!.toLocaleString('en-GB')} {waiting === 1 ? 'file is' : 'files are'} in your library but not uploaded.
+                  </p>
+                  <a class="button small" href="/manage/import/files">
+                    Upload
+                  </a>
+                </li>
+              )}
+            </ul>
           </section>
 
           <section class="filters" aria-label="Filter">
@@ -240,7 +265,7 @@ const views = [
           </template>
 
           <section class="bar" aria-label="Download or level">
-            <div class="bar-head" data-choosing>
+            <div class="bar-head">
               <p data-count />
               <button type="button" class="link" data-all>
                 Select all shown
@@ -252,19 +277,11 @@ const views = [
                 Mark as not downloaded
               </button>
             </div>
-            <div class="actions" data-choosing>
+            <div class="actions">
               <button type="button" class="button button--primary" data-download />
               <button type="button" class="button" data-level />
             </div>
             <p class="small status" role="status" data-status hidden />
-            <div class="progress" hidden data-progress>
-              <span class="track" aria-hidden="true">
-                <span data-fill />
-              </span>
-              <button type="button" class="button small" data-stop>
-                Stop
-              </button>
-            </div>
           </section>
           <script type="application/json" id="file-filters" set:html={JSON.stringify(filters).replace(/</g, '\\u003c')} />
           <script type="application/json" id="uploaded-files" set:html={JSON.stringify(albums.map((a) => ({ key: a.key, files: a.files }))).replace(/</g, '\\u003c')} />
@@ -276,13 +293,11 @@ const views = [
 
 <script>
   import { keeps, lookIn, NO_FILTERS, plain, wantedNames, whereabouts, type DeviceFile, type Filters, type Where } from '../../lib/client/device-files';
-  import { levelFiles, type ToLevel } from '../../lib/client/level-files';
+  import { downloadInBackground, levelInBackground, resumeDownloads, WORK_CHANNEL, type WorkMessage } from '../../lib/client/background-work';
+  import { canWrite, queued, remembered, rememberAll, savedFolder, saveFolder, type Folder, type Queued } from '../../lib/client/download-queue';
+  import type { ToLevel } from '../../lib/client/level-files';
 
   type File = DeviceFile & ToLevel;
-  type Dir = FileSystemDirectoryHandle & {
-    queryPermission(o: { mode: 'readwrite' }): Promise<PermissionState>;
-    requestPermission(o: { mode: 'readwrite' }): Promise<PermissionState>;
-  };
   const data = document.getElementById('uploaded-files');
   const root = document.querySelector<HTMLElement>('[data-picker]');
   if (data && root) {
@@ -304,23 +319,15 @@ const views = [
     for (const el of root.querySelectorAll<HTMLElement>('[data-mode]')) el.hidden = el.dataset.mode !== (canFolder ? 'folder' : 'downloads');
 
     /* What this device has: as remembered, until its folder has been looked in. */
-    const KEY = 'downloaded-files';
     let where = new Map<string, Where>();
     /** The folder has been looked in on this visit, so what is shown is what it holds. */
     let checked = false;
-    try {
-      for (const id of JSON.parse(localStorage.getItem(KEY) ?? '[]') as string[]) where.set(id, 'here');
-    } catch {
-      /* nothing remembered */
-    }
+    for (const id of remembered()) where.set(id, 'here');
+    /** Those in line to be downloaded (download-queue.ts), by id. */
+    let line = new Map<string, Queued>();
     const at = (f: File): Where => where.get(f.id) ?? 'missing';
-    const remember = () => {
-      try {
-        localStorage.setItem(KEY, JSON.stringify(every.filter((f) => at(f) === 'here').map((f) => f.id)));
-      } catch {
-        /* not remembered, then */
-      }
-    };
+    const coming = (f: File) => line.has(f.id) && line.get(f.id)!.state !== 'failed';
+    const remember = () => rememberAll(every.filter((f) => at(f) === 'here').map((f) => f.id));
 
     /* Filters, kept in the address so a reload or Back keeps them. */
     let filters: Filters = { ...NO_FILTERS };
@@ -376,8 +383,16 @@ const views = [
           const state = at(f);
           badge(
             item.querySelector('[data-badge]')!,
-            state === 'here' ? 'all' : state === 'other' ? 'some' : 'none',
-            state === 'here' ? 'Downloaded' : state === 'other' ? 'Different copy' : 'Not downloaded',
+            state === 'here' ? 'all' : state === 'other' || coming(f) ? 'some' : 'none',
+            state === 'here'
+              ? 'Downloaded'
+              : coming(f)
+                ? 'Downloading'
+                : line.has(f.id)
+                  ? 'Failed'
+                  : state === 'other'
+                    ? 'Different copy'
+                    : 'Not downloaded',
           );
           return item;
         }),
@@ -385,9 +400,25 @@ const views = [
       if (focused) [...list.querySelectorAll('input')].find((b) => b.value === focused)?.focus({ preventScroll: true });
     };
 
-    let running = false;
     let looking = false;
     const showing = new Map<string, File[]>();
+    /** Songs being levelled, asked for on this page. */
+    const levelling = new Set<string>();
+    /** The folder is known, and may not be written to until asked for again. */
+    let shut = false;
+    type Need = 'folder' | 'failed' | 'missing' | 'other' | 'level';
+    const needs = (): Record<Need, File[]> => {
+      const away = every.filter((f) => at(f) !== 'here');
+      const failed = away.filter((f) => line.get(f.id)?.state === 'failed');
+      const idle = away.filter((f) => !line.has(f.id));
+      return {
+        folder: shut ? away.filter(coming) : [],
+        failed,
+        missing: idle.filter((f) => at(f) === 'missing'),
+        other: idle.filter((f) => at(f) === 'other'),
+        level: every.filter((f) => !f.levelled && !levelling.has(f.id)),
+      };
+    };
     const draw = () => {
       const kept = every.filter((f) => keeps(filters, f));
       const here = kept.filter((f) => at(f) === 'here').length;
@@ -412,12 +443,13 @@ const views = [
         a.li.hidden = files.length === 0;
         if (files.length === 0) continue;
         const have = files.filter((f) => at(f) === 'here').length;
+        const onWay = files.filter((f) => at(f) !== 'here' && coming(f)).length;
         a.li.querySelector('[data-album-facts]')!.textContent =
           `${files.length < a.files.length ? `${files.length} of ${songs(a.files.length)}` : songs(files.length)}, ${size(bytesOf(files))}`;
         badge(
           a.li.querySelector('[data-badge]')!,
-          have === files.length ? 'all' : have ? 'some' : 'none',
-          have === files.length ? 'Downloaded' : have ? `${have} of ${files.length} downloaded` : 'Not downloaded',
+          have === files.length ? 'all' : have || onWay ? 'some' : 'none',
+          have === files.length ? 'Downloaded' : onWay ? `Downloading ${onWay}` : have ? `${have} of ${files.length} downloaded` : 'Not downloaded',
         );
         const ticked = files.filter((f) => selected.has(f.id)).length;
         const tick = a.li.querySelector<HTMLInputElement>('[data-tick-album]')!;
@@ -435,12 +467,28 @@ const views = [
         ? 'Looking through your folder for songs already here…'
         : rest.length === 0
           ? `All ${songs(every.length)} are on this device.`
-          : `${had.length.toLocaleString('en-GB')} of ${songs(every.length)} on this device${canFolder && !checked && had.length ? ', as of last time' : ''}. ${rest.length.toLocaleString('en-GB')} to download (${size(bytesOf(rest))}).`;
+          : `${had.length.toLocaleString('en-GB')} of ${songs(every.length)} on this device${canFolder && !checked && had.length ? ', as of last time' : ''}.`;
+
+      // What needs doing, whatever the filters.
+      for (const [need, list] of Object.entries(needs())) {
+        const li = $(`[data-need="${need}"]`);
+        li.hidden = looking || list.length === 0;
+        const n = songs(list.length);
+        const one = list.length === 1;
+        li.querySelector('[data-need-text]')!.textContent = {
+          folder: `${n} still to save. Your browser wants to be asked about your music folder again.`,
+          failed: `${n} did not download.`,
+          missing: `${n} ${one ? 'is' : 'are'} not on this device (${size(bytesOf(list))}).`,
+          other: `${n} here ${one ? 'is a different copy from the one' : 'are different copies from the ones'} you uploaded.`,
+          level: `${n} ${one ? 'is' : 'are'} not levelled, so ${one ? 'it' : 'they'} may play louder or quieter than Spotify.`,
+        }[need as Need];
+      }
+      $('[data-todo]').hidden = !root.querySelector('[data-todo] > li:not([hidden])');
 
       // The buttons say exactly what they will do.
       const acting = chosen();
-      const toGet = acting.filter((f) => at(f) !== 'here');
-      const toLevel = acting.filter((f) => !f.levelled);
+      const toGet = acting.filter((f) => at(f) !== 'here' && !coming(f));
+      const toLevel = acting.filter((f) => !f.levelled && !levelling.has(f.id));
       const hiddenToo = [...selected].filter((id) => !isShown.has(id)).length;
       $('[data-count]').textContent = selected.size
         ? `${selected.size.toLocaleString('en-GB')} selected${hiddenToo ? ` (${hiddenToo} not shown)` : ''}`
@@ -450,33 +498,13 @@ const views = [
       $('[data-forget]').hidden = canFolder || !(selected.size && acting.some((f) => at(f) === 'here'));
       const download = $<HTMLButtonElement>('[data-download]');
       download.disabled = looking || toGet.length === 0;
-      download.textContent = toGet.length ? `Download ${toGet.length.toLocaleString('en-GB')} (${size(bytesOf(toGet))})` : acting.length ? 'All downloaded' : 'Download';
+      download.textContent = toGet.length ? `Download ${toGet.length.toLocaleString('en-GB')} (${size(bytesOf(toGet))})` : acting.some(coming) ? 'Downloading' : acting.length ? 'All downloaded' : 'Download';
       const level = $<HTMLButtonElement>('[data-level]');
       level.disabled = toLevel.length === 0;
-      level.textContent = toLevel.length ? `Level ${toLevel.length.toLocaleString('en-GB')}` : acting.length ? 'All levelled' : 'Level';
+      level.textContent = toLevel.length ? `Level ${toLevel.length.toLocaleString('en-GB')}` : acting.some((f) => !f.levelled) ? 'Levelling' : acting.length ? 'All levelled' : 'Level';
     };
 
-    /* The folder chosen is kept on this device (IndexedDB holds the handle). */
-    const store = (mode: IDBTransactionMode) =>
-      new Promise<IDBObjectStore>((resolve, reject) => {
-        const open = indexedDB.open('download-folder', 1);
-        open.onupgradeneeded = () => open.result.createObjectStore('handles');
-        open.onsuccess = () => resolve(open.result.transaction('handles', mode).objectStore('handles'));
-        open.onerror = () => reject(open.error);
-      });
-    const savedFolder = async (): Promise<Dir | null> => {
-      try {
-        const s = await store('readonly');
-        return await new Promise((resolve) => {
-          const get = s.get('music');
-          get.onsuccess = () => resolve((get.result as Dir) ?? null);
-          get.onerror = () => resolve(null);
-        });
-      } catch {
-        return null;
-      }
-    };
-    let folder: Dir | null = null;
+    let folder: Folder | null = null;
     const say = (message: string) => {
       const status = $('[data-status]');
       status.textContent = message;
@@ -489,11 +517,11 @@ const views = [
       $('[data-choose]').textContent = folder ? 'Change folder' : 'Choose folder';
       if (folder) $('[data-folder-name]').textContent = folder.name || 'the folder chosen';
     };
-    const allowed = async (dir: Dir) =>
+    const allowed = async (dir: Folder) =>
       (await dir.queryPermission({ mode: 'readwrite' })) === 'granted' || (await dir.requestPermission({ mode: 'readwrite' })) === 'granted';
 
     /** What the folder holds, looked at afresh. False if it could not be read. */
-    const look = async (dir: Dir): Promise<boolean> => {
+    const look = async (dir: Folder): Promise<boolean> => {
       if (looking) return false;
       looking = true;
       draw();
@@ -511,151 +539,79 @@ const views = [
       }
     };
     /** Asks for a folder, then looks in it. */
-    const choose = async (): Promise<Dir | null> => {
-      let picked: Dir;
+    const choose = async (): Promise<Folder | null> => {
+      let picked: Folder;
       try {
-        picked = await (window as unknown as { showDirectoryPicker(o: object): Promise<Dir> }).showDirectoryPicker({ id: 'music', mode: 'readwrite', startIn: 'music' });
+        picked = await (window as unknown as { showDirectoryPicker(o: object): Promise<Folder> }).showDirectoryPicker({ id: 'music', mode: 'readwrite', startIn: 'music' });
       } catch {
         return null; // Cancelled.
       }
       folder = picked;
       checked = false;
       say('');
-      store('readwrite').then((s) => s.put(picked, 'music')).catch(() => {});
+      shut = false;
+      // Known before anything is queued: the background work reads it from there.
+      await saveFolder(picked).catch(() => {});
       showFolder();
       return (await look(picked)) ? picked : null;
     };
     /** The folder, with leave to write in it (asked for on a tap, as browsers require), and looked in. */
-    const ready = async (): Promise<Dir | null> => {
+    const ready = async (): Promise<Folder | null> => {
       if (!folder || !(await allowed(folder).catch(() => false))) return choose();
+      shut = false;
       return checked || (await look(folder)) ? folder : null;
     };
 
-    let stop: AbortController | null = null;
-    const fill = (share: number) => ($('[data-fill]').style.width = `${share * 100}%`);
-    const begin = () => {
-      running = true;
-      stop = new AbortController();
-      for (const el of root.querySelectorAll<HTMLElement>('[data-choosing]')) el.hidden = true;
-      for (const b of root.querySelectorAll<HTMLButtonElement>('[data-choose], [data-check]')) b.disabled = true;
-      $('[data-progress]').hidden = false;
-      say('Starting…');
-      fill(0);
-      return stop.signal;
-    };
-    const end = (message: string) => {
-      running = false;
-      for (const el of root.querySelectorAll<HTMLElement>('[data-choosing]')) el.hidden = false;
-      for (const b of root.querySelectorAll<HTMLButtonElement>('[data-choose], [data-check]')) b.disabled = false;
-      $('[data-progress]').hidden = true;
-      say(message);
+    const readLine = async () => {
+      line = new Map((await queued().catch(() => [])).filter((q) => q.state !== 'saved').map((q) => [q.id, q]));
+      shut = Boolean(folder) && !(await canWrite(folder));
       draw();
     };
-    // Leaving would cut a file short: the browser asks first.
-    window.addEventListener('beforeunload', (event) => {
-      if (running) event.preventDefault();
-    });
 
-    /** Each file into Artist / Album / 01 Title. Those already here never reach this. */
-    const toFolder = async (dir: Dir, list: File[]) => {
-      const signal = begin();
-      const bytes = bytesOf(list);
-      let done = 0;
-      let saved = 0;
-      let failed = 0;
-      for (const [i, f] of list.entries()) {
-        if (signal.aborted) break;
-        say(`${i + 1} of ${list.length}: ${f.dir[0]}, ${f.title}`);
-        try {
-          let parent: FileSystemDirectoryHandle = dir;
-          for (const part of f.dir) parent = await parent.getDirectoryHandle(part, { create: true });
-          const response = await fetch(`/audio/${encodeURIComponent(f.id)}?download`, { signal });
-          if (!response.ok || !response.body) throw new Error(String(response.status));
-          const writable = await (await parent.getFileHandle(f.file, { create: true })).createWritable();
-          let got = 0;
-          const count = new TransformStream<Uint8Array, Uint8Array>({
-            transform(chunk, out) {
-              got += chunk.byteLength;
-              fill((done + got) / bytes);
-              out.enqueue(chunk);
-            },
-          });
-          // A stopped or broken copy is thrown away, never left half written.
-          await response.body.pipeThrough(count).pipeTo(writable, { signal });
-          saved++;
-          where.set(f.id, 'here');
-          selected.delete(f.id);
-          remember();
-          draw();
-        } catch {
-          if (signal.aborted) break;
-          failed++;
-        }
-        done += f.bytes;
-        fill(done / bytes);
-      }
-      const parts = [`${saved} saved`, failed && `${failed} failed (try again)`].filter(Boolean).join(', ');
-      end(signal.aborted ? `Stopped. ${parts}.` : `Done: ${parts}${dir.name ? `, in ${dir.name}` : ''}.`);
-    };
-
-    /** The browser's own downloads, one after another. */
-    const toDownloads = async (list: File[]) => {
-      const signal = begin();
-      for (const [i, f] of list.entries()) {
-        if (signal.aborted) break;
-        const a = document.createElement('a');
-        a.href = `/audio/${encodeURIComponent(f.id)}?download`;
-        a.download = f.name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        where.set(f.id, 'here');
-        selected.delete(f.id);
-        remember();
-        draw();
-        say(`Started ${i + 1} of ${list.length}: ${f.title}. Your browser may ask once to allow several downloads.`);
-        fill((i + 1) / list.length);
-        // A pause between each: browsers drop downloads asked for all at once.
-        if (i < list.length - 1) await new Promise((r) => setTimeout(r, 1200));
-      }
-      end(signal.aborted ? 'Stopped. The ones started carry on.' : `${songs(list.length)} started (${size(bytesOf(list))}). They finish in your downloads.`);
-    };
-
-    const download = async () => {
-      if (running || looking) return;
-      // Fixed before the folder is looked in, which redraws the list (a "Not downloaded" view shrinks).
-      const wanted = chosen();
-      const missing = () => wanted.filter((f) => at(f) !== 'here');
-      if (!canFolder) return toDownloads(missing());
-      const dir = await ready();
-      if (!dir || running) return;
+    /** Those of these not here yet, in the background: leaving the page does not stop it. */
+    const download = async (wanted: File[]) => {
+      if (looking) return;
+      const missing = () => wanted.filter((f) => at(f) !== 'here' && !coming(f));
+      if (canFolder && !(await ready())) return;
       const list = missing();
       if (list.length === 0) return say('All of those are already in your folder.');
-      await toFolder(dir, list);
+      for (const f of list) selected.delete(f.id);
+      say('');
+      await downloadInBackground(list);
+      await readLine();
     };
 
-    const level = async () => {
-      if (running) return;
-      const list = chosen().filter((f) => !f.levelled);
+    const level = async (wanted: File[]) => {
+      const list = wanted.filter((f) => !f.levelled && !levelling.has(f.id));
       if (list.length === 0) return;
-      const signal = begin();
-      const { saved, failed } = await levelFiles(
-        list,
-        (i, f) => {
-          say(`Measuring ${i + 1} of ${list.length}: ${f.title}`);
-          fill(i / list.length);
-        },
-        {
-          signal,
-          levelled: (f) => {
-            byId.get(f.id)!.levelled = true;
-            selected.delete(f.id);
-            draw();
-          },
-        },
-      );
-      end(`${signal.aborted ? 'Stopped. ' : ''}${saved} levelled${failed ? `, ${failed} could not be measured (try again)` : ''}.`);
+      for (const f of list) {
+        levelling.add(f.id);
+        selected.delete(f.id);
+      }
+      draw();
+      await levelInBackground(list);
     };
+
+    // The work itself goes on elsewhere (background-work.ts); this page follows it.
+    new BroadcastChannel(WORK_CHANNEL).addEventListener('message', (event) => {
+      const m = event.data as WorkMessage;
+      if (m.kind === 'saved') {
+        for (const id of m.ids) {
+          where.set(id, 'here');
+          line.delete(id);
+        }
+        draw();
+      } else if (m.kind === 'levelled') {
+        const f = byId.get(m.id);
+        if (f) f.levelled = true;
+        levelling.delete(m.id);
+        draw();
+      } else if (m.kind === 'queue') void readLine();
+      else if (m.kind === 'level' && m.finished) {
+        levelling.clear();
+        draw();
+      }
+    });
 
     const changed = () => {
       keepAddress();
@@ -767,15 +723,22 @@ const views = [
         remember();
         draw();
       } else if (is('choose')) {
-        if (!running && !looking) await choose();
+        if (!looking && (await choose())) await resumeDownloads(true);
       } else if (is('check')) {
-        if (!running && folder && (await allowed(folder).catch(() => false))) {
+        if (folder && (await allowed(folder).catch(() => false))) {
           say('');
           await look(folder);
         }
-      } else if (is('download')) await download();
-      else if (is('level')) await level();
-      else if (is('stop')) stop?.abort();
+      } else if (is('download')) await download(chosen());
+      else if (is('level')) await level(chosen());
+      else if (is('act')) {
+        const need = button.dataset.act as Need;
+        if (need === 'level') await level(needs().level);
+        else if (need === 'folder') {
+          if (await ready()) await resumeDownloads(true);
+          await readLine();
+        } else await download(needs()[need]);
+      }
     });
 
     // A folder shown to a browser that cannot write to one: what it holds is added to what is remembered.
@@ -796,13 +759,15 @@ const views = [
     });
 
     draw();
+    void readLine();
     if (canFolder) {
       savedFolder().then(async (f) => {
         if (!f || folder) return;
         folder = f;
         showFolder();
         // Looked in at once where leave still stands; else on the first tap, which asks for it.
-        if ((await f.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt')) === 'granted') await look(f);
+        if (await canWrite(f)) await look(f);
+        await readLine();
       });
     }
   }
@@ -849,6 +814,32 @@ const views = [
 
   .folder p {
     flex: 1 1 16rem;
+  }
+
+  .todo {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .todo[hidden],
+  .todo li[hidden] {
+    display: none;
+  }
+
+  .todo li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: 3.5rem;
+    padding: var(--space-2) 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .todo .button {
+    flex: none;
   }
 
   .pick:focus-within {
@@ -1263,6 +1254,17 @@ const views = [
     }
   }
 
+  /* On a wide screen the tray of work going on (UploadTray) sits above the bar, not over it. */
+  @media (min-width: 40.01rem) {
+    :global(body .upload-tray.upload-tray.upload-tray) {
+      bottom: 6.5rem;
+    }
+
+    :global(:root[data-nowbar] body .upload-tray.upload-tray.upload-tray) {
+      bottom: 12rem;
+    }
+  }
+
   .bar-head {
     display: flex;
     flex-wrap: wrap;
@@ -1286,33 +1288,4 @@ const views = [
     flex-basis: 100%;
   }
 
-  .progress {
-    display: grid;
-    flex-basis: 100%;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--space-3);
-  }
-
-  .track {
-    display: block;
-    height: 6px;
-    overflow: hidden;
-    border-radius: 999px;
-    background: var(--surface-2);
-  }
-
-  .track span {
-    display: block;
-    width: 0;
-    height: 100%;
-    background: var(--accent);
-    transition: width 0.3s ease;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .track span {
-      transition: none;
-    }
-  }
 </style>
