@@ -16,6 +16,7 @@ import { warmGenreVectors } from './lib/kin';
 import { warmAlbumProfiles } from './lib/pages';
 import { rosterArtists } from './lib/roster';
 import { searchWords } from './lib/search';
+import { listening } from './lib/taste';
 import { morningToday } from './lib/today-playlist';
 import { connection, spotifyFor } from './lib/spotify/client';
 import { linkAlbumsToSpotify, preferExplicitEditions } from './lib/spotify/link';
@@ -161,6 +162,8 @@ export default {
             ['Artists index for the day', async () => void (await rosterArtists())],
             // The words search puts typos right with (search.ts): every name in the library, once a day.
             ['Search words for the day', async () => void (await searchWords())],
+            // What the owner plays, which search leans on (taste.ts), counted once a day.
+            ['Listening for search', async () => void (await listening(await ownerId()))],
             // Last of all, on the night's genres, new releases and scores:
             // the day's playlist, made and sent to Spotify (today-playlist.ts).
             ['Today’s playlist', morningToday],

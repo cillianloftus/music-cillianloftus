@@ -10,6 +10,8 @@ interface Row {
   art: string | null;
   image?: string | null;
   score?: number | null;
+  /** An artist with no releases here: shown after everything else. */
+  empty?: boolean;
 }
 
 /**
@@ -32,7 +34,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
   const rounded = (score: number | null | undefined) => (score == null ? null : Math.round(score));
 
   const artists = found.artists.map(
-    (a): Row => ({ href: `/artist/${a.id}`, title: a.name, detail: `${a.releases} ${a.releases === 1 ? 'release' : 'releases'}`, art: a.art_key, image: a.image_key }),
+    (a): Row => ({ href: `/artist/${a.id}`, title: a.name, detail: `${a.releases} ${a.releases === 1 ? 'release' : 'releases'}`, art: a.art_key, image: a.image_key, empty: a.releases === 0 }),
   );
   const albums = found.albums.map(
     (a): Row => ({

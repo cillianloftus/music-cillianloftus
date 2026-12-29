@@ -44,7 +44,7 @@
   import { pictureAt } from '../lib/pictures';
   import { searchable } from '../lib/search-text';
 
-  type Row = { href: string; title: string; detail: string; art: string | null; image?: string | null; score?: number | null };
+  type Row = { href: string; title: string; detail: string; art: string | null; image?: string | null; score?: number | null; /** An artist with no releases here. */ empty?: boolean };
   type Found = {
     q: string;
     canImport?: boolean;
@@ -128,7 +128,7 @@
   });
 
   type Pick = { href: string; title: string; art?: string | null; image?: string | null; hue?: number };
-  type Picks = { recent: Pick[]; artists: Pick[]; genres: Pick[] };
+  type Picks = { repeat: Pick[]; recent: Pick[]; artists: Pick[]; genres: Pick[] };
 
   async function showSuggestions() {
     if (!suggest || suggested) return;
@@ -180,6 +180,7 @@
         return a;
       };
       const parts = [
+        picks.repeat.length ? section('On repeat lately', 'row', picks.repeat, (p) => tile(p)) : null,
         picks.recent.length ? section('Rated lately', 'row', picks.recent, (p) => tile(p)) : null,
         picks.artists.length ? section('Artists you rate highest', 'row', picks.artists, (p) => tile(p, true)) : null,
         picks.genres.length ? section('Genres', 'genres', picks.genres, genre) : null,
@@ -253,7 +254,7 @@
     if (!results) return;
     // The one that stands out leads, and is not said twice.
     const top = found.top ?? null;
-    const artists: [string, Row[]] = ['Artists', found.artists];
+    const artists: [string, Row[]] = ['Artists', found.artists.filter((r) => !r.empty)];
     const works: [string, Row[]][] = [
       ['Albums', found.albums],
       ['Tracks', found.tracks],
@@ -262,6 +263,7 @@
     const groups: [string, Row[]][] = [
       ...(top?.href.startsWith('/artist/') ? [...works, artists] : [artists, ...works]),
       ['Genres and more', found.places ?? []],
+      ['Artists with no releases', found.artists.filter((r) => r.empty)],
     ];
     const sections = groups
       .map(([name, rows]): [string, Row[]] => [name, rows.filter((r) => r.href !== top?.href)])
