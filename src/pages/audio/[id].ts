@@ -7,7 +7,7 @@ import { ownerId } from '../../lib/auth/user';
  * in, never cached by anyone else. Byte ranges are answered (206), so the
  * player can seek and the browser can stream rather than download it all.
  * With ?download it comes as a file to save, under its own file name
- * (/manage/files/download).
+ * (/manage/files).
  */
 export const GET: APIRoute = async ({ params, request, locals }) => {
   if (!locals.user || locals.user.id !== (await ownerId())) return new Response(null, { status: 403 });

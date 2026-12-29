@@ -11,5 +11,5 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
   if (!locals.user || locals.user.id !== (await ownerId())) return new Response(null, { status: 403 });
   const ids = (await request.formData()).getAll('id').map(String).slice(0, 500);
   const n = await removeAudio(ids);
-  return redirect(`/manage/files?${new URLSearchParams({ done: n ? `Removed ${n} uploaded ${n === 1 ? 'file' : 'files'}.` : 'Nothing to remove.' })}`, 303);
+  return redirect(`/manage/files/all?${new URLSearchParams({ done: n ? `Removed ${n} uploaded ${n === 1 ? 'file' : 'files'}.` : 'Nothing to remove.' })}`, 303);
 };

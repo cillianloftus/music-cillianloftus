@@ -1,6 +1,6 @@
 /**
  * What this device already has of your uploaded files, and which of them a
- * set of filters keeps (/manage/files/download). The folder itself is
+ * set of filters keeps (/manage/files). The folder itself is
  * looked in, so files put there another way count, and ones deleted since
  * do not.
  */
