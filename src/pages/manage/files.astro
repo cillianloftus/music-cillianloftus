@@ -124,14 +124,16 @@ const views = [
             </p>
             <div class="folder small" data-mode="folder" hidden>
               <p data-folder hidden>
-                Your music folder here: <strong data-folder-name></strong>
+                Saved in <strong data-folder-name />.{' '}
+                <button type="button" class="link" data-choose>
+                  Change
+                </button>
               </p>
               <p class="muted" data-no-folder>
                 Choose where music lives on this device. Songs already in it are found and skipped; new ones go in as <em>Artist / Album / 01 Title</em>.
               </p>
-              <button type="button" class="button small" data-choose>Choose folder</button>
-              <button type="button" class="button small" data-check hidden>
-                Check it again
+              <button type="button" class="button small" data-choose data-first-folder>
+                Choose folder
               </button>
             </div>
             <div class="folder small" data-mode="downloads" hidden>
@@ -513,31 +515,45 @@ const views = [
     const showFolder = () => {
       $('[data-folder]').hidden = !folder;
       $('[data-no-folder]').hidden = Boolean(folder);
-      $('[data-check]').hidden = !folder;
-      $('[data-choose]').textContent = folder ? 'Change folder' : 'Choose folder';
+      $('[data-first-folder]').hidden = Boolean(folder);
       if (folder) $('[data-folder-name]').textContent = folder.name || 'the folder chosen';
     };
     const allowed = async (dir: Folder) =>
       (await dir.queryPermission({ mode: 'readwrite' })) === 'granted' || (await dir.requestPermission({ mode: 'readwrite' })) === 'granted';
 
-    /** What the folder holds, looked at afresh. False if it could not be read. */
-    const look = async (dir: Folder): Promise<boolean> => {
+    /** When the folder was last looked in, and what has been saved into it since that began. */
+    let lookedAt = 0;
+    const since = new Set<string>();
+    /** What the folder holds, looked at afresh. False if it could not be read. `quietly`: with the page left as it is meanwhile. */
+    const look = async (dir: Folder, quietly = false): Promise<boolean> => {
       if (looking) return false;
-      looking = true;
+      looking = !quietly;
+      lookedAt = Date.now();
+      since.clear();
       draw();
       try {
-        where = whereabouts(every, await lookIn(dir, names));
+        const found = whereabouts(every, await lookIn(dir, names));
+        // Another folder was chosen meanwhile: this answer is about the old one.
+        if (dir !== folder) return false;
+        where = found;
+        for (const id of since) where.set(id, 'here');
         checked = true;
         remember();
         return true;
       } catch {
-        say(`Could not look in ${dir.name || 'that folder'}. If it was moved or deleted, choose it again.`);
+        if (dir === folder) say(`Could not look in ${dir.name || 'that folder'}. If it was moved or deleted, choose it again.`);
         return false;
       } finally {
-        looking = false;
+        if (!quietly) looking = false;
         draw();
       }
     };
+    // Back on this page after a while (songs moved or deleted in a files app, say): looked in again by itself.
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState !== 'visible' || !folder || looking || Date.now() - lookedAt < 5000) return;
+      if (await canWrite(folder)) await look(folder, true);
+      await readLine();
+    });
     /** Asks for a folder, then looks in it. */
     const choose = async (): Promise<Folder | null> => {
       let picked: Folder;
@@ -598,6 +614,7 @@ const views = [
       if (m.kind === 'saved') {
         for (const id of m.ids) {
           where.set(id, 'here');
+          since.add(id);
           line.delete(id);
         }
         draw();
@@ -724,11 +741,6 @@ const views = [
         draw();
       } else if (is('choose')) {
         if (!looking && (await choose())) await resumeDownloads(true);
-      } else if (is('check')) {
-        if (folder && (await allowed(folder).catch(() => false))) {
-          say('');
-          await look(folder);
-        }
       } else if (is('download')) await download(chosen());
       else if (is('level')) await level(chosen());
       else if (is('act')) {
