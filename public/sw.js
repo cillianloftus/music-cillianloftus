@@ -14,7 +14,9 @@ const CACHE = 'offline-v1';
 const AUDIO_CACHE = 'audio-v1';
 const PLAYER_CACHE = 'player-v1';
 // Kept across updates of this worker: deleting them would lose your offline music.
-const KEEP = [CACHE, AUDIO_CACHE, PLAYER_CACHE];
+// Songs downloaded for your folder while it could not be written to (below).
+const DOWNLOADS = 'downloads-v1';
+const KEEP = [CACHE, AUDIO_CACHE, PLAYER_CACHE, DOWNLOADS];
 const OFFLINE = '/offline.html';
 
 self.addEventListener('install', (event) => {
@@ -129,7 +131,96 @@ function forgetPages() {
 
 self.addEventListener('message', (event) => {
   if (event.data === 'forget-pages') event.waitUntil(forgetPages());
+  // Whether this worker files background downloads: a page asks before starting any.
+  if (event.data === 'files-downloads') event.ports[0]?.postMessage(true);
 });
+
+// Files downloaded by the browser itself, with the site open or not
+// (src/lib/client/background-work.ts; the list is download-queue.ts's, whose
+// names these are). Each goes into your music folder; where that may not be
+// written to just now (Chrome often takes it back once the site is closed),
+// it waits in the cache, and the next page opened files it.
+async function stored(name, store, options, mode, act) {
+  const db = await new Promise((resolve, reject) => {
+    const open = indexedDB.open(name, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore(store, options);
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(store, mode);
+      const request = act(tx.objectStore(store));
+      tx.oncomplete = () => resolve(request.result);
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+const inQueue = (mode, act) => stored('downloads', 'queue', { keyPath: 'id' }, mode, act);
+const songId = (url) => decodeURIComponent(new URL(url).pathname.split('/').pop());
+
+async function fileDownload(registration, record, folder) {
+  const chunk = registration.id;
+  const id = songId(record.request.url);
+  const item = await inQueue('readonly', (s) => s.get(id));
+  // Stopped, or gone back in line to be fetched another way.
+  if (!item || item.state !== 'sent' || item.chunk !== chunk) return false;
+  const response = await record.responseReady.catch(() => null);
+  const isSong = response && response.ok && !response.redirected && response.body && !(response.headers.get('content-type') || '').includes('text/html');
+  let state;
+  if (!isSong) {
+    // Refused is final; never answered (another in its batch may be to blame) goes back in line.
+    const tries = item.tries + 1;
+    await inQueue('readwrite', (s) => s.put({ ...item, chunk: null, tries, state: response || tries >= 3 ? 'failed' : 'waiting' }));
+    return false;
+  }
+  try {
+    if (!folder) throw new Error('no folder');
+    let parent = folder;
+    for (const part of item.dir) parent = await parent.getDirectoryHandle(part, { create: true });
+    const writable = await (await parent.getFileHandle(item.file, { create: true })).createWritable();
+    await response.body.pipeTo(writable);
+    state = 'saved';
+  } catch {
+    // Read afresh if the folder took part of it (a clone would hold the whole song in memory).
+    const whole = response.bodyUsed ? await (await registration.match(record.request)).responseReady : response;
+    await (await caches.open(DOWNLOADS)).put(record.request.url, whole);
+    state = 'kept';
+  }
+  await inQueue('readwrite', (s) => s.put({ ...item, chunk: null, state }));
+  return true;
+}
+
+async function fileDownloads(event) {
+  const chunk = event.registration.id;
+  if (!chunk.startsWith('files-')) return;
+  // Held while filing, so a page does not take the batch for lost.
+  await navigator.locks.request(`chunk:${chunk}`, async () => {
+    const records = await event.registration.matchAll();
+    const folder = await stored('download-folder', 'handles', undefined, 'readonly', (s) => s.get('music')).catch(() => null);
+    const open = folder && (await folder.queryPermission({ mode: 'readwrite' }).catch(() => 'denied')) === 'granted';
+    let filed = 0;
+    for (const record of records) if (await fileDownload(event.registration, record, open ? folder : null).catch(() => false)) filed++;
+    const rest = records.length - filed;
+    await event.updateUI?.({ title: `${filed} ${filed === 1 ? 'song' : 'songs'} downloaded${rest ? `, ${rest} not` : ''}` }).catch(() => {});
+  });
+  new BroadcastChannel('background-work').postMessage({ kind: 'queue' });
+}
+self.addEventListener('backgroundfetchsuccess', (event) => event.waitUntil(fileDownloads(event)));
+self.addEventListener('backgroundfetchfail', (event) => event.waitUntil(fileDownloads(event)));
+// Cancelled from its notification: those songs come off the list.
+self.addEventListener('backgroundfetchabort', (event) => {
+  const chunk = event.registration.id;
+  event.waitUntil(
+    inQueue('readonly', (s) => s.getAll())
+      .then((all) => all.filter((q) => q.state === 'sent' && q.chunk === chunk))
+      .then((gone) => gone.length && inQueue('readwrite', (s) => gone.map((q) => s.delete(q.id))[0]))
+      .then(() => new BroadcastChannel('background-work').postMessage({ kind: 'queue' })),
+  );
+});
+self.addEventListener('backgroundfetchclick', (event) => event.waitUntil(self.clients.openWindow('/manage/files')));
 
 /** Keeps a page the edge kept, stamped with when, the oldest let go past PAGES_KEPT. */
 async function keepPage(key, response, since) {

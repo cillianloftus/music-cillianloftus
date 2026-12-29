@@ -25,9 +25,11 @@ const user = Astro.locals.user!;
 const playsStamp = String((await env.DB.prepare('SELECT max(rowid) AS n FROM play').first<number>('n')) ?? 0);
 const [counts, openItems, plays, spotify, jobs] = await Promise.all([
   env.DB.prepare(
-    `SELECT (SELECT count(*) FROM file) AS files,
-            (SELECT count(*) FROM release_group WHERE official = 0 AND keep_unofficial = 0) AS unofficial`,
-  ).first<{ files: number; unofficial: number }>(),
+    // One pass over the files: all, uploaded, and uploaded but not levelled.
+    `SELECT f.files, f.uploaded, f.unlevelled,
+            (SELECT count(*) FROM release_group WHERE official = 0 AND keep_unofficial = 0) AS unofficial
+     FROM (SELECT count(*) AS files, count(audio_key) AS uploaded, coalesce(sum(audio_key IS NOT NULL AND loudness_lufs IS NULL), 0) AS unlevelled FROM file) f`,
+  ).first<{ files: number; uploaded: number; unlevelled: number; unofficial: number }>(),
   // Open items as Review counts them (kept, review.ts): counting them read every one.
   openCounts().then((m) => [...m.values()].reduce((n, c) => n + c.open, 0)),
   byStamp(`manage-plays:${user.id}`, playsStamp, async () =>
@@ -102,7 +104,12 @@ const item = {
     title: 'Files',
     text: 'Your own audio: download it to this device, level it, or upload more.',
     icon: ICONS.files,
-    status: counts?.files ? { text: n(counts.files, 'file'), tone: 'quiet' } : null,
+    // How many this device is missing is added by the script below: only the device knows.
+    status: counts?.unlevelled
+      ? { text: `${counts.unlevelled.toLocaleString('en-GB')} to level`, tone: 'attention' }
+      : counts?.files
+        ? { text: n(counts.files, 'file'), tone: 'quiet' }
+        : null,
   },
   review: {
     href: '/manage/review',
@@ -183,7 +190,7 @@ const slug = (heading: string) => heading.toLowerCase().replace(/\s+/g, '-');
                   <p>{entry.text}</p>
                 </div>
                 {entry.status ? (
-                  <span class="status" data-tone={entry.status.tone}>
+                  <span class="status" data-tone={entry.status.tone} data-uploaded={entry === item.files ? counts?.uploaded : undefined}>
                     {entry.status.text}
                   </span>
                 ) : (
@@ -239,6 +246,23 @@ const slug = (heading: string) => heading.toLowerCase().replace(/\s+/g, '-');
 </Base>
 
 <script>
+  import { WORK_CHANNEL, type WorkMessage } from '../../lib/client/background-work';
+  import { remembered } from '../../lib/client/download-queue';
+  // Files: songs uploaded but not on this device, as this device remembers (Files looks in the folder itself).
+  const files = document.querySelector<HTMLElement>('[data-uploaded]');
+  if (files) {
+    const { textContent, dataset } = files;
+    const before = { text: textContent!.trim(), tone: dataset.tone! };
+    const count = () => {
+      const away = Number(dataset.uploaded) - remembered().length;
+      dataset.tone = away > 0 ? 'attention' : before.tone;
+      files.textContent = away > 0 ? `${away.toLocaleString('en-GB')} to download${before.tone === 'attention' ? ` · ${before.text}` : ''}` : before.text;
+    };
+    count();
+    // Downloads going on behind this page.
+    new BroadcastChannel(WORK_CHANNEL).addEventListener('message', (event) => (event.data as WorkMessage).kind === 'saved' && count());
+  }
+
   // The choice switches at once; the form posts without JavaScript.
   const prefer = document.querySelector<HTMLFormElement>('[data-prefer]');
   let posting = false;
