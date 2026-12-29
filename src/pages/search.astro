@@ -11,6 +11,9 @@ const q = Astro.url.searchParams.get('q') ?? '';
 const viewerId = Astro.locals.user?.id ?? (await ownerId());
 const results = await search(q, viewerId, { artists: 12, albums: 24, tracks: 40, places: 12 });
 const total = results.artists.length + results.albums.length + results.tracks.length + results.places.length;
+// Names from credits, with nothing of theirs here, come after everything else.
+const artists = results.artists.filter((a) => a.releases > 0);
+const empty = results.artists.filter((a) => a.releases === 0);
 const searched = searchable(q);
 const found = `${total} ${total === 1 ? 'result' : 'results'}`;
 ---
@@ -56,11 +59,11 @@ const found = `${total} ${total === 1 ? 'result' : 'results'}`;
         )
       }
       {
-        results.artists.length > 0 && (
+        artists.length > 0 && (
           <section aria-labelledby="artists-heading">
             <h2 id="artists-heading">Artists</h2>
             <ul class="artists" role="list">
-              {results.artists.map((artist) => (
+              {artists.map((artist) => (
                 <li>
                   <span class="avatar">
                     {artist.image_key ? (
@@ -102,6 +105,34 @@ const found = `${total} ${total === 1 ? 'result' : 'results'}`;
           <section aria-labelledby="tracks-heading">
             <h2 id="tracks-heading">Tracks</h2>
             <ResultList results={results.tracks} ranked={false} />
+          </section>
+        )
+      }
+      {
+        empty.length > 0 && (
+          <section aria-labelledby="empty-heading">
+            <h2 id="empty-heading">Artists with no releases</h2>
+            <ul class="artists" role="list">
+              {empty.map((artist) => (
+                <li>
+                  <span class="avatar">
+                    {artist.image_key ? (
+                      <img src={pictureAt(artist.image_key, 160)} alt="" width="96" height="96" loading="lazy" decoding="async" />
+                    ) : (
+                      <CoverArt artKey={artist.art_key} title={artist.name} sizes="3rem" />
+                    )}
+                  </span>
+                  <span class="artist-text">
+                    <a href={`/artist/${artist.id}`}>{artist.name}</a>
+                    <span class="muted">
+                      {[artist.disambiguation, artist.releases ? `${artist.releases} ${artist.releases === 1 ? 'release' : 'releases'}` : null]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
           </section>
         )
       }

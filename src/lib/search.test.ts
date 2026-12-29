@@ -83,7 +83,7 @@ describe('search', () => {
     expect(results.albums.map((a) => a.id)).toEqual(['rg-c']);
   });
 
-  it('puts an artist’s own records first when their name is typed whole, with the songs of theirs played most', async () => {
+  it('puts an artist’s own records first when their name is typed whole, with the songs of theirs rated and played most', async () => {
     insert(db, 'release_group', [{ id: 'rg-named', title: 'Xavier Covers', type: 'album', source: 'manual' }]);
     insert(db, 'artist_credit', [{ id: 'c-named', entity_type: 'release_group', entity_id: 'rg-named', artist_id: 'art-y', position: 1, role: 'primary' }]);
     db.prepare(`INSERT INTO search_index (kind, entity_id, name) VALUES ('release_group', 'rg-named', 'Xavier Covers')`).run();
@@ -93,12 +93,33 @@ describe('search', () => {
     const whole = await search('xavier', 'u-owner');
     expect(whole.albums.map((a) => a.id).slice(0, 2).sort()).toEqual(['rg-a', 'rg-b']);
     expect(whole.albums.map((a) => a.id)).toContain('rg-named');
-    expect(whole.tracks.map((t) => t.id)).toEqual(['b2', 'a4']);
+    // a4 is rated and played; the rest rated, or only played (b2).
+    expect(whole.tracks[0]?.id).toBe('a4');
+    expect(whole.tracks.map((t) => t.id).sort()).toEqual(['a1', 'a2', 'a4', 'b1', 'b2']);
 
     // Typed in part: the title that matches comes first, and no songs are added.
     const part = await search('xavi', 'u-owner');
     expect(part.albums[0]?.id).toBe('rg-named');
     expect(part.tracks).toEqual([]);
+  });
+
+  it('guesses by what is rated and played: names that answer as well, by whose they are', async () => {
+    insert(db, 'artist', ['one', 'two', 'three'].map((n) => ({ id: `art-${n}`, name: `Zed ${n}`, sort_name: n, source: 'manual' })));
+    insert(db, 'recording', ['one', 'two', 'three'].map((n) => ({ id: `z-${n}`, title: `Zebra ${n}`, source: 'manual' })));
+    insert(db, 'artist_credit', ['one', 'two', 'three'].map((n) => ({ id: `cz-${n}`, entity_type: 'recording', entity_id: `z-${n}`, artist_id: `art-${n}`, position: 1, role: 'primary' })));
+    insert(db, 'rating', [{ id: 'r-z', user_id: 'u-owner', entity_type: 'recording', entity_id: 'z-three', depth: 'gut', gut_score: 9 }]);
+    insertPlays(db, [1, 2, 3].map((n) => ({ id: `pz${n}`, user_id: 'u-owner', recording_id: 'z-two', played_at: `2026-02-0${n}T00:00:00.000Z`, ms_played: 200000, source: 'lastfm' })));
+    const mine = await search('ze', 'u-owner');
+    expect(mine.artists.map((a) => a.id)).toEqual(['art-three', 'art-two', 'art-one']);
+    expect(mine.tracks.map((t) => t.id)).toEqual(['z-three', 'z-two', 'z-one']);
+    // No releases of theirs here, so the song leads, not the artist.
+    expect(mine.top).toBe('/track/z-three');
+  });
+
+  it('puts artists with no releases after those with some', async () => {
+    insert(db, 'artist', [{ id: 'art-0', name: 'Yolanda', sort_name: 'Yolanda', source: 'manual' }, { id: 'art-1', name: 'Yolanda Bee', sort_name: 'Bee', source: 'manual' }]);
+    insert(db, 'artist_credit', [{ id: 'c-bee', entity_type: 'release_group', entity_id: 'rg-c', artist_id: 'art-1', position: 2, role: 'primary' }]);
+    expect((await search('yolanda', null)).artists.map((a) => a.id)).toEqual(['art-y', 'art-1', 'art-0']);
   });
 
   it('ignores accents in both directions', async () => {
