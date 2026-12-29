@@ -46,7 +46,7 @@ const isLossless = (f: { format: string; bitrate: number | null }) => /^(flac|wa
   <div class="wrap page">
     <PageHeader title="Files">
       <span class="head-links">
-        <a href="/manage/files/download">Download to this device</a>
+        <a href="/manage/files/download">Download or level</a>
         <a href="/manage/import/files">Import and upload a folder</a>
       </span>
     </PageHeader>
@@ -87,7 +87,10 @@ const isLossless = (f: { format: string; bitrate: number | null }) => /^(flac|wa
                 {toLevel.length} uploaded {toLevel.length === 1 ? 'file has' : 'files have'} not been measured for loudness yet, so loud ones play louder than
                 Spotify's songs. Measuring fetches each back from your store once ({mb(toLevel.reduce((sum, f) => sum + f.bytes, 0))}): best on a computer, or on Wi-Fi.
               </p>
-              <button type="button" class="button button--primary" data-level-start>Level them now</button>
+              <div class="level-actions">
+                <button type="button" class="button button--primary" data-level-start>Level them all now</button>
+                <a class="button" href="/manage/files/download?level=no">Choose which</a>
+              </div>
               <p role="status" class="status" data-level-status></p>
               <progress hidden data-level-progress></progress>
             </section>
@@ -248,13 +251,12 @@ const isLossless = (f: { format: string; bitrate: number | null }) => /^(flac|wa
 </script>
 
 <script>
-  import { measureLoudness } from '../../lib/client/loudness';
+  import { levelFiles, type ToLevel } from '../../lib/client/level-files';
 
-  // Level them now: each unmeasured upload fetched back from the store, measured here, and
-  // its loudness saved (api/write/audio/loudness), one at a time (decoding takes memory).
+  // Level them all now: every upload not measured yet (level-files.ts).
   const level = document.querySelector<HTMLElement>('[data-level]');
   if (level) {
-    const files = JSON.parse(document.getElementById('to-level')!.textContent!) as { id: string; path: string; checksum: string | null }[];
+    const files = JSON.parse(document.getElementById('to-level')!.textContent!) as ToLevel[];
     const start = level.querySelector<HTMLButtonElement>('[data-level-start]')!;
     const status = level.querySelector<HTMLElement>('[data-level-status]')!;
     const progress = level.querySelector<HTMLProgressElement>('[data-level-progress]')!;
@@ -262,25 +264,10 @@ const isLossless = (f: { format: string; bitrate: number | null }) => /^(flac|wa
       start.disabled = true;
       progress.hidden = false;
       progress.max = files.length;
-      let saved = 0;
-      let failed = 0;
-      for (const [i, f] of files.entries()) {
+      const { saved, failed } = await levelFiles(files, (i) => {
         progress.value = i;
         status.textContent = `Measuring ${i + 1} of ${files.length}…`;
-        const res = await fetch(`/audio/${f.id}`).catch(() => null);
-        const lufs = res?.ok ? await measureLoudness(await res.blob()) : null;
-        if (lufs === null) {
-          failed++;
-          continue;
-        }
-        const sent = await fetch('/api/write/audio/loudness', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ files: [{ path: f.path, checksum: f.checksum, lufs }] }),
-        }).catch(() => null);
-        if (sent?.ok) saved++;
-        else failed++;
-      }
+      });
       progress.hidden = true;
       status.textContent = `${saved} levelled${failed ? `, ${failed} could not be measured (try again)` : ''}. They now play at Spotify's level.`;
       start.textContent = 'Done';
@@ -362,6 +349,12 @@ const isLossless = (f: { format: string; bitrate: number | null }) => /^(flac|wa
 
   .level p {
     margin: 0;
+  }
+
+  .level-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
 
   .verify {

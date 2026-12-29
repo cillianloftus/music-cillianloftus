@@ -536,6 +536,16 @@ export interface DownloadFile {
   album_title: string | null;
   /** Disc × 1000 + position on the edition you listen to, else the standard one. */
   place: number | null;
+  recording_id: string;
+  format: string;
+  checksum: string | null;
+  /** Null until measured (0082). */
+  loudness_lufs: number | null;
+  uploaded_at: string | null;
+  /** The year the album (else the song) came out. */
+  year: number | null;
+  /** The song's own artists and its album's, by name: what an artist filter finds it by. */
+  artists: string[];
 }
 
 /**
@@ -553,15 +563,60 @@ export async function downloadList(): Promise<DownloadFile[]> {
             ) AS album_artist,
             (SELECT t.disc * 1000 + t.position FROM track t JOIN release x ON x.id = t.release_id
              WHERE t.recording_id = r.id AND x.release_group_id = g.id
-             ORDER BY x.id = g.listen_release_id DESC, x.id = g.preferred_release_id DESC, x.created_at LIMIT 1) AS place
+             ORDER BY x.id = g.listen_release_id DESC, x.id = g.preferred_release_id DESC, x.created_at LIMIT 1) AS place,
+            f.recording_id, f.format, f.checksum, f.loudness_lufs, f.uploaded_at,
+            CAST(substr(coalesce(g.first_release_date, r.first_release_date), 1, 4) AS INTEGER) AS year,
+            (SELECT json_group_array(DISTINCT a.name) FROM artist_credit c JOIN artist a ON a.id = c.artist_id
+             WHERE c.role = 'primary' AND ((c.entity_type = 'recording' AND c.entity_id = r.id)
+                                        OR (c.entity_type = 'release_group' AND c.entity_id = g.id))) AS artists
      FROM file f
      JOIN recording r ON r.id = f.recording_id
      LEFT JOIN v_recording_album ra ON ra.recording_id = r.id
      LEFT JOIN release_group g ON g.id = ra.release_group_id
      WHERE f.audio_key IS NOT NULL
      ORDER BY f.path`,
-  ).all<DownloadFile>();
-  return results;
+  ).all<Omit<DownloadFile, 'artists'> & { artists: string }>();
+  return results.map((r) => ({ ...r, artists: JSON.parse(r.artists) as string[] }));
+}
+
+/**
+ * The genres of every uploaded song, by song: its own, or its album's when
+ * it has none (as v_recording_genre), with every genre above them, so
+ * "pop" finds alternative pop.
+ */
+export async function uploadedGenres(): Promise<Map<string, string[]>> {
+  const [tagged, genres, edges] = await env.DB.batch<Record<string, string>>([
+    env.DB.prepare(
+      // Song by song (the cross joins hold that order): the view read whole goes through every tag in the library.
+      `WITH song AS MATERIALIZED (SELECT DISTINCT recording_id AS id FROM file WHERE audio_key IS NOT NULL)
+       SELECT song.id AS song, t.genre_id AS genre
+       FROM song CROSS JOIN genre_tag t ON t.entity_type = 'recording' AND t.entity_id = song.id
+       WHERE t.source = 'manual' OR NOT EXISTS (SELECT 1 FROM genre_tag m WHERE m.entity_type = 'recording' AND m.entity_id = song.id AND m.source = 'manual')
+       UNION
+       SELECT song.id, g.genre_id
+       FROM song CROSS JOIN track t ON t.recording_id = song.id CROSS JOIN release x ON x.id = t.release_id
+       CROSS JOIN v_release_group_genre g ON g.release_group_id = x.release_group_id
+       WHERE NOT EXISTS (SELECT 1 FROM genre_tag own WHERE own.entity_type = 'recording' AND own.entity_id = song.id)`,
+    ),
+    env.DB.prepare(`SELECT id, name FROM genre`),
+    env.DB.prepare(`SELECT genre_id AS child, parent_id AS parent FROM v_genre_edge WHERE parent_id IS NOT NULL`),
+  ]);
+  const names = new Map(genres!.results.map((g) => [g.id!, g.name!]));
+  const parents = new Map<string, string[]>();
+  for (const e of edges!.results) parents.set(e.child!, [...(parents.get(e.child!) ?? []), e.parent!]);
+  const bySong = new Map<string, Set<string>>();
+  for (const t of tagged!.results) {
+    const found = bySong.get(t.song!) ?? new Set<string>();
+    const todo = [t.genre!];
+    while (todo.length) {
+      const id = todo.pop()!;
+      if (found.has(id)) continue;
+      found.add(id);
+      todo.push(...(parents.get(id) ?? []));
+    }
+    bySong.set(t.song!, found);
+  }
+  return new Map([...bySong].map(([song, ids]) => [song, [...ids].flatMap((id) => names.get(id) ?? [])]));
 }
 
 /** Every catalogued file, by path, with what it is a recording of. */
