@@ -109,7 +109,7 @@ export interface Filters {
 export const NO_FILTERS: Filters = { q: '', artist: '', genre: '', decade: '', score: '', format: '', level: '' };
 
 /** Letters without case or accents, so "beyonce" finds Beyoncé. */
-const plain = (s: string) => s.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase();
+export const plain = (s: string) => s.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase();
 
 /** Whether the filters keep a file; every word searched for must be in its title, album or artists. */
 export function keeps(filters: Filters, f: DeviceFile): boolean {
