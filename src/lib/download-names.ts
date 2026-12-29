@@ -1,6 +1,6 @@
 /**
  * Where each uploaded file goes in a music folder on a device
- * (/manage/files/download): Artist / Album / 01 Title.flac.
+ * (/manage/files): Artist / Album / 01 Title.flac.
  */
 import type { DownloadFile } from './import/files';
 

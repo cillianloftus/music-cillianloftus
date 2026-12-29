@@ -2,7 +2,7 @@
  * Levels uploaded files with Spotify: each fetched back from the store,
  * measured here (loudness.ts) and its loudness saved
  * (api/write/audio/loudness), one at a time, as decoding takes memory.
- * Browser-only (Files, and Download or level).
+ * Browser-only (Files).
  */
 import { measureLoudness } from './loudness';
 
