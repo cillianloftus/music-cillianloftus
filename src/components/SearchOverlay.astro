@@ -9,6 +9,8 @@
  * Search tab with the keyboard already up (focus has to happen in the same
  * tap for that, hence a panel rather than a page): the box sits at the
  * bottom, in thumb reach, with things to browse above it until you type.
+ * Everything there runs upwards from the box: the best match sits right on
+ * it, the next above that, so what is likeliest is nearest the thumb.
  * Back closes it.
  */
 ---
@@ -249,14 +251,18 @@
 
   function render(found: Found) {
     if (!results) return;
-    const groups: [string, Row[]][] = [
-      ['Artists', found.artists],
-      ['Albums', found.albums],
-      ['Tracks', found.tracks],
-      ['Genres and more', found.places ?? []],
-    ];
     // The one that stands out leads, and is not said twice.
     const top = found.top ?? null;
+    const artists: [string, Row[]] = ['Artists', found.artists];
+    const works: [string, Row[]][] = [
+      ['Albums', found.albums],
+      ['Tracks', found.tracks],
+    ];
+    // An artist found: their music next, then others with a name like it.
+    const groups: [string, Row[]][] = [
+      ...(top?.href.startsWith('/artist/') ? [...works, artists] : [artists, ...works]),
+      ['Genres and more', found.places ?? []],
+    ];
     const sections = groups
       .map(([name, rows]): [string, Row[]] => [name, rows.filter((r) => r.href !== top?.href)])
       .filter(([, rows]) => rows.length)
@@ -337,6 +343,7 @@
     p.textContent = text;
     results.replaceChildren(p);
     if (!again) return;
+    results.removeAttribute('data-waiting');
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'button button--quiet again';
@@ -396,14 +403,16 @@
     timer = window.setTimeout(() => void ask(), 80);
   });
 
-  // Up and down move through results; Enter in the box opens the first.
+  // Up and down move through results, as they lie: up from the box on a
+  // phone, down from it elsewhere. Enter in the box opens the first.
   dialog?.addEventListener('keydown', (event) => {
     const links = [...(results?.querySelectorAll<HTMLAnchorElement>('a') ?? [])];
     const at = links.indexOf(document.activeElement as HTMLAnchorElement);
-    if (event.key === 'ArrowDown') {
+    const [onward, back] = phone.matches ? ['ArrowUp', 'ArrowDown'] : ['ArrowDown', 'ArrowUp'];
+    if (event.key === onward) {
       event.preventDefault();
       (links[at + 1] ?? links[0])?.focus();
-    } else if (event.key === 'ArrowUp') {
+    } else if (event.key === back) {
       event.preventDefault();
       if (at <= 0) input?.focus();
       else links[at - 1]?.focus();
@@ -800,6 +809,65 @@
       overscroll-behavior: contain;
     }
 
+    /* Upwards from the box, best first: a reversed column also starts, and
+       after new results stays, scrolled to its foot. */
+    .results:not(:empty),
+    .suggest:not([hidden]) {
+      display: flex;
+      flex-direction: column-reverse;
+    }
+
+    .results > :global(*),
+    .suggest > :global(*) {
+      flex: none;
+    }
+
+    .results :global(ul) {
+      display: flex;
+      flex-direction: column-reverse;
+    }
+
+    /* A message and what to do about it read downwards, still by the box. */
+    .results:has(> :global(.empty)) {
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+
+    .results {
+      padding: var(--space-3) calc(var(--gutter) - var(--space-3)) var(--space-2);
+    }
+
+    .results :global(h2) {
+      margin-top: var(--space-4);
+    }
+
+    .results :global(.all),
+    .results :global(.again) {
+      align-self: start;
+    }
+
+    .results :global(.corrected) {
+      margin-block: var(--space-2) var(--space-1);
+    }
+
+    .results :global(.empty) {
+      margin: 0;
+      padding: var(--space-3);
+    }
+
+    .results :global(.again) {
+      margin: 0 var(--space-3) var(--space-2);
+    }
+
+    .suggest {
+      gap: var(--space-5);
+      padding-bottom: var(--space-4);
+    }
+
+    .suggest :global(section + section) {
+      margin-top: 0;
+    }
+
     .search-box,
     .search-overlay:has(.results:empty) .search-box {
       order: 2;
@@ -820,6 +888,11 @@
 
     .search-box input {
       font-size: var(--step-0);
+    }
+
+    .results :global(.top .art) {
+      width: 3.25rem;
+      height: 3.25rem;
     }
 
     /* Escape means nothing on a phone; Back and the tabs close it. */
